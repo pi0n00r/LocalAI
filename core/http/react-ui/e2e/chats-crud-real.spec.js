@@ -51,6 +51,10 @@ test.describe('Skills, agents, triggers and connectors against the real server',
   })
 
   test('an agent is created, edited, used to start a chat, and deleted', async ({ page }) => {
+    // Four page loads, the wizard, two edits and a chat take about 7 s on an
+    // idle machine and 17 s with eight workers busy. The coverage run on a CI
+    // runner went past the default 30 s, at a different step each time.
+    test.setTimeout(60_000)
     const name = unique('agent')
     await offerMockModel(page)
     // The delete at the end waits out an 8 second Undo window. The page clock
@@ -104,20 +108,21 @@ test.describe('Skills, agents, triggers and connectors against the real server',
   test('a trigger is created on a schedule, is switched off and deleted', async ({ page }) => {
     const name = unique('trigger')
     await offerMockModel(page)
-    await page.goto('/app/triggers/new')
+    await page.goto('/app/automations/new')
+    await page.getByTestId('au-choice-schedule').click()
+    await expect(page.getByTestId('au-next')).toContainText('Next:')
+    await page.getByLabel('What should it do?').fill('Say hello')
     await page.getByLabel('Name', { exact: true }).fill(name)
-    await page.getByLabel('What to do', { exact: true }).fill('Say hello')
-    await expect(page.getByTestId('trigger-preview')).toContainText('Next:')
-    await page.getByRole('button', { name: 'Create trigger' }).first().click()
-    await expect(page).toHaveURL(/\/app\/triggers$/)
+    await page.getByTestId('au-save').click()
+    await expect(page).toHaveURL(/\/app\/automations\/[^/]+$/)
 
     const saved = (await json(page, '/api/chats/triggers')).triggers.find(t => t.name === name)
     expect(saved.enabled).toBe(true)
     expect(saved.prompt).toBe('Say hello')
 
-    await page.goto(`/app/triggers/${saved.id}`)
-    await expect(page.getByRole('heading', { name, level: 1 })).toBeVisible()
-    await page.getByTestId('task-facts').getByRole('switch').click()
+    await page.goto(`/app/automations/${saved.id}`)
+    await expect(page.getByTestId('au-editor-name')).toHaveText(name)
+    await page.getByTestId('au-editor-switch').click()
     await expect.poll(async () => (await json(page, `/api/chats/triggers/${saved.id}`)).enabled).toBe(false)
 
     await page.getByRole('button', { name: /More actions/ }).click()

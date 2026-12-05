@@ -19,6 +19,7 @@ import (
 
 	"github.com/mudler/LocalAI/core/services/studio/connsets"
 	"github.com/mudler/LocalAI/core/services/studio/resourcesets"
+	"github.com/mudler/LocalAI/core/services/studio/workflows/fields"
 	"github.com/mudler/LocalAI/pkg/addons/contract"
 )
 
@@ -57,6 +58,10 @@ type Agent struct {
 	Addons      []string // add-on IDs
 	Collections []string // collection names
 	Skills      []string // skill names
+	// Plugins are the install IDs of the plugins in the Claude Code plugin
+	// format the agent may use: their skills, commands and connectors. An
+	// exact grant, as Addons: empty grants none.
+	Plugins []string
 	// BuiltinsOff are the groups of built-in tools (web, files, triggers...)
 	// the agent's chats never have, and BuiltinsOn the opt-in groups (saved
 	// agents) they have from the start. They are a ceiling: a chat of the
@@ -132,9 +137,18 @@ type Agent struct {
 	// SetShareRef sets it: Put keeps the stored value whatever the caller
 	// sends, so an edit of the definition never drops the grants.
 	ShareRef string
-	Created  time.Time
-	Updated  time.Time
+	// Inputs and Outputs are what the agent takes and gives as a step of an
+	// automation. No inputs and no outputs is the default: the step gives
+	// one text, "answer", the agent's last reply. Outputs are returned with
+	// the host tool give_result.
+	Inputs  []fields.Field
+	Outputs []fields.Field
+	Created time.Time
+	Updated time.Time
 }
+
+// MaxPorts bounds the inputs and the outputs of an agent.
+const MaxPorts = 32
 
 // The choices of Agent.Memory. Empty (not listed) is "as before".
 const (
@@ -292,6 +306,19 @@ func Validate(a Agent) error {
 	if a.SandboxProfile != "" && !contract.ValidProfileID(a.SandboxProfile) {
 		return bad("the sandbox profile is not a profile ID")
 	}
+	for name, fs := range map[string][]fields.Field{"inputs": a.Inputs, "outputs": a.Outputs} {
+		if len(fs) > MaxPorts {
+			return bad("%s has more than %d fields", name, MaxPorts)
+		}
+		if err := fields.CheckFields(fs); err != nil {
+			return bad("%s: %v", name, err)
+		}
+		for _, f := range fs {
+			if strings.Contains(f.Path, ".") {
+				return bad("%s: the name %q cannot hold a dot", name, f.Path)
+			}
+		}
+	}
 	if len(a.Connections) > MaxListEntries {
 		return bad("connections has more than %d entries", MaxListEntries)
 	}
@@ -318,7 +345,7 @@ func Validate(a Agent) error {
 		name    string
 		entries []string
 		addon   bool
-	}{{"MCP servers", a.MCPServers, false}, {"add-ons", a.Addons, true}, {"collections", a.Collections, false}, {"skills", a.Skills, false}, {"built-in tool groups off", a.BuiltinsOff, false}, {"built-in tool groups on", a.BuiltinsOn, false}, {"built-in grants", a.Builtins, false}} {
+	}{{"MCP servers", a.MCPServers, false}, {"add-ons", a.Addons, true}, {"collections", a.Collections, false}, {"skills", a.Skills, false}, {"plugins", a.Plugins, false}, {"built-in tool groups off", a.BuiltinsOff, false}, {"built-in tool groups on", a.BuiltinsOn, false}, {"built-in grants", a.Builtins, false}} {
 		if len(l.entries) > MaxListEntries {
 			return bad("%s has more than %d entries", l.name, MaxListEntries)
 		}
@@ -373,6 +400,7 @@ func (a Agent) clone() Agent {
 	a.Addons = append([]string(nil), a.Addons...)
 	a.Collections = append([]string(nil), a.Collections...)
 	a.Skills = append([]string(nil), a.Skills...)
+	a.Plugins = append([]string(nil), a.Plugins...)
 	a.BuiltinsOff = append([]string(nil), a.BuiltinsOff...)
 	a.BuiltinsOn = append([]string(nil), a.BuiltinsOn...)
 	a.Builtins = append([]string(nil), a.Builtins...)

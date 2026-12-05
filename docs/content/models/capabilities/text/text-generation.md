@@ -30,7 +30,7 @@ curl http://localhost:8080/v1/chat/completions -H "Content-Type: application/jso
 }'
 ```
 
-Available additional parameters: `top_p`, `top_k`, `max_tokens`
+Available additional parameters: `top_p`, `top_k`, `max_tokens`, `service_tier` (see [Request priority](#request-priority))
 
 When a request omits `max_tokens`, the vLLM and SGLang backends do not cap generation at 200 tokens. Generation is bounded only by the context window of the model.
 
@@ -69,7 +69,31 @@ curl http://localhost:8080/v1/completions -H "Content-Type: application/json" -d
 }'
 ```
 
-Available additional parameters: `top_p`, `top_k`, `max_tokens`
+Available additional parameters: `top_p`, `top_k`, `max_tokens`, `service_tier` (see [Request priority](#request-priority))
+
+### Request priority
+
+`/v1/chat/completions`, `/v1/completions` and `/v1/responses` accept the OpenAI `service_tier` field. It sets the priority class of the request. When requests wait for a free slot, a backend that queues requests (llama.cpp) serves a higher class first. Requests of one class are served in the order they arrive.
+
+| `service_tier` | Class | Use it for |
+|----------------|-------|------------|
+| `flex` | batch (-1) | Work that nobody waits on, such as bulk jobs |
+| `auto`, `default` or not set | default (0) | Normal requests |
+| `priority` | interactive (1) | Requests that a person waits on |
+
+Any caller can lower the priority of its own requests with `flex`. Only an administrator can use `priority`. For other callers, LocalAI changes `priority` to `default`. On a server without authentication (no user accounts and no API keys), every caller can use `priority`. An unknown value returns HTTP 400.
+
+The response includes the tier that LocalAI used in `service_tier`, in every chunk of a streamed chat or text completion too.
+
+LocalAI also sets the class of its own requests. A chat in the web UI and a chat from a connector are interactive. Sub-agents, jobs, triggers, pages and the indexing of collections are batch.
+
+```bash
+curl http://localhost:8080/v1/chat/completions -H "Content-Type: application/json" -d '{
+  "model": "my-model",
+  "service_tier": "flex",
+  "messages": [{"role": "user", "content": "Summarize this report."}]
+}'
+```
 
 ### List models
 
@@ -345,8 +369,8 @@ the identity that created them.
 | `temperature` | float | No | Sampling temperature |
 | `top_p` | float | No | Nucleus sampling parameter |
 | `instructions` | string | No | System instructions |
-| `tools` | array | No | Array of tool definitions |
-| `tool_choice` | string/object | No | Tool choice: "auto", "required", "none", or specific tool |
+| `tools` | array | No | Array of tool definitions: `function` tools, and `namespace` entries such as the ones Codex sends for MCP servers. The model sees a namespace member as `ns_{namespace}___{name}`; the `function_call` items returned carry the `namespace` and `name` again |
+| `tool_choice` | string/object | No | Tool choice: "auto", "required", "none", or specific tool. To force a namespace member, name it with `namespace` and `name` |
 | `stream` | boolean | No | Enable streaming responses |
 | `background` | boolean | No | Run request in background (returns immediately) |
 | `store` | boolean | No | Whether to store the response |
@@ -359,6 +383,7 @@ the identity that created them.
 | `truncation` | string | No | Truncation mode: "auto" or "disabled" |
 | `text_format` | object | No | Text format configuration |
 | `metadata` | object | No | Custom metadata |
+| `service_tier` | string | No | Priority class: `flex`, `default` or `priority`. See [Request priority](#request-priority) |
 
 #### Input Format
 
@@ -379,6 +404,17 @@ curl http://localhost:8080/v1/responses \
     "max_output_tokens": 1024
   }'
 ```
+
+A string `input` is a user chat message, not a raw text-completion prefix.
+
+For models configured with `template.use_tokenizer_template: true`, LocalAI
+sends the input messages, instructions, history and tools to the backend as
+structured messages, and the backend applies the model's native chat template.
+This applies to buffered and streaming responses. The same routing applies to
+`/v1/chat/completions`, `/v1/messages` and the Ollama `/api/chat` endpoint.
+Some backends (vLLM, SGLang, transformers and MLX) apply the chat template only
+when the prompt is empty. If LocalAI sent them a flattened prompt, they would
+continue the input text instead of answering it.
 
 #### Streaming responses
 
@@ -619,6 +655,8 @@ The `ggml` file format has been deprecated. If you are using `ggml` models and y
 
 #### Features
 
+For the `llama-server` options you can set on a model, and for pasting a `llama-server` command into the model editor, see [Engine runtime settings]({{%relref "/models/engine-settings#llamacpp" %}}).
+
 The `llama.cpp` model supports the following features:
 - [📖 Text generation (GPT)]({{%relref "/models/capabilities/text/text-generation" %}})
 - [🧠 Embeddings]({{%relref "/models/capabilities/text/embeddings" %}})
@@ -684,10 +722,12 @@ The `llama.cpp` backend supports additional configuration options that can be sp
 | `grpc_servers` or `rpc_servers` | string | Comma-separated list of gRPC server addresses for distributed inference. Allows distributing workload across multiple llama.cpp workers. | `grpc_servers:localhost:50051,localhost:50052` |
 | `fit_params` or `fit` | boolean | Enable auto-adjustment of model/context parameters to fit available device memory. Default: `true`. | `fit_params:true` |
 | `fit_params_target` or `fit_target` | integer | Target margin per device in MiB when using fit_params. Default: `1024` (1GB). | `fit_target:2048` |
+| `fit_stream` | string | What to do when the weights that stay in system memory do not fit in the available RAM: `auto` (default) loads them from the mapped model file as needed (slow, reads the disk, but runs), `on` always does, `off` refuses the load ("model does not fit in memory and disk streaming is disabled") instead of paging from disk. With `auto` or `on` the backend also reserves a MoE expert cache and fits again when experts stay in system memory and `moe_cache_mib` is not set. When it streams a MoE model with a GPU, the routed experts stay in the model file: a small host tier of the MoE cache (`moe_cache_host_mib`) and the GPU cache hold the experts in use, and prompts are read in ubatches of up to 4096 tokens (switch `localai_moe_stream`, see [MoE streaming]({{%relref "/models/moe-streaming" %}})). The default of the instance is the environment variable `LOCALAI_FIT_STREAM`; this option wins over it. Streaming only reads the model file and never writes to the disk. The model editor has it as **Disk streaming** in the Memory group. See [GPU auto-fit]({{%relref "/models/model-configuration#gpu-auto-fit-mode" %}}). | `fit_stream:off` |
 | `fit_params_min_ctx` or `fit_ctx` | integer | Minimum context size that can be set by fit_params. Default: `4096`. | `fit_ctx:2048` |
 | `n_cpu_ffn` | integer | Keep the dense FFN weights of the first N layers on the CPU (upstream `--n-cpu-ffn`), the counterpart of `n_cpu_moe` for dense models. Default: `0`. | `n_cpu_ffn:12` |
 | `yarn_orig_ctx` | integer | Original context size of the model for YaRN scaling (upstream `--yarn-orig-ctx`). `0` uses the model's training context size. | `yarn_orig_ctx:32768` |
 | `moe_cache_mib` | integer | Size in MiB of a GPU cache for MoE expert weights that stay in host memory (upstream `--moe-cache-mib`). Off by default (`0`). It helps only when experts are in host memory, with `cpu_moe`, `n_cpu_moe` or a `fit_params` spill. The cache uses GPU memory, so lower `gpu_layers` or the fit result may change. Experimental upstream. A cache that is too small can thrash, because every token evicts its own experts. A rough starting point is about 10% of the total expert size. | `moe_cache_mib:4096` |
+| `moe_cache_host_mib` | integer | Host tier of the MoE cache in MiB (upstream `--moe-cache-host-mib`, LocalAI patch 0080): the routed expert weights are not loaded, they stay in the model file and are read into this much pinned RAM when the router selects them, then uploaded to the GPU cache. Needs `moe_cache_mib` (or the cache `fit_stream` reserves). Off by default (`0`). `fit_stream` turns it on and sizes it by itself when it streams a MoE model with a GPU, so set it only to force a size. It only reads the model file. | `moe_cache_host_mib:2048` |
 | `moe_cache_cpu_share` | float | Share of the MoE cache misses that the CPU computes from the host experts instead of uploading them to the GPU once the cache is full, from `0` to `1` (upstream `--moe-cache-cpu-share`). Default `0`: every miss is uploaded. It applies only when the cache is on (`moe_cache_mib` > 0). Values outside 0 to 1 are ignored with a warning. The best value depends on the hardware. In the upstream tests a small cache did best with a high share and a large cache with a low one. Upstream ships `scripts/moe-cache-tune.py`, which wraps a plain `llama-server` command, to find both values. | `moe_cache_cpu_share:0.5` |
 | `n_cache_reuse` or `cache_reuse` | integer | Minimum chunk size to attempt reusing from the cache via KV shifting. Default: `0` (disabled). | `cache_reuse:256` |
 | `slot_prompt_similarity` or `sps` | float | How much the prompt of a request must match the prompt of a slot to use that slot. Default: `0.1`. Set to `0` to disable. | `sps:0.5` |
@@ -699,10 +739,42 @@ The `llama.cpp` backend supports additional configuration options that can be sp
 | `device` or `devices` | string | Select the llama.cpp backend devices to use. Repeat the option or pass a comma-separated list; unlisted devices are excluded. Use the names reported by `llama-server --list-devices` / `--list-devices`. | `devices:CUDA1,CUDA2,CUDA3` |
 | `kv_unified` or `unified_kv` | boolean | Use a single unified KV buffer shared across all sequences. Default: `true` (LocalAI override; upstream defaults to `false` but auto-enables it when slot count is auto). **Required for `cache_idle_slots` and scoring**: without it the server force-disables idle-slot saving at init, and score-enabled models are rejected at load time. | `kv_unified:false` |
 | `kv_unified_per_slot` | integer | Context limit per parallel slot (upstream `--kv-unified-per-slot`). When `context_size` is not set, the shared KV cache is sized to `parallel` times this value. Default: unset. | `kv_unified_per_slot:8192` |
+| `paged_kv` or `paged_serving` | boolean | Paged serving: the slots share one KV pool, requests start only when the pool has room, and a request is preempted when it runs out. See [Paged serving](#paged-serving). Default: `true`; `paged_kv:false` turns it off. | `paged_kv:false` |
+| `kv_pool_tokens` | integer | Total size of the shared KV pool in tokens. Sets the context size. Default: `context_size`. | `kv_pool_tokens:32768` |
+| `prefill_budget` or `max_prefill_tokens` | integer or `auto` | Prompt tokens read per step while other requests generate, so a long prompt does not stall them. `auto` adapts it to the number of decoding streams. An explicit value works with or without `paged_kv`. `0` turns it off. Default: `auto` with paged serving, `0` (off, as in upstream llama.cpp) with `paged_kv:false`. | `prefill_budget:512` |
+| `prefill_long` | integer | The prefill budget holds back only prompts longer than this many tokens; shorter prompts are read whole. `0` holds back every prompt. Default: `1024`. | `prefill_long:0` |
+| `kv_output_reserve` | integer | Free cells a request needs beyond its prompt before it starts, capped at its max tokens. Only with `paged_kv`. Default: `256`. | `kv_output_reserve:512` |
+| `paged_preempt` | boolean | With paged serving, preempt a request when the pool runs out, and resume it later. Default: `true`. Not recommended to turn off: with `paged_preempt:false` a pool that overflows fails every in-flight stream with HTTP 500 "Context size has been exceeded". | `paged_preempt:false` |
+| `spec_max_streams` | integer | Speculative drafting pauses while more than this many streams decode, and resumes when the count drops by a quarter (at least one). `0` never pauses. Default: when `spec_mode` is `auto` (the default), `1` for MTP and `0` for the other drafters, which Automatic already switches per number of streams; with `adaptive` or `fixed`, `4`. Set a higher number to let more requests draft with MTP, or `spec_mode:off` to stop drafting. | `spec_max_streams:8` |
+| `spec_mode` | string | Draft mode for a model with a drafter. `auto` (Automatic, the default): the server chooses among plain decoding, drafts of `spec_n_max` tokens and drafts of half of that, and keeps the fastest for the current load. It measures the step time of each choice and the acceptance of the current requests while it serves; in plain decoding one request at a time drafts a short sample now and then. The drafter rests in plain decoding: a draft model catches up on the last 256 tokens before it drafts again, and an MTP, EAGLE3 or DFlash drafter reads 32 batches first. `adaptive`: always draft, and pick each draft length from the measured acceptance and step time, up to `spec_n_max`. `fixed`: always draft `spec_n_max` tokens. `off`: do not draft. A `spec_max_streams` set in the model still pauses drafting first. | `spec_mode:fixed` |
+| `spec_adaptive` | boolean | Older form of `spec_mode`: `true` is `adaptive` and `false` is `fixed`. `spec_mode` wins when both are set. | `spec_adaptive:false` |
+| `localai_mmq_stream_k_order` | boolean | Switch of LocalAI's llama.cpp patch 0010 (NVIDIA CUDA): MMQ matrix multiplications with more tiles than GPU blocks walk the column tiles outermost, 2% to 13% faster prompt processing at micro-batch 256 and 512 on GB10. Published runs on discrete cards show losses. Sets `LLAMA_LOCALAI_MMQ_STREAM_K_ORDER` before the model loads, unless it is already set. Unset, it runs only on GB10; `true` runs it on every NVIDIA GPU; `false` runs the upstream code everywhere. | `localai_mmq_stream_k_order:false` |
+| `localai_fa_ncols2` | boolean | Switch of LocalAI's llama.cpp patch 0012 (NVIDIA CUDA): from 32 tokens up, flash attention picks the tile width that pads the attention head groups least, 11% to 13% faster prompt processing for Qwen3-14B on GB10. Its author reports slower cases on a discrete card. Sets `LLAMA_LOCALAI_FA_NCOLS2` before the model loads, unless it is already set. Unset, it runs only on GB10; `true` runs it on every NVIDIA GPU; `false` runs the upstream code everywhere. | `localai_fa_ncols2:false` |
+| `localai_pdl_stage` | boolean | Switch of LocalAI's llama.cpp patch 0014 (NVIDIA CUDA, Hopper and newer): the quantized mat-vec kernel prefetches its weights into L2 before it waits for the previous kernel. Decode 3% to 14% faster on GB10 and about 6% on Thor. Sets `LLAMA_LOCALAI_PDL_STAGE` before the model loads, unless it is already set. Default: `true`. | `localai_pdl_stage:false` |
+| `localai_mmq_few_start` | boolean | Switch of LocalAI's llama.cpp patch 0015 (NVIDIA GB10 and Thor): with 2 to 8 tokens in a step, quantized matmuls move from the mat-vec kernel to the few-row MMQ kernel at the column count that measured fastest on each GPU. On GB10 Qwen3-8B and Llama-3.1-8B Q4_K_M decoded 4% faster with 2 streams, on Thor 12% faster with 2 streams and 28% with 3. Sets `LLAMA_LOCALAI_MMQ_FEW_START` before the model loads, unless it is already set. Default: `true`. | `localai_mmq_few_start:false` |
+| `localai_moe_group_small` | boolean | Switch of LocalAI's llama.cpp patch 0016 (NVIDIA CUDA): MoE models with 2 to 8 tokens in a step read each expert once for all the tokens routed to it. Sets `LLAMA_LOCALAI_MOE_GROUP_SMALL` before the model loads, unless it is already set. Unset, it runs only for MXFP4 and Q5_0 experts on GB10, where it measured 6.5% to 12.3% faster; `true` runs it for every supported type on every GPU, which was slower on Thor; `false` runs the upstream code everywhere. | `localai_moe_group_small:false` |
+| `localai_drop_page_cache` | boolean | Switch of LocalAI's llama.cpp patch 0020 (Linux, GPU that shares memory with the CPU, such as NVIDIA GB10, Thor and Orin): the page cache copy of the model file is dropped while the model loads, so the weights take their memory once. Decode speed does not change; loading the same model again reads the file from disk. Sets `LLAMA_LOCALAI_DROP_PAGE_CACHE` before the model loads, unless it is already set. Default: `true`. | `localai_drop_page_cache:false` |
+| `localai_fast_sample` | boolean | Switch of LocalAI's llama.cpp patch 0021 (every backend): sampling takes the largest logits straight from the output row instead of building and sorting a candidate list over the whole vocabulary, with the same sampled tokens. Decode 2.7% to 3.8% faster on GB10 with Qwen3-8B. Sets `LLAMA_LOCALAI_FAST_SAMPLE` before the model loads, unless it is already set. Default: `true`. | `localai_fast_sample:false` |
+| `localai_graph_arenas` | boolean | Switch of LocalAI's llama.cpp patch 0022 (every backend), a backport of ggml-org/llama.cpp#31156: decode and speculative verify steps keep the graph of each batch shape (up to 16 to 64 shapes) instead of rebuilding it whenever the number of streams or drafted tokens changes. With a draft model, decode 5% to 8% faster on GB10 with Qwen3-8B. Sets `LLAMA_LOCALAI_GRAPH_ARENAS` before the model loads, unless it is already set. Default: `true`. | `localai_graph_arenas:false` |
+| `localai_split_gate` | boolean | Switch of LocalAI's llama.cpp patch 0024 (NVIDIA CUDA and AMD ROCm (not RDNA)), from ggml-org/llama.cpp#33019: with short rows the mat-vec kernel reads the gate weights in a loop of their own. Unset, it runs only on Jetson Thor, where decode of Qwen2.5 1.5B and 3B was 3% to 4% faster; no change on GB10; the pull request reports 11% to 21% on an RTX 3060, not measured by LocalAI; `true` runs it on every such GPU and `false` runs the upstream code everywhere. Sets `LLAMA_LOCALAI_SPLIT_GATE` before the model loads, unless it is already set. | `localai_split_gate:false` |
+| `localai_small_k_inclusive` | boolean | Switch of LocalAI's llama.cpp patch 0025 (NVIDIA CUDA and AMD ROCm (not RDNA)), from the first revision of ggml-org/llama.cpp#33019: rows exactly at the short-row limit also take the short-row mat-vec kernel. Unset, it runs only on Jetson Thor, where decode of Qwen2.5-3B Q4_K_M was 18% faster and of OLMoE 7% faster; it was 1% to 3% slower on GB10; `true` runs it on every such GPU and `false` runs the upstream code everywhere. Sets `LLAMA_LOCALAI_SMALL_K_INCLUSIVE` before the model loads, unless it is already set. | `localai_small_k_inclusive:false` |
+| `localai_rdna35_q6k_mmq` | boolean | Switch of LocalAI's llama.cpp patch 0040 (AMD ROCm, RDNA3.5): Q6_K weights with 257 to 512 prompt tokens use the quantized matmul kernel instead of a dequantize and a hipBLAS matmul. Prompt processing 8.7% to 10.1% faster for a Q6_K 8B model on Strix Halo. Sets `LLAMA_LOCALAI_RDNA35_Q6K_MMQ` before the model loads, unless it is already set. Default: `true`. | `localai_rdna35_q6k_mmq:false` |
+| `localai_rdna35_fa_wmma_nogqa` | boolean | Switch of LocalAI's llama.cpp patch 0041 (AMD ROCm, RDNA3.5): models without grouped-query attention, such as OLMoE, run prompt attention on the WMMA flash attention kernel. Prompt processing 2% to 6% faster for OLMoE on Strix Halo. Sets `LLAMA_LOCALAI_RDNA35_FA_WMMA_NOGQA` before the model loads, unless it is already set. Default: `true`. | `localai_rdna35_fa_wmma_nogqa:false` |
+| `localai_metal_moe_fewrow` | boolean | Switch of LocalAI's llama.cpp patch 0070 (Apple Metal): tokens routed to the same Q8_0 expert share one read of its weights. Sets `LLAMA_LOCALAI_METAL_MOE_FEWROW` before the model loads, unless it is already set. Default: `true`. See [LocalAI speed patches]({{%relref "/models/engine-settings#localai-speed-patches" %}}). | `localai_metal_moe_fewrow:false` |
+| `localai_metal_fa_gqa` | boolean | Switch of LocalAI's llama.cpp patch 0071 (Apple Metal): decode attention reads each K/V element once per GQA group from a KV of 4096 tokens. Sets `LLAMA_LOCALAI_METAL_FA_GQA` before the model loads, unless it is already set. Default: `true`. | `localai_metal_fa_gqa:false` |
+| `localai_moe_stream` | boolean | Switch of LocalAI's llama.cpp patches 0082 and 0083 (MoE streaming engine): when `fit_stream` streams a MoE model with a GPU, the experts stay in the model file behind the tiers of the MoE cache, and prompts read each expert once per 4096-token ubatch with several threads. `false` streams the whole mapping as before. Sets `LLAMA_LOCALAI_MOE_STREAM` before the model loads, unless it is already set. Default: `true`. | `localai_moe_stream:false` |
+| `localai_moe_prefetch` | boolean | Switch of LocalAI's llama.cpp patch 0084 (MoE streaming read-ahead): while one layer of a streamed MoE model reads a prompt, the experts of the next layer that it used most are read from the disk into 384 MiB of host memory that `fit_stream` takes from the device tier. Same output. Unset reads ahead when the disk can do it in the time the layer computes and the device tier has room; `true` reads ahead always; `false` reads each expert when the layer needs it. Sets `LLAMA_LOCALAI_MOE_PREFETCH` before the model loads, unless it is already set. Default: unset. | `localai_moe_prefetch:false` |
+| `admission_order` | boolean | With paged serving, waiting requests go by priority class (with aging), then fewest prompt tokens not covered by a cache, then arrival, with an overtake cap; `false` keeps first come, first served. Default: `true`. | `admission_order:false` |
+| `prefill_cap` | integer | With paged serving, the most prompt tokens one request reads per step while other requests read prompts too; a request alone gets the whole step. `0` turns it off. Default: `512`. | `prefill_cap:0` |
+| `slot_attach` or `prefix_attach` | boolean | With paged serving, a request whose prompt starts with what another slot holds (busy or idle, at least 256 tokens) shares those KV cells instead of reading them again. Default: `true`. | `slot_attach:false` |
 | `cache_idle_slots` or `idle_slots_cache` | boolean | On a new task, save the previous slot's KV state into the prompt cache (and clear the slot) so a later request with the same prefix can warm-load it. Default: `true`. Auto-disabled by the server if `kv_unified=false` or `cache_ram=0`. | `cache_idle_slots:false` |
 | `n_ctx_checkpoints` or `ctx_checkpoints` | integer | Maximum number of context checkpoints per slot (used for partial-prefix recovery, e.g. SWA). Default: `32`. | `ctx_checkpoints:16` |
 | `checkpoint_min_step` or `checkpoint_min_spacing` (aliases: `checkpoint_every_nt`, `checkpoint_every_n_tokens`) | integer | Minimum spacing in tokens between context checkpoints. `0` disables the minimum-spacing gate. Default: `256`. (Renamed upstream from `checkpoint_every_nt`; semantics shifted from a fixed cadence to a minimum spacing.) | `checkpoint_min_step:1024` |
-| `split_mode` or `sm` | string | How to split the model across multiple GPUs: `none` (single GPU only), `layer` (default - split layers and KV across GPUs), `row` (split rows across GPUs), `tensor` (experimental tensor parallelism, requires `flash_attention: true`, manually set `context_size`, and a llama.cpp build that includes [#19378](https://github.com/ggml-org/llama.cpp/pull/19378); it historically also required KV-cache quantization to be disabled, but [#23792](https://github.com/ggml-org/llama.cpp/pull/23792) lifts that restriction so `cache_type_k`/`cache_type_v` quantization can be combined with tensor parallelism on builds that include it). | `split_mode:tensor` |
+| `split_mode` or `sm` | string | How to split the model across multiple GPUs: `none` (single GPU only), `layer` (default - split layers and KV across GPUs), `row` (deprecated upstream; use `tensor`), `tensor` (experimental tensor parallelism: each layer is split across all GPUs for lower token latency). `tensor` needs flash attention (`flash_attention: "on"`, or `"auto"`, which llama.cpp turns on in this mode), `fit_params:false` and a `context_size` you set yourself, and it is not implemented for every architecture. Quantized KV cache (`cache_type_k`/`cache_type_v`) works with it on the bundled llama.cpp ([#23792](https://github.com/ggml-org/llama.cpp/pull/23792)); `f16` is the safe choice. The NVIDIA CUDA backends ship NCCL for the GPU-to-GPU reductions. See the [tensor split configuration]({{%relref "/models/gpu-acceleration#llama-cpp-tensor-split" %}}). | `split_mode:tensor` |
+| `backend_sampling` or `gpu_sampling` | string | Where tokens are sampled: `off` (default, on the CPU), `on` (on the device that holds the output, such as the GPU) or `auto` (decided per request). `true`/`false` and `1`/`0` also work. See [Backend sampling](#backend-sampling) below. | `backend_sampling:auto` |
+| `backend_sampling_min_slots` | integer | With `backend_sampling:auto`, the number of requests that must run at the same time before a request samples on the GPU. Default: `16`. | `backend_sampling_min_slots:8` |
+| `grammar_engine` | string | Engine of the grammars that LocalAI builds from a JSON schema (`response_format` and tool calls): `auto` (default), `gbnf` or `llguidance`. See [Grammar engine](#grammar-engine) below. | `grammar_engine:gbnf` |
+| `grammar_max_repetition` | integer | Limit of the GBNF repetition check. llama.cpp stops at 2000, which the grammar of a large tool set exceeds: the request then fails with "number of rules that are going to be repeated ... exceeds sane defaults". Default: `100000`. The `LLAMA_GRAMMAR_MAX_REPETITION` environment variable sets it for every model when the option is not set. | `grammar_max_repetition:20000` |
 
 **Example configuration with options:**
 
@@ -724,17 +796,124 @@ options:
 
 **Note:** The `parallel` option can also be set via the `LLAMACPP_PARALLEL` environment variable, and `grpc_servers` can be set via the `LLAMACPP_GRPC_SERVERS` environment variable. Options specified in the YAML file take precedence over environment variables.
 
-An explicit `parallel: 1` (or `n_parallel: 1`) in the model options takes precedence over `LLAMACPP_PARALLEL`, like any other value. The environment variable is only used when neither option is set; if it is missing or not a number, the backend uses one slot.
+`fit_stream` can be set for the whole instance with the environment variable `LOCALAI_FIT_STREAM` (`off`, `auto` or `on`); the option of a model wins.
+
+An explicit `parallel: 1` (or `n_parallel: 1`) in the model options takes precedence over `LLAMACPP_PARALLEL`, like any other value. The environment variable is only used when neither option is set; if it is missing or not a number, the backend uses 8 slots with [paged serving](#paged-serving) (the default) and one slot without it.
+
+##### Backend sampling
+
+By default llama.cpp copies the logits of every slot to the host after each decode step and samples the slots one after the other on the CPU. With backend sampling (upstream `--backend-sampling`, [ggml-org/llama.cpp#25532](https://github.com/ggml-org/llama.cpp/pull/25532)) the sampler chain runs on the device that holds the output, so the copy goes away and the slots are sampled in parallel. The gain grows with the number of slots that decode together: one stream gains little, many concurrent streams gain the most. The feature is experimental upstream and is off by default.
+
+- `backend_sampling:on` asks for backend sampling on every request.
+- `backend_sampling:auto` decides per request. A request samples on the backend only when all of these hold: the model is offloaded to a GPU (a GPU device is present and `gpu_layers` is not `0`), `split_mode` is not `tensor`, the request has no grammar (no JSON schema, no `response_format` grammar, no tool-call grammar), no reasoning-budget sampler and no `logprobs`, and at least `backend_sampling_min_slots` requests (default `16`) are running, this one included. The decision is made when the request starts and holds for its whole generation.
+- `backend_sampling:off` keeps sampling on the CPU. A raw `--backend-sampling` flag in `options` still turns it on.
+
+Measured on a GB10 (DGX Spark) with Qwen3-8B: `backend_sampling:on` was neutral at 1 and 8 decoding streams and gave 2.5% more throughput at 12, 6.5% at 16 and 10% at 32, with the inter-token latency p99 25 to 40 ms higher. `auto` with 16 slots behind LocalAI was slower than `off`: about 16 requests in flight gave 277 against 300 tok/s and an inter-token latency p99 of 363 against 110 ms, because one batch then mixes requests sampled on the GPU and on the CPU. Use `on` for a model that serves many concurrent requests, and keep `off` (the default) otherwise.
+
+llama.cpp turns backend sampling off for a request by itself when the request uses a grammar, a reasoning budget (thinking models with tool calls) or logprobs taken before sampling, and for text-to-speech; `auto` leaves those requests on the CPU from the start. Only a prefix of the sampler chain made of top-k, top-p, min-p, temperature, penalties, logit bias and the final draw runs on the device; other samplers (typical-p, XTC, mirostat, DRY) run on the CPU.
+
+Known upstream issues at the time of writing: [#32141](https://github.com/ggml-org/llama.cpp/issues/32141) (`min_keep` and `min_p` handling), [#31840](https://github.com/ggml-org/llama.cpp/issues/31840) (pinned host buffers are allocated again each time a request ends) and [#32637](https://github.com/ggml-org/llama.cpp/issues/32637) (an invalid token on Metal with a small vocabulary). Test greedy output against `off` before you turn it on for a model.
+
+##### Grammar engine
+
+LocalAI constrains the output of the model with a grammar for JSON mode (`response_format` with a `json_schema`) and for tool calls when it builds the tool-call grammar itself. llama.cpp has two engines for these grammars:
+
+- **GBNF**: the grammar sampler of llama.cpp. It works in every build. It can be slow on a large schema, such as a big tool set, and llama.cpp rejects a grammar whose repetitions expand too far.
+- **[llguidance](https://github.com/guidance-ai/llguidance)**: a Rust engine that takes the JSON schema directly. It computes the allowed tokens faster on large schemas and supports more of JSON Schema. The llama.cpp backend images for Linux and macOS are built with it.
+
+The `grammar_engine` option selects the engine:
+
+| Value | Behavior |
+|---|---|
+| `auto` (default) | Use llguidance for the grammars LocalAI builds when the backend build has it, GBNF otherwise. The tool-call grammars of the chat template use GBNF. |
+| `gbnf` | Always use GBNF, exactly as upstream llama.cpp. |
+| `llguidance` | Use llguidance, also for the tool-call grammars of the chat template (see below). A build without it logs a warning and uses GBNF. |
+
+```yaml
+options:
+  - grammar_engine:gbnf
+```
+
+These grammars always use GBNF:
+
+- a grammar you write yourself (the `grammar` request field or the `grammar` key of the model config),
+- `response_format` of type `json_object`,
+- function calling with `mixed_mode: true` (free text or JSON) or `schema_type: llama3.1`.
+
+###### Tool-call grammars of the chat template
+
+When llama.cpp parses tool calls itself (`grammar.disable: true` with `use_tokenizer_template: true`), it builds a GBNF grammar from the chat template of the model. With `grammar_engine:llguidance`, the backend translates that grammar to llguidance when the request starts. It is the same grammar, for every template: no format has its own rules.
+
+- **Speed.** On GBNF, the cost of the allowed-token mask grows with the tool set, to tens of milliseconds per token with 48 or 128 tools. On llguidance it stays below about 1 ms. The backend first checks the token the model picked and computes the full mask only when that token is rejected, so text outside a tool call costs almost nothing.
+- **Large tool sets.** GBNF rejects some large schemas, for example an array with `maxItems: 2000` or hundreds of optional properties ("exceeds sane defaults", "chained more than 256 levels deep"). llguidance accepts them.
+- **Fallback.** If the grammar does not translate or llguidance rejects it, the request uses GBNF and the backend logs one warning. If llguidance fails during generation, or rejects a token that GBNF accepts, the request goes on with GBNF from that point. The output is never left without a grammar because of llguidance.
+- **Lazy grammars.** Most templates constrain the output only after a trigger such as `<tool_call>`. The trigger rules are the same as on GBNF.
+
+Under `auto`, these grammars stay on GBNF for now. To go fully stock, set `grammar_engine:gbnf`: every grammar then uses llama.cpp's GBNF sampler, as upstream.
+
+With llguidance (any grammar, also the JSON-schema grammars above), tokens that a model adds to its vocabulary, such as `<tool_call>` in Qwen, count as special tokens: the grammar matches them by token, not by text. As a result, such a token cannot appear inside a JSON string of the output as one token; the model can still write the same characters with ordinary tokens.
+
+With llguidance, an object in the schema that has no `required` list requires all its properties, and an object without `additionalProperties` allows no other property, as with the GBNF grammar of LocalAI. A `required` list and `additionalProperties` that the schema sets are kept, and keywords such as `minLength`, `pattern` and `maxItems`, which the GBNF converter ignores, are enforced. Between two JSON tokens the model may write one space or none, as with the GBNF grammar.
+
+Use `gbnf` when a model must behave exactly as before, for example when a prompt relies on whitespace that the GBNF grammar allows. Other backends ignore the option.
 
 ##### Hardware auto-tuning (and how to override it)
 
-On a detected GPU, LocalAI fills a few performance-relevant defaults the model config leaves unset - a larger physical batch on NVIDIA Blackwell, and a VRAM-scaled `parallel` slot count for concurrent serving. Both are gated on **per-device** VRAM at the model's context: when a large context already fills a single card (e.g. a 27B model with a 200k context across 2×16 GiB), the batch boost and the extra parallel slots are suppressed so they can't tip the tighter GPU into CUDA out-of-memory.
+On a detected GPU, LocalAI fills a few performance-relevant defaults the model config leaves unset - a larger physical batch (2048) on NVIDIA GB10 (DGX Spark) and Jetson Thor, and a VRAM-scaled `parallel` slot count for concurrent serving. Both are gated on **per-device** VRAM at the model's context: when a large context already fills a single card (e.g. a 27B model with a 200k context across 2×16 GiB), the batch boost and the extra parallel slots are suppressed so they can't tip the tighter GPU into CUDA out-of-memory.
+
+The larger batch needs a GPU that shares the system memory, as GB10 and Thor do: it was measured there. A Blackwell card with its own memory (RTX 50 series, RTX PRO) keeps the default batch of 512, because nobody measured the larger batch on one and its compute buffer comes out of the card's VRAM. Set `batch: 2048` in the model YAML to try it on such a card. In distributed mode the node's reported memory kind decides.
 
 Anything you set explicitly in the model YAML always wins, so to pin a value just set it (e.g. `batch: 512` or `options: ["parallel:1"]`). The effective values are logged at `INFO` when a model loads (`effective runtime tuning …`). To turn the hardware auto-tuning off entirely and run llama.cpp's stock behavior, set:
 
 ```
 LOCALAI_DISABLE_HARDWARE_DEFAULTS=true
 ```
+
+##### Paged serving
+
+With `parallel` above 1, the slots of a model share one KV cache (`kv_unified`, on by default). Without scheduling, when more requests arrive than that cache holds, the server runs out of cells mid-generation and fails every running request with "Context size has been exceeded". Paged serving, on by default, schedules the shared cache as a pool instead:
+
+- **Admission.** A request starts reading its prompt only when the pool has room for the prompt and its output reserve (`kv_output_reserve`), after what the running requests still need. Otherwise it waits in its slot, first come, first served. A waiting request holds no KV cells: its prompt cache entry is loaded when it is admitted.
+- **Preemption.** When the running requests outgrow the pool, one request is preempted: the one holding the fewest cells (the cheapest to recompute), the youngest on a tie. Its cells are freed, it waits ahead of newer requests, and when there is room for it plus some spare (twice `kv_output_reserve`, at least 256 cells) its tokens are computed again and it continues where it stopped. One request is preempted at most twice while another can be preempted instead. Keep preemption on: without it, a pool that overflows fails every in-flight stream with HTTP 500, and in a CPU benchmark with output lengths the clients did not declare, 25% to 67% of the requests failed; with it, all completed. The output does not change, apart from rare near ties in greedy decoding. Hybrid and recurrent models (Qwen3.5, LFM2, Granite-H) and speculative decoding with a draft model or MTP resume the same way: the recompute rebuilds the recurrent state and the draft's cache too. A request that cannot be recomputed (an image or audio prompt, aLoRA) is preempted only when nothing else can be: its state is saved to a RAM stash, capped by `cache_ram`, and restored when there is room. Score requests are never preempted. If the stash is full (or `cache_ram` is 0), such a request fails with the retryable error "KV pool full, preempted; retry the request".
+- **Prefix sharing.** A request whose prompt starts with the prompt of another request (a shared system prompt, the earlier turns of a conversation) starts from that slot's KV cells, even while the other request is still generating: the shared part is neither copied nor computed again. It needs at least 256 shared tokens and is off for sliding-window, hybrid and recurrent models, multimodal prompts and draft models. `slot_attach:false` turns it off.
+- **Drafting.** Speculative drafting is off unless the model asks for it (a draft model, or `spec_type:ngram-mod` to draft from n-grams of the model's own context) or the model file has an MTP head, which LocalAI turns on by itself. N-gram drafting speeds up repetitive output (code edits, lists, quoting the prompt) but on ordinary chat output it rarely finds a match: on a GB10 (DGX Spark) with Qwen3-8B it cost 3% on one stream and 6-7% at 32 streams. When drafting is on, it pauses while more than `spec_max_streams` streams decode, where batching pays more than drafting, and resumes when the count drops by a quarter. With `spec_mode:auto` (the default) MTP drafts for one stream at a time and pauses above it, and the other drafters do not pause: Automatic measures, for each number of streams, whether drafting is faster. With `adaptive` or `fixed` every drafter pauses above 4 streams. Set `spec_max_streams` to change the limit, or `spec_mode:off` to stop drafting.
+- **Order of waiting requests.** Requests that wait for a slot or for room in the pool go by priority class first (interactive chats before default API calls before batch work such as sub-agents, jobs and collection indexing; see `service_tier`), then by the prompt tokens no cache covers (cache hits and short prompts first), then by arrival. A request gains a class for every 20 s it waits, and goes by arrival once 8 later requests went first or it waited 30 s, so nothing starves. `admission_order:false` keeps first come, first served.
+- **Idle slots.** When the pool needs cells held by idle slots, the least recently used idle slot is saved to the RAM prompt cache and trimmed from the tail, only as much as needed (at least 256 cells). With `lazy_idle_save:true`, idle slots also skip the save-and-clear that happens after each new request and keep their cells until the pool needs them; it is off by default because in the GPU A/B it served fewer repeated prompts from the cache.
+- **Prefill budget.** `prefill_budget` limits how many prompt tokens a step reads while other requests generate. A long prompt then no longer stops the other streams for seconds. The default is `auto`: the budget follows the load, the whole batch (`batch`) while at most one stream decodes, then 2048 divided by the number of decoding streams, never below 128. `auto` counts only the streams that were already decoding when the oldest waiting long prompt arrived. So a long prompt that runs alone is read as fast as without a budget, and so is a burst of long prompts: the requests of the burst that finish their prompts first do not slow down the rest of the burst. Counting every decoding stream read a burst of 32 prompts of 4096 tokens in steps of 100 to 400 tokens, and each step paid the full fixed cost of a prompt step. A chat that arrives after the long prompt is not protected: it waits for the whole-batch steps of that prompt, as without a budget. The budget is a trade-off. On a GB10 (DGX Spark) with `batch:2048` and a 32K-token prompt among active chats, the worst gap between two tokens of a chat was about 246 ms with the budget, against 809 ms for stock llama.cpp, which has no budget. The cost is the long prompt: in an earlier run it got its first token after 26.4 s against 11.5 s without the budget. Turn it off (`prefill_budget:0`) for throughput when nobody chats while long prompts are read. A number sets a fixed budget, which also caps a prompt that runs alone: on a GB10 with one 64K-token prompt and `batch:2048`, `prefill_budget:256` gave 39% less prefill throughput than `auto`. Only prompts longer than `prefill_long` (default 1024 tokens) are held back: a burst of short prompts is read whole, as without a budget, because spreading it over budget-sized steps cost 4 to 5% of throughput and doubled the inter-token latency p99 in bursts of 16 and 32 requests, with no long prompt to protect the other streams from. `prefill_long:0` applies the budget to every prompt. When the budget reads a prompt in several small steps, the server makes the context checkpoint near the end of the prompt once, plus the one 4 tokens before the end, as for a prompt read in whole batches. Before, models that need checkpoints (hybrid and recurrent models, sliding-window attention) made one in every small step. In the model editor, the llama.cpp serving section shows it as **Keep other chats responsive while long prompts are read**, with three choices: Default, On (`auto`) and Off (`0`). The Default choice shows what it resolves to, as `Default (On)` or `Default (Off)`: what the loaded model reported, or else the default of this release, and always off while paged serving is off. While it is on, a tokens per step box for experts sets a fixed budget. With `paged_kv:false` the budget is off unless the model sets `prefill_budget`, so the server reads prompts like upstream llama.cpp.
+
+To turn it off for one model:
+
+```yaml
+options:
+  - paged_kv:false      # no admission control or preemption, and no prefill budget
+```
+
+A model that sets the pool and the slots explicitly:
+
+```yaml
+name: qwen3-8b
+backend: llama-cpp
+context_size: 32768   # the shared pool; or set kv_pool_tokens
+parameters:
+  model: Qwen3-8B-Q4_K_M.gguf
+options:
+  - parallel:16
+  - prefill_budget:512
+```
+
+Notes:
+
+- When `parallel` is not set in the options or in `LLAMACPP_PARALLEL`, paged serving uses 8 slots and logs it. The KV cache does not grow with the slots: they share `context_size`. On a GPU, LocalAI's hardware defaults set `parallel` from the VRAM, and set `parallel:1` on a GPU without room for more slots, so a tight fit keeps one slot.
+- Each slot keeps a little state of its own: the sampler, and for hybrid and recurrent models (Qwen3.5, Granite-H, Nemotron-H, LFM2) a recurrent state and up to `n_ctx_checkpoints` copies of it (context checkpoints, in host memory). For such a model LocalAI reads the state size from the GGUF header and:
+  - sets `n_ctx_checkpoints` so the checkpoints of all slots stay within the smaller of `cache_ram` (8 GiB by default) and a quarter of the host memory: slots x state x checkpoints, between 4 and 32 per slot. For example 6 for Qwen3.8-27B or Granite-4.0-H-Small at 8 slots, 20 for Qwen3.5-9B, and the default 32 for small models;
+  - on a GPU, counts one state per slot in the headroom check that picks the default `parallel`, so a tight fit gets fewer slots.
+  An explicit `n_ctx_checkpoints` or `parallel` always wins.
+- A model that sets `kv_unified:false`, `context_shift:true` or `cont_batching:false` runs without paged serving, with one info line in the log. Only `paged_kv:true` set explicitly together with one of those options fails the load, with an error that names the option.
+- A purely recurrent model (Mamba, RWKV) has no KV pool to share, so paged serving turns itself off for it at load, with one info line. Hybrid models (attention plus recurrent layers) keep it.
+- Embedding and rerank models run with paged serving too: their requests need no output reserve, and admission only waits when the pool is full.
+- `parallel` is the limit of requests in flight, waiting or running. Each slot can use the whole pool unless `kv_unified_per_slot` caps it.
+- The backend logs every admission wait (`waits = N`), every preemption (`preemptions = N`), how long a preempted request waited (`resuming after waiting`), and every last-resort abort (`aborts = N`).
+- Builds of the forks that do not carry LocalAI's llama.cpp patches (for example turboquant) run without paged serving; they warn only when a model sets `paged_kv:true` or `prefill_budget`.
 
 ##### Server-side prompt cache (repeated system prompts)
 
@@ -803,6 +982,10 @@ Keep these points in mind:
 - A slot that is busy with a request is served after that request ends.
 - The API is for `llama-cpp` only. Other backends return `501`.
 
+##### Disk prompt cache
+
+The RAM prompt cache is lost when the model unloads. The disk prompt cache keeps the state of long prompts (1,024 tokens or more, seen in at least two requests) on disk, per user, so a reload does not compute them again. It is on by default; `prompt_cache_disk:false` in `options:` turns it off for one model. See [Disk Prompt Cache]({{%relref "/models/disk-prompt-cache" %}}) for the options, the sizes and the retention.
+
 #### Reference
 
 - [llama](https://github.com/ggerganov/llama.cpp)
@@ -843,6 +1026,8 @@ parameters:
 ```
 
 The aliases `ik-llama` and `ik_llama` are also accepted.
+
+Flash attention is on by default, as in ik_llama.cpp itself. ik_llama.cpp has no automatic mode, so `flash_attention: auto` (the value LocalAI uses when the key is not set) and `on` turn it on, and `off` turns it off. A quantized V cache (`cache_type_v`) needs it on.
 
 #### Reference
 
@@ -898,6 +1083,34 @@ The `cache_type_k` / `cache_type_v` fields map to llama.cpp's `-ctk` / `-ctv` fl
 
 - [llama-cpp-turboquant](https://github.com/TheTom/llama-cpp-turboquant)
 - [Tracked branch: `feature/turboquant-kv-cache`](https://github.com/TheTom/llama-cpp-turboquant/tree/feature/turboquant-kv-cache)
+
+
+### olala (llama.cpp fork for the Olala models)
+
+[OVHai-LLM/llama.cpp](https://github.com/OVHai-LLM/llama.cpp) is a `llama.cpp` fork (MIT) that adds the `olala` architecture, a Mamba3 hybrid mixture-of-experts. Upstream `llama.cpp` cannot load these models, so they run on this separate backend. It shares the gRPC server sources with the stock `llama-cpp` backend, which stays unchanged.
+
+The backend is pinned to a fork commit. Models of the [Olala v1.0 mini 7A1B](https://huggingface.co/OVHaiLLM/Olala-v1.0-mini-7A1B-GGUF) family are in the model gallery (`olala-v1.0-mini-7a1b-*`).
+
+#### Notes
+
+- Use the `bf16` file on GPU. Quantized weights on GPU backends can produce NaN. The Q5_K_M, Q6_K and q8_0-safe2 files are for CPU.
+- Do not quantize the model with a generic recipe: it can produce NaN. Use the files published by the model authors.
+- The context size is at most 32768 and is shared by parallel requests. The model cannot shift its context, so a prompt longer than the context fails.
+- The chat template takes a `reasoning_effort` of `disabled`, `low`, `medium` (default) or `high`. Set it per request with `reasoning_effort`, or per model with `reasoning_effort:` in the model YAML. The model card recommends `temperature: 0.8`, `top_p: 0.9` and `top_k: 40`.
+- The reasoning text and tool calls come back in the usual `reasoning_content` and `tool_calls` fields.
+- This build ships for Linux x86-64 (CPU and NVIDIA CUDA 12). Other platforms are not built yet.
+
+#### Setup
+
+```bash
+local-ai backends install olala
+local-ai models install olala-v1.0-mini-7a1b-q5-k-m
+```
+
+#### Reference
+
+- [OVHai-LLM/llama.cpp](https://github.com/OVHai-LLM/llama.cpp), branch `olala-master`
+- [Olala-v1.0-mini-7A1B-GGUF](https://huggingface.co/OVHaiLLM/Olala-v1.0-mini-7A1B-GGUF)
 
 
 ### vLLM
@@ -1013,7 +1226,7 @@ configs, maps); `options:` is a convenience for flat flags.
 #### Multi-node data parallelism
 
 `engine_args.data_parallel_size > 1` combined with the
-`local-ai p2p-worker vllm` follower lets a single model span multiple
+`local-ai worker vllm` follower lets a single model span multiple
 GPU nodes. See [vLLM Multi-Node (Data-Parallel)]({{% relref
 "/administration/distributed-mode#vllm-multi-node-data-parallel" %}})
 for the head/follower configuration and a worked Kimi-K2.6 example.

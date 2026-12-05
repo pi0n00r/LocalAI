@@ -1,6 +1,6 @@
 {
   "title": "Updates",
-  "supporting": "Backends, library backends and add-ons that have a newer version.",
+  "supporting": "Backends, library backends, add-ons and gallery models that have a newer version.",
   "loading": "Loading updates",
   "adminOnly": {
     "title": "Updates are for administrators",
@@ -40,7 +40,8 @@
     "name": {
       "gallery": "Backend gallery",
       "library": "Backend library",
-      "addons": "Add-ons"
+      "addons": "Add-ons",
+      "models": "Model gallery"
     },
     "checked": "checked {{when}}",
     "ok": "checked",
@@ -66,7 +67,8 @@
     "title": {
       "gallery": "The backend gallery check failed, so backends may have updates that are not shown.",
       "library": "The library check failed, so library backends may have updates that are not shown.",
-      "addons": "The add-on check failed, so add-ons may have updates that are not shown."
+      "addons": "The add-on check failed, so add-ons may have updates that are not shown.",
+      "models": "The model gallery check failed, so models may have updates that are not shown."
     },
     "lastGood": "The list below is from the last good check, {{when}}. Reason: {{error}}.",
     "noGood": "No check has worked yet. Reason: {{error}}.",
@@ -87,21 +89,23 @@
     "ready": "Ready to update",
     "current_one": "{{count}} up to date",
     "current_other": "{{count}} up to date",
-    "selectAll": "Select all ready",
-    "selectNone": "Select none",
     "show": "Show",
-    "hide": "Hide"
+    "hide": "Hide",
+    "other": "Other models"
   },
   "row": {
     "tag": {
       "gallery": "Backend",
       "library": "Library backend",
-      "addon": "Add-on"
+      "addon": "Add-on",
+      "model": "Model"
     },
     "origin": {
       "gallery": "Backend gallery",
       "library": "Library: {{id}}",
-      "libraryUnnamed": "Library"
+      "libraryUnnamed": "Library",
+      "model": "Gallery {{gallery}}",
+      "modelUnnamed": "Model gallery"
     },
     "signed": "signed",
     "versions": "{{from}} to {{to}}",
@@ -110,7 +114,6 @@
     "drift_one": "{{count}} differs",
     "drift_other": "{{count}} differ",
     "old": "from an earlier check",
-    "select": "Select {{name}}",
     "update": "Update",
     "updateNamed": "Update {{name}}",
     "check": "Check",
@@ -136,18 +139,17 @@
     },
     "updatingPhase": "Updating: {{phase}}",
     "updatingPlain": "Updating",
-    "addonConfirm": "Needs your confirmation in this browser",
+    "queued": "Queued, waiting for a free slot",
     "nodesAction": "Nodes",
     "nodesNamed": "Show the nodes of {{name}}",
-    "needsConfirm": "{{name}} runs on nodes and needs your confirmation first. Use Update on its row."
+    "heldBack": "Held back: this release did not start. Automatic updates skip it until a new release comes out. Update it here to try again."
   },
   "bulk": {
     "start": "Update {{count}} ready",
     "running": "Updating {{current}} of {{total}}",
     "summary": "{{done}} updated, {{failed}} failed, {{skipped}} skipped",
-    "details": "Details",
     "retryFailed": "Retry failed ({{count}})",
-    "dismiss": "Dismiss"
+    "review": "Review updates"
   },
   "check": {
     "result_one": "Check finished: {{count}} update.",
@@ -156,10 +158,6 @@
     "failedSources_other": "{{count}} sources failed.",
     "throttled": "A check ran moments ago. This is its result."
   },
-  "live": {
-    "updated": "{{name}} was updated.",
-    "failed": "{{name}} was not updated."
-  },
   "empty": {
     "title": "Nothing to update yet",
     "body": "Install a backend or an add-on and its updates show here.",
@@ -167,26 +165,7 @@
     "addons": "Open Apps"
   },
   "dialog": {
-    "title": "Update ready",
-    "intro": "Choose what to update. Each one is updated on its own, one after another, and counts as done only when a new check no longer lists it. A failure does not stop the others.",
-    "selection": "Select what to update",
-    "selectAll": "Select all",
-    "selectNone": "Select none",
-    "item": "Update {{name}}",
-    "versions": "{{from}} to {{to}}",
-    "blocked": "Cannot start",
-    "start": "Update selected",
-    "starting": "Updating...",
-    "retry": "Retry failed ({{count}})",
-    "again": "New selection",
-    "close": "Close",
-    "closeRunning": "Close (keeps running)",
-    "runningNote": "Closing this window does not stop the updates.",
-    "progress": "Updating {{current}} of {{total}}",
-    "summary": "{{done}} updated, {{failed}} failed, {{skipped}} skipped",
-    "empty": "Nothing to update.",
-    "selectedCount_one": "{{count}} selected",
-    "selectedCount_other": "{{count}} selected"
+    "close": "Close"
   },
   "item": {
     "queued": "Queued",
@@ -266,5 +245,294 @@
     "otherOrigin": "Library {{library}}",
     "otherOriginChannel": "Library {{library}}, channel {{channel}}",
     "runningNote": "Stop keeps the nodes that have not started from starting."
+  },
+  "model": {
+    "chip": {
+      "edited": "Edited",
+      "held": "Held",
+      "unknown": "Not known",
+      "gone": "Not in the gallery",
+      "cleanup": "Old version kept"
+    },
+    "phase": {
+      "queued": "waiting to start",
+      "starting": "starting",
+      "preflight": "checking the disk, the backend and the files",
+      "staging": "downloading the new files",
+      "unloading": "stopping the model",
+      "committing": "switching to the new version",
+      "loading": "starting the new version",
+      "confirmed": "done",
+      "rolling-back": "putting the old version back",
+      "rolled-back": "old version put back",
+      "failed": "failed",
+      "resolving": "finding the files",
+      "downloading": "downloading",
+      "verifying": "checking the files",
+      "persisting": "saving"
+    },
+    "detail": {
+      "failed": "The upgrade failed: {{message}}. The old version keeps serving.",
+      "rolledBack": "The upgrade failed and the old version was put back: {{message}}. The old version keeps serving.",
+      "updating": "Upgrading: {{phase}}",
+      "edited_one": "You edited {{count}} key that this update also changes. Choose which value to keep.",
+      "edited_other": "You edited {{count}} keys that this update also changes. Choose which value to keep.",
+      "configOnly": "Only the config or the prompt templates change. Nothing downloads.",
+      "files_one": "{{count}} file changes.",
+      "files_other": "{{count}} files change.",
+      "held": "Held at this version.",
+      "heldNewer": "Held at this version. The gallery has a newer one.",
+      "legacy": "LocalAI did not record where this model came from. Adopt it to get updates. Your config is not changed.",
+      "notChecked": "Not checked yet.",
+      "checkFailed": "The check could not read the gallery entry: {{message}}",
+      "unreadable": "The model files could not be read: {{message}}",
+      "gone": "No gallery lists {{entry}} any more. The installed version keeps working.",
+      "cleanup_one": "Upgraded. The old version stays on disk ({{count}} file) until you remove it.",
+      "cleanup_other": "Upgraded. The old version stays on disk ({{count}} files) until you remove it."
+    },
+    "action": {
+      "upgrade": "Upgrade",
+      "upgradeNamed": "Upgrade {{name}}",
+      "removeOld": "Remove old version",
+      "removeOldNamed": "Remove the old version of {{name}}",
+      "hold": "Hold this version",
+      "release": "Release hold",
+      "releaseNamed": "Release the hold on {{name}}",
+      "more": "More actions for {{name}}",
+      "adopt": "Adopt",
+      "adoptNamed": "Adopt {{name}}",
+      "retryAdopt": "Retry adopt",
+      "retryAdoptNamed": "Retry adopting {{name}}",
+      "choose": "Choose gallery and entry"
+    },
+    "dialog": {
+      "title": "Upgrade {{name}}?",
+      "intro": "From {{from}} to {{to}}. Nothing changes until you confirm.",
+      "loadedTitle": "{{name}} is loaded now.",
+      "loadedBody": "The upgrade stops it, switches the files and the config, and starts it again. Requests to it wait or fail until it is back. If the new version does not start, the old one is put back.",
+      "notLoaded": "{{name}} is not loaded now. The upgrade starts the new version once to check that it works, and puts the old one back if it does not.",
+      "loadUnknown": "Could not tell whether {{name}} is loaded. If it is, the upgrade stops it and starts it again.",
+      "filesTitle": "Files",
+      "noFiles": "No file changes.",
+      "disk": "The new files download next to the old ones, so the disk needs room for both. The gallery does not give the file sizes, so the space needed is not known before the download.",
+      "diskNone": "Nothing downloads.",
+      "uncheckedTitle_one": "{{count}} file has no checksum in the gallery.",
+      "uncheckedTitle_other": "{{count}} files have no checksum in the gallery.",
+      "uncheckedBody": "The upgrade does not download weights without a checksum, so it stops at the first check.",
+      "configOnly": "Apply only the config and the prompt templates",
+      "configOnlyHint": "This update changes no model file, so nothing downloads.",
+      "keysTitle": "Keys you edited that the update also changes",
+      "keysIntro": "Choose the value to keep for each key. The upgrade cannot start until every key has a choice.",
+      "keepMine": "Keep mine",
+      "takeGallery": "Take the gallery's",
+      "notSet": "not set",
+      "kept_one": "Kept as you set it: {{keys}}. The update does not change it.",
+      "kept_other": "Kept as you set them: {{keys}}. The update does not change them.",
+      "after": "The old version stays on disk after the upgrade. Remove it with \"Remove old version\".",
+      "missing_one": "Choose a value for {{count}} key",
+      "missing_other": "Choose a value for {{count}} keys",
+      "confirm": "Upgrade",
+      "confirmStop": "Stop and upgrade",
+      "needChoices": "The server asks for a choice on more keys. Choose a value for each, then confirm again.",
+      "startFailed": "The upgrade could not start: {{message}}"
+    },
+    "change": {
+      "added": "new",
+      "changed": "changed",
+      "removed": "removed"
+    },
+    "role": {
+      "weights": "weights",
+      "mmproj": "vision projector",
+      "template": "prompt template",
+      "artifact": "artifact",
+      "config": "config"
+    },
+    "remove": {
+      "title": "Remove the old version of {{name}}?",
+      "body_one": "This deletes {{count}} old file that the upgrade kept. The model keeps running on the new version. This cannot be undone.",
+      "body_other": "This deletes {{count}} old files that the upgrade kept. The model keeps running on the new version. This cannot be undone.",
+      "confirm": "Remove old version",
+      "pending": "Removing…"
+    },
+    "live": {
+      "started": "The upgrade of {{name}} started.",
+      "failed": "{{name}}: {{message}}",
+      "removed_one": "{{name}}: {{count}} old file removed.",
+      "removed_other": "{{name}}: {{count}} old files removed.",
+      "held": "{{name}} is held at this version.",
+      "released": "{{name}} is no longer held.",
+      "adopted": "{{name}} adopted from gallery {{gallery}}. LocalAI now checks it for updates.",
+      "adoptedDiffers": "{{name}} adopted from gallery {{gallery}}. Its files differ from the gallery entry, so an update is offered.",
+      "adoptedNoCheck": "{{name}} adopted, but the update check failed: {{message}}",
+      "adoptFailed": "{{name}} could not be adopted: {{message}}"
+    },
+    "card": {
+      "title": "Updates",
+      "current": "Up to date",
+      "open": "Open Updates",
+      "holdHint": "Offer no update for this model until you turn this off."
+    },
+    "adopt": {
+      "title": "Adopt {{name}}",
+      "intro": "More than one gallery lists this model. Choose the entry it came from.",
+      "legend": "Gallery entries",
+      "gallery": "Gallery {{gallery}}",
+      "after": "LocalAI records the entry and checks it for updates. Your config is not changed.",
+      "failed": "Could not adopt: {{message}}",
+      "introNone": "Name the gallery and the entry this model came from.",
+      "galleryLabel": "Gallery",
+      "galleryAny": "Any gallery",
+      "search": "Search entries",
+      "match": "matches this model",
+      "loading": "Loading entries...",
+      "none": "No entry found in this gallery. Try another search or type gallery@entry below.",
+      "pickGallery": "Choose a gallery to list its entries, or type gallery@entry below.",
+      "freeLabel": "Or type gallery@entry",
+      "freePlaceholder": "gallery@entry",
+      "needsInput": "Needs your choice: {{message}}",
+      "rowFailed": "Could not adopt: {{message}}"
+    },
+    "bulk": {
+      "title": "Models with no recorded gallery",
+      "count": "{{count}} models have no recorded gallery origin.",
+      "adoptAll": "Adopt all ({{count}})",
+      "dismissAll": "Dismiss all",
+      "summary": "Adopted {{adopted}}, need your choice {{input}}, failed {{failed}}.",
+      "leftInput": "{{name}} needs a gallery and an entry: {{message}}",
+      "leftFailed": "{{name}} failed: {{message}}",
+      "retry": "Retry the {{count}} left",
+      "done": "Adopt all: {{adopted}} adopted, {{input}} need your choice, {{failed}} failed."
+    },
+    "dismiss": {
+      "action": "Dismiss (do not track)",
+      "done": "{{count}} models left untracked.",
+      "restored": "{{count}} models tracked again.",
+      "failed": "Could not change what is tracked: {{message}}",
+      "restore": "Restore",
+      "restoreNamed": "Restore {{name}}",
+      "restoreAll": "Restore all",
+      "group": "Not tracked: {{count}}",
+      "chip": "Not tracked"
+    }
+  },
+  "review": {
+    "title_one": "Review {{count}} update",
+    "title_other": "Review {{count}} updates",
+    "loadingTitle": "Review updates",
+    "intro": "Nothing changes until you start.",
+    "loading": "Reading the plan",
+    "loadError": "Could not read the plan of the updates.",
+    "selectAll": "Select all",
+    "selectNone": "Select none",
+    "selected_one": "{{count}} of {{total}} selected",
+    "selected_other": "{{count}} of {{total}} selected",
+    "order": "Backends go first, then models, then add-ons one at a time. Each update keeps the previous version until the new one is running. You can close this window and leave the page once it starts.",
+    "group": {
+      "backends": "Backends ({{count}})",
+      "addons": "Add-ons ({{count}})",
+      "models": "Models ({{count}})"
+    },
+    "item": "Update {{name}}",
+    "backsUp": "Backs up your data",
+    "modelNote": "Not selected by default: a model update reloads it. The old files stay until you confirm.",
+    "blocked": "Cannot start: {{reason}}",
+    "empty": "Nothing to update.",
+    "start_one": "Update {{count}} item",
+    "start_other": "Update {{count}} items",
+    "startOne": "Update",
+    "cancel": "Cancel",
+    "singleTitle": "Update {{name}}?",
+    "singleLoading": "Update",
+    "singleNote": "The old version stays until the new one is running.",
+    "risk": {
+      "stopsModels_one": "Stops {{count}} loaded model while it switches",
+      "stopsModels_other": "Stops {{count}} loaded models while it switches",
+      "stopsModelsNodes_one": "Stops {{count}} loaded model on {{nodes}} nodes while it switches",
+      "stopsModelsNodes_other": "Stops {{count}} loaded models on {{nodes}} nodes while it switches",
+      "migratesData": "Your data is migrated. A verified backup is taken first.",
+      "editedKeys_one": "You edited {{count}} setting of this model. Use {{action}} on its row to choose what to keep.",
+      "editedKeys_other": "You edited {{count}} settings of this model. Use {{action}} on its row to choose what to keep.",
+      "held": "This version waits for your approval.",
+      "cluster_one": "Updates on {{count}} node",
+      "cluster_other": "Updates on {{count}} nodes",
+      "drift_one": "{{count}} node runs a different build now. The update moves every node to the new one.",
+      "drift_other": "{{count}} nodes run a different build now. The update moves every node to the new one.",
+      "configOnly": "Changes only the model's settings. Nothing is downloaded."
+    },
+    "follow": "Show the run"
+  },
+  "run": {
+    "group": "This update run",
+    "title_one": "Updating {{count}} item",
+    "title_other": "Updating {{count}} items",
+    "count": {
+      "updated_one": "{{count}} updated",
+      "updated_other": "{{count}} updated",
+      "running_one": "{{count}} running",
+      "running_other": "{{count}} running",
+      "waiting_one": "{{count}} waiting",
+      "waiting_other": "{{count}} waiting",
+      "attention_one": "{{count}} needs attention",
+      "attention_other": "{{count}} need attention"
+    },
+    "started": "Started {{when}}",
+    "finished": "Finished {{when}}",
+    "result": {
+      "attention_one": "{{updated}} updated, {{count}} needs attention",
+      "attention_other": "{{updated}} updated, {{count}} need attention",
+      "done_one": "{{count}} updated",
+      "done_other": "{{count}} updated",
+      "cancelled_one": "Update run cancelled, {{count}} updated",
+      "cancelled_other": "Update run cancelled, {{count}} updated",
+      "clean": "Nothing was left half-updated",
+      "unknown_one": "{{count}} result is not confirmed yet",
+      "unknown_other": "{{count}} results are not confirmed yet"
+    },
+    "progress": "Progress of the update run",
+    "cancelRemaining": "Cancel remaining",
+    "retryFailed": "Retry failed",
+    "dismiss": "Dismiss",
+    "actionFailed": "The request failed: {{message}}",
+    "phase": {
+      "queued": "Queued",
+      "running": "Updating",
+      "updated": "Updated",
+      "failed": "Failed",
+      "rolled_back": "Rolled back",
+      "cancelled": "Cancelled",
+      "skipped": "Skipped",
+      "unconfirmed": "Not confirmed"
+    },
+    "queued": {
+      "afterBackends": "Waiting for the backends.",
+      "oneAddon": "Add-ons update one at a time.",
+      "waitingFor": "Waiting for {{name}}.",
+      "plain": "Waiting to start.",
+      "afterModels": "Waiting for the models.",
+      "backendLimit": "Waiting for a free backend slot.",
+      "sameBackend": "Waiting for another operation on this backend.",
+      "oneModel": "Models update one at a time."
+    },
+    "detail": {
+      "updating": "Updating",
+      "node": "Node {{index}} of {{count}}: {{message}}",
+      "failed": "{{reason}}. {{name}} is still on {{version}} and your data is unchanged.",
+      "rolledBack": "The new version did not start: {{reason}}. {{name}} is still on {{version}} and your data is unchanged.",
+      "unconfirmed": "Could not confirm. Check again to see which version {{name}} is on.",
+      "cancelled": "Cancelled. {{name}} is still on {{version}}.",
+      "skipped": "Skipped.",
+      "skippedWhy": "Skipped: {{reason}}.",
+      "checking": "Checking that the update applied."
+    },
+    "details": {
+      "toggle": "Details",
+      "code": "Code: {{code}}",
+      "node": "{{name}}: {{phase}}",
+      "none": "The server gave no more details."
+    },
+    "busy": "An update run is in progress.",
+    "unavailable": "Update runs are not available on this server.",
+    "auto": "Automatic update"
   }
 }

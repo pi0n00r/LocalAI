@@ -16,6 +16,8 @@ If you want to run LocalAI on a server, in a container or in a cluster, use the 
 This app replaces the older LocalAI launcher. If you used the older launcher, download this app once, as described below. Your models, backends and settings stay in `~/.localai`. See [Move from the older launcher](#move-from-the-older-launcher).
 {{% /callout %}}
 
+When the managed server listens only on loopback, you can approve an add-on’s requested host access without signing in. To keep these changes locked, set `LOCALAI_ADDON_HOST_UI_GRANTS_WITHOUT_AUTH=false` in the app’s environment settings and restart the server. The app does not enable this default when you expose the server to the network.
+
 ## Install on Linux
 
 When the app is released, download the AppImage for your CPU and its checksum file from the [releases page](https://github.com/mudler/LocalAI/releases):
@@ -33,13 +35,15 @@ chmod +x LocalAI-Launcher-x86_64.AppImage
 ./LocalAI-Launcher-x86_64.AppImage
 ```
 
-You can also start the file from your file manager. The file is large (about 120 MB), because it contains Electron and Chromium. It needs the libraries of a normal desktop (X11 or Wayland).
+You can also start the file from your file manager. The file is large (about 140 MB), because it contains Electron and Chromium. It needs the libraries of a normal desktop (X11 or Wayland).
 
-An AppImage needs FUSE 2 to mount itself. Ubuntu 24.04 and later do not install it by default. Install it with `sudo apt install libfuse2t64` (Ubuntu 24.04 and later) or `sudo apt install libfuse2` (Ubuntu 22.04). If you cannot install FUSE 2, start the AppImage with this option. It extracts the image to a temporary folder and runs it from there:
+An AppImage mounts itself with FUSE. The x86_64 file carries its own FUSE support, so it does not need the `libfuse2` package. It does need the FUSE kernel module and the `fusermount` (or `fusermount3`) program of your distribution. If FUSE is not available, start the AppImage with this option. It extracts the image to a temporary folder and runs it from there:
 
 ```bash
 ./LocalAI-Launcher-x86_64.AppImage --appimage-extract-and-run
 ```
+
+The x86_64 AppImage also starts on Linux systems that do not use glibc, such as Alpine and other musl-based distributions. It carries its own glibc and libraries for that case. The system needs `bash`, and the app uses software rendering there. The launcher keeps a small private folder (the loader) in `$XDG_RUNTIME_DIR`, in `~/.cache` or in `/tmp`, and runs from it.
 
 ### Sandbox on Ubuntu 24.04 and later
 
@@ -107,6 +111,24 @@ When the server is ready, the window shows the LocalAI web interface. You can us
 
 The status bar shows the state of the server and a server switcher. To hide or show it, use **Show status bar** in the **View** menu, in the tray menu or in Settings, or press Ctrl+Shift+L (Cmd+Shift+L on macOS).
 
+### Check status from the tray
+
+Open the tray menu to see the last snapshot of the selected server. The menu opens from memory without waiting for the server. On desktops that notify the launcher when the menu opens, opening it starts a refresh for the next opening. Linux StatusNotifier hosts do not send this notification for the main tray menu. To get a new snapshot there, choose **Refresh status**, then open the menu again. The launcher does not poll for tray updates.
+
+**Loaded models** lists up to two names from `/system`, followed by a count of any remaining models. **Workers** shows healthy workers out of registered workers, for example `Workers: 3 / 4`. Standalone servers do not show a worker count. A failed request does not mean zero models or workers. **Last checked** shows when the launcher last obtained a complete snapshot.
+
+## Server settings
+
+Open **Settings** to set up the server on this computer. The sections under **LocalAI** and **Advanced** cover the options that you can otherwise set with flags or environment variables of `local-ai run`. Use the search box to find one by a plain word, a flag name or a variable name.
+
+- Settings that the web interface can also change apply at once.
+- Other settings wait until you select **Apply and restart**. Select **Review** to see the changes first.
+- Passwords, tokens and keys are kept as secrets and are not shown again.
+- An option that your system environment sets is read-only.
+- **Command line** shows the equivalent `local-ai run` command, with secrets hidden.
+
+Cluster options have no setting. Set them under **Settings > Environment variables**.
+
 ## Servers
 
 Open **Settings > Servers** to keep several LocalAI servers. One of them is the default.
@@ -114,17 +136,19 @@ Open **Settings > Servers** to keep several LocalAI servers. One of them is the 
 - **This computer** is the server that the app manages for you.
 - A remote server is a server you reach by address. Add it with its address, for example `https://localai.example.com`. The app tests it before it saves it. A server that asks you to sign in counts as reachable. You sign in in the web interface.
 
+- A server **over P2P** is a server you reach with an invite link, also when it is behind a home router. Select **Have an invite link? Paste it instead** in the add form, and paste the link that the server owner made in **Swarm**, **P2P**, **Share** (a device invite). The app pairs this computer with the server and shows a four-word **confirmation phrase**. The server shows the same words: check that they match. Pairing needs LocalAI on this computer, because the app uses its `local-ai p2p pair` and `local-ai p2p forward` commands. The server then opens at a fixed local address, `http://127.0.0.1:<port>`, and you sign in as usual. The list shows **P2P** and how the app reaches the server: direct, hole punched or through a relay. See [P2P]({{% relref "/administration/p2p" %}}).
+
 If a remote server is the default, the app opens it at once. It does not install, start or update the local server. To keep the local server running in the background anyway, turn on **Keep this computer's server running too**.
 
 To change the server, use the switcher in the status bar. The shortcut is Ctrl+Shift+S, or Cmd+Shift+S on macOS. If you pick a server in the switcher, it becomes the default. If you pick This computer, the app starts it, and installs it first when it is missing.
 
-The app does not save the password or the API key of a remote server. You sign in again in the web interface when the server asks. The API key of the server on this computer is kept encrypted when your system has a keyring. Without a keyring, the app keeps it for the current session only.
+The app does not save the password or the API key of a remote server. You sign in again in the web interface when the server asks. GitHub and OIDC sign-in work in the window: the pages of the identity provider that the server's sign-in redirects to open in the app, for at most 10 minutes, and the app keeps the session. The API key of the server on this computer is kept encrypted when your system has a keyring. Without a keyring, the app keeps it for the current session only.
 
 If the address is plain `http`, the app shows a warning and a **Remote, not encrypted** chip in the status bar.
 
 ## Updates
 
-The app checks for a new LocalAI server version once a day. It never installs an update without asking you. Open **Settings > Updates** to check by hand, to see the installed version and to change the update channel. The app also updates itself from the same releases. On Linux, **Restart to update** replaces the AppImage file. On macOS it installs the update it downloaded. On Windows it runs the new installer, which closes the app, installs the update and starts the app again. The portable zip does not update itself.
+The app checks for a new LocalAI server version once a day. It never installs an update without asking you. Open **Settings > Updates** to check by hand, to see the installed version and to change the update channel. The app also updates itself from the same releases (from the development build on the Development channel, see below). On Linux, **Restart to update** replaces the AppImage file. On macOS it installs the update it downloaded. On Windows it runs the new installer, which closes the app, installs the update and starts the app again. The portable zip does not update itself.
 
 ### Update channels
 
@@ -134,7 +158,7 @@ The app checks for a new LocalAI server version once a day. It never installs an
 | Release candidates | The newest release, including release candidates. |
 | Development | The rolling `dev-master` build of the server, made from the `master` branch. |
 
-The Development channel is not supported. It installs the binaries that are described in [Development builds]({{% relref "/start/install" %}}#development-builds), with names like `local-ai-master-<os>-<arch>`. It also starts the server with the development backend images, by setting `LOCALAI_PREFER_DEV_BACKENDS`. Backends that are already installed stay as they are. The app asks you to confirm the first change to this channel. The app shows a Development chip while you use This computer. If a remote server is the default, the channel applies to This computer only.
+The Development channel is not supported. It installs the binaries that are described in [Development builds]({{% relref "/start/install" %}}#development-builds), with names like `local-ai-master-<os>-<arch>`. It also tells the server to prefer the development backend images. This is a server setting that you can change in the web interface. Backends that are already installed stay as they are. The app also updates itself from the `dev-master` build while this channel is on: the next development build of the app is offered like a release update, and the same checksum check applies. A development build of the app (version like `5.0.1-dev.42`) updates itself only on this channel. The portable Windows zip does not update itself. The app asks you to confirm the first change to this channel. The app shows a Development chip while you use This computer. If a remote server is the default, the channel applies to This computer only.
 
 When you leave the Development channel with **Back to Stable**, the app keeps the development binary as a rollback copy. The app also keeps the previous binary after each update. If a new server binary does not become ready, the app restores the previous one.
 
@@ -149,9 +173,9 @@ gh run list --repo mudler/LocalAI --workflow launcher-electron-dev.yaml --branch
 gh run download RUN_ID --repo mudler/LocalAI --name localai-launcher-dev-linux-amd64
 ```
 
-A development build has a version like `5.0.1-dev.42`. It never updates itself. To get a newer one, download it again. A development DMG is normally signed and notarized. If it is not, macOS stops the first start. Open **System Settings > Privacy & Security** and select **Open Anyway** next to the message about LocalAI Launcher.
+A development build has a version like `5.0.1-dev.42`. It updates itself only when the update channel is Development, and never from the release feed. On Stable or Release candidates, download a newer one again. A development DMG is normally signed and notarized. If it is not, macOS stops the first start. Open **System Settings > Privacy & Security** and select **Open Anyway** next to the message about LocalAI Launcher.
 
-This is different from the Development update channel above, which updates the LocalAI server.
+The Development update channel above updates the LocalAI server and the app together.
 
 ## Move from the older launcher
 
@@ -164,11 +188,29 @@ The older launcher was a different program with the same purpose. It does not up
 
 The new app reads the same `~/.localai` folder. Your models, backends and settings stay. From now on the app updates itself from the releases page.
 
+## Registry credentials
+
+The server on this computer can pull backends, models and add-ons from private registries. To give it the credentials, open **Settings > Models** and use **Registry credentials**. Each rule has:
+
+- **Registry**: the registry host, with an optional port and path, for example `registry.example` or `registry.example:5000/team`. You can add `https://` in front. Plain `http://` registries are not supported here.
+- **Type**: **Basic** (a user name and a password) or **Bearer token**.
+- The secret: the password or the token.
+
+The app keeps the secret in its secret store, with the API key, and does not show it again. To change a rule, select **Edit**. Leave the secret empty to keep the stored one. If you change the type or the registry host, you must type the secret again.
+
+When the server starts, the app writes `registry-credentials.yaml` next to `launcher.json`. This file contains the rules and the names of environment variables, but not the secrets. The app gives the secrets to the server in those environment variables and sets `LOCALAI_CREDENTIALS_FILE` to the file. For the format of the file and how a rule matches a pull, see [Private Registries and Galleries]({{% relref "/models/private-sources" %}}).
+
+- While there is at least one rule, this file replaces the `credentials.yaml` of the data folder. The server does not read your `credentials.yaml` then.
+- If you set `LOCALAI_CREDENTIALS_FILE` yourself, the app does not use its rules. Settings shows a notice.
+- The server reads the file only when it starts. After you add, change or remove a rule, restart the server.
+
+**Test** sends a request with the credential to `https://<registry>/v2/` and shows the result. It sends the credential only to that registry, never follows a redirect to another address, and never skips certificate errors. Some registries, such as Docker Hub, GHCR and Quay, use a separate sign-in service that gives out tokens. For these, Test cannot check the credential and shows **Cannot check here: this registry uses token sign-in.** The server can still use the credential.
+
 ## Where your data is
 
 On Linux and macOS, the app keeps everything for the local server under `~/.localai`:
 
-- Models and backends. To move them, open Settings and select **Change...** next to the folder, then choose a folder in the dialog.
+- Models and backends. To move them, open **Settings > Storage** and select **Change...** next to the folder, then choose a folder in the dialog.
 - `bin`, with the `local-ai` server binary and `local-ai.previous`, the copy that the app keeps for a rollback.
 - The server configuration.
 - `launcher.json`, the settings of the app, including the saved server addresses.
@@ -192,7 +234,7 @@ To remove the app, delete the AppImage file on Linux, or drag LocalAI Launcher f
 
 ### The AppImage does not start
 
-If you see an error about FUSE or `libfuse.so.2`, install `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later), or run the file with `--appimage-extract-and-run` as shown above. Check that the file is executable: `chmod +x LocalAI-Launcher-x86_64.AppImage`.
+If you see an error about FUSE, install `fuse3` (or `fuse`) so that `fusermount` is available, or run the file with `--appimage-extract-and-run` as shown above. An AppImage from an earlier release needs `libfuse2` (`libfuse2t64` on Ubuntu 24.04 and later). Check that the file is executable: `chmod +x LocalAI-Launcher-x86_64.AppImage`.
 
 ### Windows asks about the firewall
 

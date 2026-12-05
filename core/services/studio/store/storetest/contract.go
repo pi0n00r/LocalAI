@@ -14,16 +14,15 @@ import (
 	"time"
 	"unicode/utf8"
 
-	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
-	. "github.com/onsi/gomega/gstruct"
-
 	"github.com/mudler/LocalAI/core/services/studio/bgjob"
 	"github.com/mudler/LocalAI/core/services/studio/connsets"
 	"github.com/mudler/LocalAI/core/services/studio/egress"
 	"github.com/mudler/LocalAI/core/services/studio/session"
 	"github.com/mudler/LocalAI/core/services/studio/session/sessiontest"
 	"github.com/mudler/LocalAI/core/services/studio/store"
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	. "github.com/onsi/gomega/gstruct"
 )
 
 // New returns an empty store for one spec. Clean up with DeferCleanup.
@@ -55,6 +54,49 @@ func Run(newStore New) {
 	// The loop's own transcript contract.
 	sessiontest.RunStoreSuite(func() session.Store { return newStore() })
 	runSearch(newStore)
+	It("reads only the requested range of a scoped output", func() {
+		s := newStore()
+		c := ctx()
+		chat(s, "output-chat", "owner")
+		const key = "0123456789abcdef0123456789abcdef-report.txt"
+		data := []byte(strings.Repeat("€", 10000) + "END")
+		Expect(s.PutOutput(c, "owner", "output-chat", key, data, 1<<20)).To(Succeed())
+		for _, off := range []int64{0, 7, 30000, int64(len(data))} {
+			b, size, err := s.ReadOutputPage(c, "owner", "output-chat", key, off)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(size).To(Equal(int64(len(data))))
+			Expect(string(b)).To(Equal(string(data[off:min(size, off+session.OutputPageBytes)])))
+		}
+		_, _, err := s.ReadOutputPage(c, "another", "output-chat", key, 0)
+		Expect(err).To(MatchError(session.ErrNotFound))
+		_, _, err = s.ReadOutputPage(c, "owner", "output-chat", key, int64(len(data)+1))
+		Expect(err).To(MatchError(session.ErrInvalid))
+	})
+	It("serializes output publication with deletion and suppresses duplicate browser receipts", func() {
+		c := ctx()
+		s := newStore()
+		chat(s, "output-chat", "owner")
+		const key = "0123456789abcdef0123456789abcdef-report.txt"
+		done := make(chan error, 8)
+		for range 8 {
+			go func() { done <- s.AppendOutputOnce(c, "owner", "output-chat", "op", "receipt") }()
+		}
+		for range 8 {
+			Expect(<-done).To(Succeed())
+		}
+		entries, err := s.Entries(c, "output-chat", 0, 10)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(entries).To(HaveLen(1))
+		go func() { done <- s.PutOutput(c, "owner", "output-chat", key, []byte("ok"), 16) }()
+		Expect(s.DeleteChat(c, "owner", "output-chat")).To(Succeed())
+		if err := <-done; err != nil {
+			Expect(err).To(MatchError(session.ErrNotFound))
+		}
+		Expect(s.PutOutput(c, "owner", "output-chat", key, []byte("late"), 16)).To(MatchError(session.ErrNotFound))
+		chat(s, "output-chat", "owner")
+		_, err = s.ReadOutput(c, "owner", "output-chat", key)
+		Expect(err).To(MatchError(session.ErrNotFound))
+	})
 
 	It("skill switches round-trip, survive a chat update and belong to the owner", func() {
 		s := newStore()
@@ -155,6 +197,25 @@ func Run(newStore New) {
 		Expect(s.SetMcpOff(ctx(), "alice", "c1", nil)).To(Succeed())
 		rec, _ = s.GetChat(ctx(), "alice", "c1")
 		Expect(rec.McpOff).To(BeEmpty(), "after clearing")
+	})
+
+	It("plugin switches round-trip, survive a chat update and belong to the owner", func() {
+		s := newStore()
+		chat(s, "c1", "alice")
+		Expect(s.SetPluginsOff(ctx(), "alice", "c1", []string{"in-1", "in-2"})).To(Succeed())
+		rec, err := s.GetChat(ctx(), "alice", "c1")
+		Expect(err).NotTo(HaveOccurred())
+		Expect(rec.PluginsOff).To(Equal([]string{"in-1", "in-2"}))
+		stale := rec
+		stale.PluginsOff = nil
+		stale.Title, stale.Updated = "Renamed", t0.Add(time.Minute)
+		Expect(s.UpdateChat(ctx(), stale)).To(Succeed())
+		rec, _ = s.GetChat(ctx(), "alice", "c1")
+		Expect(rec.PluginsOff).To(HaveLen(2), "want the switches kept")
+		Expect(s.SetPluginsOff(ctx(), "bob", "c1", []string{"x"})).To(MatchError(session.ErrNotFound), "another principal's SetPluginsOff")
+		Expect(s.SetPluginsOff(ctx(), "alice", "c1", nil)).To(Succeed())
+		rec, _ = s.GetChat(ctx(), "alice", "c1")
+		Expect(rec.PluginsOff).To(BeEmpty(), "after clearing")
 	})
 
 	It("built-in tool switches round-trip, survive a chat update and belong to the owner", func() {
@@ -532,10 +593,11 @@ func Run(newStore New) {
 		s := newStore()
 		rec := session.ChatRecord{ID: "c1", Principal: "alice", Title: "New", Created: t0, Updated: t0, Kind: session.KindChat, Model: "qwen3",
 			AddonsOff: []string{"office"}, McpOff: []string{"connector:k1"}, BuiltinsOff: []string{"web"},
-			BuiltinsOn: []string{"saved_agents"}, SkillsOff: []string{"builtin:pdf"}}
+			BuiltinsOn: []string{"saved_agents"}, SkillsOff: []string{"builtin:pdf"}, PluginsOff: []string{"in-1"}}
 		Expect(s.CreateChat(ctx(), rec)).To(Succeed())
 		got, err := s.GetChat(ctx(), "alice", "c1")
 		Expect(err).NotTo(HaveOccurred())
+		Expect(got.PluginsOff).To(Equal([]string{"in-1"}))
 		Expect(got.AddonsOff).To(Equal([]string{"office"}))
 		Expect(got.McpOff).To(Equal([]string{"connector:k1"}))
 		Expect(got.BuiltinsOff).To(Equal([]string{"web"}))

@@ -4,17 +4,20 @@ import { updateView } from './updateState.js'
 // Tabs: My add-ons is for everyone; Find add-ons and Sources are management and
 // the server checks administration again on every call they make. What the old
 // Installed tab showed is now the Details of an add-on in My add-ons, so an old
-// ?tab=installed address lands on My add-ons.
-export const TABS = ['apps', 'browse', 'libraries', 'access']
+// ?tab=installed address lands on My add-ons. Plugins (compatible with the
+// Claude Code plugin format) is for everyone who has the plugins feature.
+export const TABS = ['apps', 'browse', 'libraries', 'access', 'plugins']
 export const ADMIN_TABS = new Set(['browse', 'libraries', 'access'])
 
-export function resolveTab(requested, isAdmin) {
-  if (requested && TABS.includes(requested) && (isAdmin || !ADMIN_TABS.has(requested))) return requested
+const allowed = (tab, isAdmin, plugins) => (isAdmin || !ADMIN_TABS.has(tab)) && (tab !== 'plugins' || plugins)
+
+export function resolveTab(requested, isAdmin, { plugins = false } = {}) {
+  if (requested && TABS.includes(requested) && allowed(requested, isAdmin, plugins)) return requested
   return 'apps'
 }
 
-export function visibleTabs(isAdmin) {
-  return TABS.filter(tab => isAdmin || !ADMIN_TABS.has(tab))
+export function visibleTabs(isAdmin, { plugins = false } = {}) {
+  return TABS.filter(tab => allowed(tab, isAdmin, plugins))
 }
 
 // The first-run card: shown to someone who can install add-ons, once the list
@@ -360,6 +363,19 @@ export function untrustedSource(entry, preview) {
   return !entry || entry.official !== true
 }
 
+// Who signed an add-on that is not official: the identity the administrator
+// pinned for its library, which the host stamps on the entry and on the
+// preview. It is shown as data next to the warning, never instead of it, and
+// the host sends it only for a signed, non-official source. The preview wins
+// because the host builds it for this install. It is not proof by itself: a
+// preview from an index hint is not verified yet, and the install enforces
+// the pinned signer it carries. An official entry names nobody.
+export function signedBy(entry, preview) {
+  if (entry && entry.official === true) return ''
+  const pick = (v) => (v && typeof v.signer === 'string' ? v.signer.trim() : '')
+  return pick(preview) || pick(entry)
+}
+
 // ---- Icons, groups and categories ---------------------------------------------
 
 // The category of an add-on, for the groups of the installed list and the
@@ -392,4 +408,15 @@ export function groupTiles(tiles, opts) {
   const out = GROUPS.map(id => ({ id, tiles: [] }))
   for (const tile of tiles) out.find(g => g.id === groupOf(tile, opts)).tiles.push(tile)
   return out.filter(g => g.tiles.length > 0)
+}
+
+// The entry of the install from a file whose dialog was closed, as an
+// operation the row can show: it runs (no queue, no stop) or it failed, with
+// the words of the failure. The server runs a file install inline, so it has
+// no job to cancel.
+export function fileOperation(file, id) {
+  return {
+    jobID: `file:${id}`, addonId: id, isAddon: true, taskType: 'upgrade', state: file.state, phase: 'working', progress: 0, cancellable: false,
+    fileFailure: file.state === 'failed' ? { outcome: file.outcome, error: file.error } : null,
+  }
 }

@@ -9,7 +9,7 @@ Turn add-ons on and off, back up and restore their data, and check for and apply
 ## Add-ons page and management
 
 The web UI serves one page for add-ons at `/app/addons`, called **Add-ons**. It is
-shown to a caller who holds the `addons` feature, and to anyone who can open a built-in
+shown to a caller who holds the `addons` feature or the `plugins` feature, and to anyone who can open a built-in
 tile (none today). Studio and Talk are add-ons: they are listed only while they
 are installed. The first tab is **My add-ons**. Administrators also
 reach **Find add-ons** and **Sources**. The tabs are a
@@ -26,7 +26,19 @@ need the previous sidebar can set `LOCALAI_LEGACY_NAVIGATION=true` (flag
 `--legacy-navigation`); it also brings back the Add-ons hub, a one-tab bar over `/app/addons` that the legacy sidebar lists. The switch is a rollback aid and is removed one release after the
 new navigation ships; the UI reads it from the `addon_navigation` key of `/api/features`.
 
-A tab is addressed as `/app/addons?tab=browse|libraries`; My add-ons has no `tab`. What the
+### The Plugins tab
+
+The page has a **Plugins** tab for everyone who holds the `plugins` feature, which is on by default. It manages the plugins in the Claude Code plugin format: skills, commands and remote MCP servers that LocalAI reads from plugin marketplaces. Plugins are not add-ons, and they do not need the add-on runtime: with the runtime off (`addons` false in `/api/features`), `/app/addons` still opens, with the Plugins tab alone.
+
+The tab has three views, addressed as `/app/addons?tab=plugins&view=browse|installed|marketplaces`:
+
+- **Browse** lists the plugins of the active marketplaces. A card shows what the plugin adds and whether it runs code, when an install, a review or the curated list says so.
+- **Installed** lists the installs for everyone and your own, with your switch, **Update**, **Details**, **Roll back** and **Remove**. `&install=<ID>` opens the details of one install.
+- **Marketplaces** lists the marketplaces. Administrators add, refresh, switch and remove them here.
+
+`&plugin=<name@marketplace>` opens the review of that plugin, the link that `local-ai plugins install` and the LocalAI Assistant give for a plugin that runs code. An administrator installs a plugin that runs code, for everyone, from the browser only; a user installs a plugin that runs no code for themselves while `plugins_user_installs` is on. See [Plugins]({{% relref "/features/plugins" %}}) for the rules, the API and the settings.
+
+A tab is addressed as `/app/addons?tab=browse|libraries|plugins`; My add-ons has no `tab`. What the
 former Installed tab showed is the **More details** section of an add-on in My add-ons, so
 `?tab=installed` opens My add-ons. The management link of an app
 (`/app/addons?manage=ID`) opens My add-ons with the details of that add-on open.
@@ -63,7 +75,7 @@ restore removed addon-specific route registrations.
 ### The Studio add-on
 
 The Studio add-on (`studio`) is a packaged add-on. It is not shipped with LocalAI: install
-it from **Find add-ons** with **Install and turn on**. Once it is usable, it appears in
+it from **Find add-ons** with **Install**, then turn it on. Once it is usable, it appears in
 My add-ons and can be shown in the sidebar. Until then the sidebar, My add-ons and the Home `/studio`
 command do not list it, and the old Studio links open the add-on page, which says the
 add-on is not available.
@@ -90,7 +102,7 @@ the `media` locale files of the web UI, in every language the web UI has.
 ### The Talk add-on
 
 The Talk add-on (`talk`) is a packaged add-on, separate from Studio. Install it from
-**Find add-ons** with **Install and turn on**. It adds the page `/app/addons/talk/talk` (main page) for
+**Find add-ons** with **Install**. It adds the page `/app/addons/talk/talk` (main page) for
 users with the `addons` feature. The page opens a WebRTC session to a realtime pipeline
 through `/v1/realtime/calls` and reads the pipeline list from `/api/pipeline-models`, with
 the signed-in user's own session; the core keeps both routes. The page uses the MCP servers
@@ -100,7 +112,7 @@ files of the add-on, in every language of the web UI.
 ### The Voice add-on
 
 The Voice add-on (`voice`) is a packaged add-on. It is not shipped with LocalAI: install it
-from **Find add-ons** with **Install and turn on**. Once it is usable, it appears in
+from **Find add-ons** with **Install**, then turn it on. Once it is usable, it appears in
 My add-ons and can be shown in the sidebar.
 
 The add-on has one page, `/app/addons/voice/voice`, and one entry in My add-ons. Its
@@ -134,7 +146,7 @@ views, built from one source directory into each add-on.
 ### The Face add-on
 
 The Face add-on (`face`) is a packaged add-on, separate from the Voice add-on. It is not
-shipped with LocalAI: install it from **Find add-ons** with **Install and turn on**. Once it
+shipped with LocalAI: install it from **Find add-ons** with **Install**. Once it
 is usable, it appears in My add-ons and can be shown in the sidebar.
 
 | Page | Path | Who sees it |
@@ -156,7 +168,7 @@ same views, built from one source directory into each add-on.
 
 The Fine-tuning add-on (`fine-tuning`) and the Quantization add-on (`quantization`) are
 packaged add-ons. They are not shipped with LocalAI: install them from **Find add-ons**
-with **Install and turn on**. Once usable, they appear in My add-ons and can be shown in the sidebar.
+with **Install**. Once usable, they appear in My add-ons and can be shown in the sidebar.
 
 | Add-on | Page | Path | Who sees it |
 |---|---|---|---|
@@ -192,7 +204,7 @@ A caller without the `addons` feature sees only the built-in cards (none today),
 call `GET /api/addons/apps` for that caller.
 
 With nothing installed, an administrator sees three add-ons from the sources, each with
-**Install and turn on**, and a link to **Find add-ons**. A search that matches nothing says
+**Install**, and a link to **Find add-ons**. A search that matches nothing says
 that no add-on matches it.
 
 The pane also lists the pages the add-on names in
@@ -231,10 +243,10 @@ writes keep the operation identity and outcome-unknown rule of the lifecycle act
 
 | Action | Kind | Arguments | Payload |
 |---|---|---|---|
-| `catalog-search` | read | `text`, `kind` (`addon` by default, `backend` or `all`), `sourceId`, `offset`, `limit` (at most 100) | `{releases, total}`; only releases for the owner's configured target platform are listed, and `total` counts that set |
+| `catalog-search` | read | `text`, `kind` (`addon` by default, `backend` or `all`), `sourceId`, `offset`, `limit` (at most 100) | `{releases, total, failed}`; only releases for the owner's configured target platform are listed, and `total` counts that set. `failed` is present when a library could not be read (see below) |
 | `catalog-details` | read | request `addonId`; `sourceId`, `version` | `{release, installed}`; `installed` is `null` or `{version, generation, enabled}` |
 | `catalog-sources` | read | none | `{sources}`; each source has `refresh` once the owner fetched it |
-| `addons-installed` | read | none | `{addons}`, the installed view below |
+| `addons-installed` | read | none | `{addons}`, the installed view below; `preinstallFailures` when entries of a [preinstall file]({{% relref "/addons/install-and-update#preinstall-add-ons" %}}) failed |
 | `catalog-source-save` | write | one source: `id`, `name`, `url`, `enabled`, `policy`, `authReference`; `removed: true` deletes it | the stored source |
 | `catalog-source-refresh` | write | `sourceId` | `{sourceId, count, checkedAt, lastSuccess}` |
 | `upgrade` | write | `sourceId`, `version` | the operation status |
@@ -250,7 +262,16 @@ A refresh is a write because it makes the owner fetch a remote document. A libra
 disabled, unreachable or invalid answers 503 with `outcome_unknown` and the original
 operation ID, like any other write whose result cannot be proved; the `refresh` object of
 `catalog-sources` says what the owner last learned (`checkedAt`, `lastSuccess`, `count`,
-`failed`).
+`failed`, and `error`, the reason the last fetch failed).
+
+One library that fails does not empty the list. `catalog-search` without a `sourceId`
+answers with the releases of every library that loaded, and `failed` names each library
+that did not: `{sourceId, name, error, lastSuccess}` (`lastSuccess` is absent when the
+library never loaded). A library that was never fetched yet is left out without a report.
+The releases of a failed library are not listed, because the owner cannot resolve or
+install them until the next good refresh. A request that names the failing library
+(`catalog-search` with its `sourceId`, `catalog-details`) answers with the refresh error, and
+so does a search when every library failed.
 
 ### Installed view
 
@@ -276,6 +297,9 @@ never reads a failed check as current. See
 collected in this release, so the page has no log view; the `state` and `restarts` fields
 are the health evidence it shows.
 
+An add-on that the [preinstall file]({{% relref "/addons/install-and-update#required-add-ons" %}}) requires
+cannot be turned off, removed or purged.
+
 Uninstalling stops the addon and removes its package from use. Its data, identity and
 grants are kept, so a later install of the same addon picks them up. The page says so
 before it submits the uninstall.
@@ -295,8 +319,18 @@ for the add-on's resources, makes its pending proposals invalid, drains the work
 admitted (bounded), stops the add-on and copies its data: every SQLite file is written
 with `VACUUM INTO`, so the write-ahead log is part of the copy and the copy holds no log
 of its own. Scratch directories named `exports` and `tmp` are not copied, and symbolic
-links are never followed. The owner's access state (resources and shares), the proposals
+links are never followed. The cache folders that the installed package declares in
+`data.cache` (see [Cache folders]({{% relref "/addons/contract-reference/manifest#cache-folders" %}}))
+are not copied, hashed or counted either: they hold files the add-on makes again, such as
+unpacked trees or copies of its programs, so a backup and the time the add-on is stopped for
+it do not grow with them. The backup `manifest.json` lists them under `cache`. The owner's access state (resources and shares), the proposals
 of the add-on and the conversation selections are copied beside it.
+
+Ordinary files are copied sparsely so holes in files such as Sandbox VM disks do not
+become allocated zero-filled regions in the backup. Their logical size and digest stay
+the same. The free-space check counts the space each file has allocated, not its
+logical size, so a large sparse disk with little data does not block a backup. On
+Windows the copy does not keep holes, and the check uses logical sizes.
 
 A backup is a directory `<root>/backups/<id>/<backupId>` of mode `0700` with files of mode
 `0600`. Its `manifest.json` records the creation time, the reason (`manual`, `upgrade` or
@@ -307,8 +341,8 @@ digest is read again and every SQLite file passes `PRAGMA integrity_check`. Only
 it renamed into place and flushed. A backup that fails, is cancelled or does not fit
 leaves nothing behind, and the add-on is started again if it was meant to run.
 
-The free space is checked before anything is copied: it must be at least the size of
-the data plus a margin of 16 MiB or a tenth of the data. A backup that does not fit
+The free space is checked before anything is copied: it must be at least the allocated
+size of the data (without the cache folders) plus a margin of 16 MiB or a tenth of the data. A backup that does not fit
 answers `503` with the type `insufficient_storage` and changes nothing.
 
 Retention is explicit: the owner keeps `BackupKeep` backups per add-on (default three)
@@ -345,7 +379,10 @@ recorded before it runs:
 A failure at any step before the publication is undone. When the data was not touched,
 the old generation runs again. When the candidate began to migrate and the format is the
 same, the verified backup is put back before the old generation starts, and what the
-candidate left is kept as a recovery copy. When the migration changes the data format and
+candidate left is kept as a recovery copy. The cache folders of the backup come back
+empty, never with what the candidate left in them, and the old generation fills them
+again. The cache that was there before the upgrade stays in the recovery copy until it is
+purged. When the migration changes the data format and
 fails, the add-on stays unavailable in the state `needs-recovery`: the previous package
 is retained and so is the verified backup, but the previous package cannot read data the
 new one began to change, so nothing starts it. The administrator restores the backup or
@@ -359,7 +396,8 @@ Add-ons without data keep the plain upgrade and start the candidate as before.
 ### Restore
 
 `POST /api/addons/{id}/recovery/restore` restores one backup. The add-on must not be
-running, and the request carries the add-on ID typed as `confirm`. The backup must
+running, except a [required add-on]({{% relref "install-and-update#required-add-ons" %}}) that is
+on, which LocalAI stops for the restore and starts again. The request carries the add-on ID typed as `confirm`. The backup must
 belong to the add-on named in the route: a backup of another add-on is refused with
 `invalid_request` before anything is touched. The backup is verified before anything changes. Its files are staged beside the data and swapped in
 atomically; the data they replace stays as a recovery copy, named `previous-<id>`, until
@@ -406,7 +444,10 @@ recorded before it starts and finished by the owner after a crash. It touches no
 add-on and removes the owner's records of the add-on's resources only when `data` is in
 the scope. Purging the data also removes the OAuth client an administrator approved for
 the add-on. An uninstall keeps that client, so a reinstall needs no new approval.
-Purging the data clears `needs-recovery`.
+Purging the data clears `needs-recovery`. A purge of a
+[required add-on]({{% relref "install-and-update#required-add-ons" %}}) is refused with
+`required_by_deployment`, except a purge of its data only while it needs recovery. The
+add-on does not have to be off for that purge.
 
 ### Routes and rules
 
@@ -541,6 +582,19 @@ check resolved) and optionally `generation`. The owner then:
 3. for an add-on with data, backs it up, drains it and migrates it under the data recovery
    described above, and publishes the new generation only when it starts.
 
+The route records the upgrade and returns at once with the operation in the
+`accepted` phase and a `jobId`. The upgrade then runs in the background on the
+server's operation queue, the same queue and limit as backend operations
+(**Concurrent Backend Operations**): you can submit the upgrades of several
+add-ons at once and close the page. The add-on owner still runs one add-on
+operation at a time, so they run one after the other. The upgrade shows in
+`GET /api/operations` (`isAddon`, `taskType` `upgrade`) with its step, and
+`POST /api/operations/{jobId}/cancel` cancels it while it waits or downloads.
+The pins are checked again when it starts. A restart fails an upgrade that is
+still queued or running with the code `interrupted`; the last good generation
+keeps running. Read the result with `operation-status` and the same
+`operationId`.
+
 Repeating an `operationId` returns the recorded result and does not run again, from
 any frontend. Two requests with the same pins and different operation IDs run once: the
 second is `upgrade_conflict`, in flight or finished. Two upgrades to different candidates
@@ -569,6 +623,8 @@ tried again until the library lists a different one. With the setting off, nothi
 upgrades by itself. Each scheduled pass reads the current owner-host policy, so
 changes take effect without a restart. If the owner policy is unavailable, the
 pass skips upgrades and logs an error; it does not use frontend-local settings.
+
+On a server that keeps upgrade runs, the pass starts one run with the source `auto` for the add-ons it would upgrade, with the same rules, and the run writes its own items to the inbox (see [Automatic updates are runs]({{% relref "/models/upgrade-runs#automatic-updates-are-runs" %}})). A release that waits for approval then ends as a failed item of the run that says it is held. A server without runs upgrades inside the pass, and the next paragraph applies.
 
 At the end of a pass the owner writes one item to the inbox of the administrators when it did something: "Add-ons: 1 updated automatically, 1 waiting for approval". It names the add-ons that were upgraded, the ones that failed, and the ones that wait for an administrator because the new version needs host access that nobody approved (an automatic upgrade never approves). A failure or a wait links to the updates that need you. A pass that did nothing writes nothing, and the same add-on failing or waiting for the same candidate again is not written again, also after a restart. The owner is the only writer, so the item exists once in a cluster. With the setting off nothing is written, and add-on updates are not in the backend digest of the inbox; see [Updates in the inbox]({{% relref "/models/backends#updates-in-the-inbox" %}}).
 
@@ -614,8 +670,9 @@ the check found an update with a digest, **Update** replaces the reason. A check
 shows why, and you can run it again.
 
 The Apps page has no bulk update and no check of all add-ons. **Open Updates** in its
-bar goes to the Updates page, where **Update N ready** runs the add-on updates one after
-another (a failure does not stop the others, and a held one waits for approval), and
+bar goes to the Updates page, where **Update N ready** opens a review and then starts an
+update run on the server. The run updates the add-ons one at a time, after the
+backends; a failure does not stop the others, and a held one waits for approval. And
 **Check now** reads the library of every installed add-on again. A check applies
 nothing, and an add-on that cannot be checked does not stop the others. Add-ons that
 share a library are all checked, whether they are turned on or off, and every one with a

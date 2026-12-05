@@ -40,7 +40,7 @@ const card = (page) => page.locator(`[data-testid="addon-tile"][data-app="${ID}"
 const sheetCard = (page) => page.getByTestId('addon-detail').filter({ has: page.locator(`[data-app="${ID}"]`) })
 // The state as the sheet's header shows it. The Details area repeats the
 // observed state under Health, so a bare role query would match both.
-const sheetState = (page, name) => sheetCard(page).locator('.ad-pane__meta').getByRole('img', { name: `State: ${name}` })
+const sheetState = (page, name) => sheetCard(page).locator('.ao-pane__meta').getByRole('img', { name: `State: ${name}` })
 
 test.describe.configure({ mode: 'serial' })
 
@@ -70,7 +70,7 @@ test.describe('Add-ons foundation through real servers', () => {
       const { context, page } = await browserAs(browser, node, 'member')
       await page.goto('/app/addons')
       await expect(card(page)).toBeVisible({ timeout: 30_000 })
-      await expect(card(page).locator('.ad-tile__state')).toHaveText('Running')
+      await expect(card(page).locator('.ao-tile__state')).toHaveText('Running')
       await context.close()
     }
   })
@@ -80,7 +80,9 @@ test.describe('Add-ons foundation through real servers', () => {
       const { context, page } = await browserAs(browser, node, 'member')
       await page.goto('/app/addons')
       await expect(card(page)).toBeVisible({ timeout: 30_000 })
-      await expect(page.getByRole('tablist')).toHaveCount(0)
+      // A member with the plugins feature has the Plugins tab next to the
+      // list, and no tab of an administrator.
+      await expect(page.getByRole('tab')).toHaveText([/^Installed/, 'Plugins'])
       await expect(page.getByRole('button', { name: /^Turn (on|off)$/ })).toHaveCount(0)
       await expect(page.getByRole('link', { name: 'Manage' })).toHaveCount(0)
       // The detail sheet hides them as well.

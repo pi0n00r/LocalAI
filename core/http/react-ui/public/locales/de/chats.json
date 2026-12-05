@@ -10,9 +10,7 @@
     "folder": "Zu überwachender Ordner",
     "saveEdit": "Speichern",
     "cancelEdit": "Abbrechen",
-    "create": "Trigger erstellen",
     "edit": "Bearbeiten",
-    "dismiss": "Ablehnen",
     "receipt": {
       "scheduled": "Geplant:",
       "watching": "Überwacht:",
@@ -67,8 +65,17 @@
       "stop": "Schalte ihn aus oder lösche ihn unter Trigger",
       "actsLabel": "Berechtigungen",
       "limitLabel": "Zeitlimit",
-      "limitClamped": "{{limit}}, vom Administrator auf {{ceiling}} gekürzt"
-    }
+      "limitClamped": "{{limit}}, vom Administrator auf {{ceiling}} gekürzt",
+      "doesLabel": "Macht",
+      "tellsYouLabel": "Meldet sich",
+      "doesWatch": "Führt Erinnerungen für {{source}}, standardmäßig {{offset}}.",
+      "tellsWatch": "Nur wenn es etwas bringt: eine Änderung von jemand anderem, eine geplante Zusammenfassung oder eine Überschneidung.",
+      "tellsEvery": "Nach jedem Lauf.",
+      "tellsOnChange": "Wenn die Antwort sich vom letzten Lauf unterscheidet.",
+      "tellsOnProblem": "Nur wenn ein Lauf fehlschlägt."
+    },
+    "approve": "Genehmigen",
+    "notNow": "Nicht jetzt"
   },
   "mcpPage": {
     "title": "MCP-Konnektoren",
@@ -192,6 +199,8 @@
       "basics": "Verbindung",
       "name": "Name",
       "nameHelp": "Erscheint im Werkzeuge-Menü eines Chats.",
+      "agentsOnly": "Nur für Agenten",
+      "agentsOnlyHelp": "Wird in Chats ohne Agent nicht angeboten. Ein gespeicherter Agent, der ihn nennt, nutzt ihn weiterhin.",
       "url": "Adresse",
       "urlHelp": "Server in einem privaten Netz werden abgelehnt, außer ein Administrator erlaubt sie.",
       "command": "Befehl",
@@ -275,6 +284,13 @@
       "done": "{{count}} importiert. Sie sind ausgeschaltet: Testen und schalten Sie sie unten ein.",
       "failed": "{{name}} wurde nicht importiert: {{error}}",
       "left": "Die nicht importierten Server bleiben in diesem Browser."
+    },
+    "plugin": {
+      "tag": "Plugin: {{name}}",
+      "switch": "{{name}} wird mit dem Plugin {{plugin}} ein- und ausgeschaltet",
+      "title": "Verwaltet vom Plugin {{name}}",
+      "body": "Das Plugin hat diesen Konnektor erstellt und entfernt ihn, wenn du das Plugin ausschaltest. Du kannst ihn hier nicht ändern.",
+      "manage": "Plugin öffnen"
     }
   },
   "connectorsPage": {
@@ -418,7 +434,7 @@
     },
     "consent": {
       "title": "Diesen Befehl auf diesem Rechner ausführen?",
-      "body": "Befehle laufen auf diesem Rechner ohne Isolierung. Sie können Dateien lesen, die LocalAI lesen kann, und das Internet und Ihr Netzwerk erreichen.",
+      "body": "Befehle laufen auf diesem Rechner ohne Isolierung. Sie können Dateien lesen, die {{appName}} lesen kann, und das Internet und Ihr Netzwerk erreichen.",
       "once": "Einmal ausführen",
       "always": "Immer auf dieser Instanz",
       "deny": "Nicht ausführen",
@@ -448,8 +464,8 @@
       "changes": "Vorgeschlagene Änderungen",
       "memory": "Gedächtnis",
       "history": "Frühere Chats",
-      "localai_client": "LocalAI-Client",
-      "localai_admin": "LocalAI-Admin"
+      "localai_client": "{{appName}}-Client",
+      "localai_admin": "{{appName}}-Admin"
     },
     "builtinBy": "{{tools}} · eingebaut",
     "onDemand": "Bei Bedarf geladen",
@@ -459,6 +475,15 @@
     "servedByBuiltin": "eingebaut",
     "fallbackBuiltin": "{{addon}} ersetzt {{tool}}, kann diesen Chat aber gerade nicht bedienen (gestoppt, hier ausgeschaltet oder nicht freigegeben): das eingebaute {{tool}} wird verwendet.",
     "fallbackNone": "{{addon}} ersetzt {{tool}}, kann diesen Chat aber gerade nicht bedienen, und das eingebaute {{tool}} ist aus: dieser Chat hat kein {{tool}}.",
+    "toolCap": {
+      "title": "Einige Add-on-Werkzeuge sind in diesem Chat nicht verfügbar",
+      "reason": "{{offered}} von {{total}} Add-on-Werkzeugen sind verfügbar. Ein Chat kann nur eine begrenzte Zahl davon nutzen.",
+      "who": "Schalte Add-ons, die du nicht brauchst, in diesem Chat aus, um Platz zu schaffen, oder bitte einen Administrator, das Limit zu erhöhen.",
+      "whoAdmin": "Schalte Add-ons, die du nicht brauchst, in diesem Chat aus, um Platz zu schaffen, oder erhöhe das Limit in den Einstellungen.",
+      "fix": "Einstellung öffnen",
+      "addon": "{{name}}: {{count}} nicht verfügbar",
+      "lost": "Add-ons, die Werkzeuge verloren haben"
+    },
     "shell": {
       "machine": "Dieser Rechner",
       "isolated": "Befehle laufen isoliert"
@@ -622,6 +647,8 @@
     "rules": "Regeln dieses Chats",
     "cards": "Anfragen dieses Chats",
     "ruleAllow": "Für diesen Chat erlaubt",
+    "removeSandboxLabel": "Sperre für {{host}} für isoliert ausgeführte Befehle aufheben",
+    "ruleSandboxDeny": "In diesem Chat für isoliert ausgeführte Befehle gesperrt",
     "ruleDeny": "Für diesen Chat abgelehnt",
     "aboveLimit": "über dem Limit, gilt nicht",
     "remove": "Entfernen",
@@ -661,6 +688,7 @@
     "allowedHostsOff": "Sie gelten, wenn das Netzwerk eingeschaltet ist.",
     "allowedHostsNote": "Von Ihrem Administrator hinzugefügte Domains: {{count}}.",
     "customDomains": "Benutzerdefiniert erreicht die Paket-Registries und diese Domains, die Ihr Administrator festlegt:",
+    "denyDestination": "{{host}} in diesem Chat sperren",
     "customEmpty": "Benutzerdefiniert erreicht nur die Paket-Registries. Ihr Administrator hat keine weiteren Domains hinzugefügt.",
     "customLabel": "Eigene Domains",
     "customEdit": "Domains bearbeiten",
@@ -758,6 +786,115 @@
           "library": "Backend-Bibliothek",
           "addons": "Add-ons"
         }
+      },
+      "op": {
+        "kind": {
+          "model": "Modell",
+          "backend": "Backend",
+          "addon": "Add-on",
+          "plugin": "Plugin"
+        },
+        "done": {
+          "install": "{{kind}} {{name}} installiert",
+          "delete": "{{kind}} {{name}} entfernt",
+          "upgrade": "{{kind}} {{name}} aktualisiert"
+        },
+        "failed": {
+          "install": "{{kind}} {{name}}: Installation fehlgeschlagen",
+          "delete": "{{kind}} {{name}}: Entfernen fehlgeschlagen",
+          "upgrade": "{{kind}} {{name}}: Update fehlgeschlagen"
+        },
+        "cancelled": {
+          "install": "{{kind}} {{name}}: Installation abgebrochen",
+          "delete": "{{kind}} {{name}}: Entfernen abgebrochen",
+          "upgrade": "{{kind}} {{name}}: Update abgebrochen"
+        },
+        "needsReview": {
+          "install": "Add-on {{name}} braucht deine Prüfung für die Installation"
+        }
+      },
+      "models": {
+        "available": {
+          "title_one": "{{count}} Modell-Update verfügbar",
+          "title_other": "{{count}} Modell-Updates verfügbar"
+        },
+        "done": {
+          "title": "Modell {{name}} aktualisiert",
+          "body": "Von {{from}} auf {{to}}."
+        },
+        "failed": {
+          "title": "Modell {{name}}: das Upgrade ist fehlgeschlagen",
+          "rolledBack": "Die alte Version wurde wiederhergestellt und läuft weiter. Grund: {{error}}",
+          "rolledBackPlain": "Die alte Version wurde wiederhergestellt und läuft weiter.",
+          "kept": "Die alte Version läuft weiter. Grund: {{error}}",
+          "keptPlain": "Die alte Version läuft weiter."
+        },
+        "removed": {
+          "title": "Modell {{name}}: alte Version entfernt",
+          "body_one": "{{count}} alte Datei gelöscht.",
+          "body_other": "{{count}} alte Dateien gelöscht."
+        },
+        "evicted": {
+          "title": "{{names}} auf {{node}} entladen, um {{model}} zu laden"
+        }
+      },
+      "run": {
+        "title_one": "{{count}} Element wird aktualisiert",
+        "title_other": "{{count}} Elemente werden aktualisiert",
+        "titleAuto_one": "Automatische Aktualisierung: {{count}} Element",
+        "titleAuto_other": "Automatische Aktualisierung: {{count}} Elemente",
+        "updated_one": "{{count}} aktualisiert",
+        "updated_other": "{{count}} aktualisiert",
+        "running_one": "{{count}} läuft",
+        "running_other": "{{count}} laufen",
+        "waiting_one": "{{count}} wartet",
+        "waiting_other": "{{count}} warten",
+        "done": "{{done}} von {{total}} erledigt",
+        "end": {
+          "attention_one": "{{updated}} aktualisiert, {{count}} braucht Aufmerksamkeit",
+          "attention_other": "{{updated}} aktualisiert, {{count}} brauchen Aufmerksamkeit",
+          "done_one": "{{count}} aktualisiert",
+          "done_other": "{{count}} aktualisiert",
+          "auto": "Automatisch: {{text}}",
+          "first": "{{name}} ist weiter auf {{version}}.",
+          "firstWhy": "{{name}} ist weiter auf {{version}}: {{reason}}.",
+          "cancelled_one": "Aktualisierungslauf abgebrochen: {{count}} aktualisiert",
+          "cancelled_other": "Aktualisierungslauf abgebrochen: {{count}} aktualisiert",
+          "cancelledAttention_one": "Aktualisierungslauf abgebrochen: {{updated}} aktualisiert, {{count}} braucht Aufmerksamkeit",
+          "cancelledAttention_other": "Aktualisierungslauf abgebrochen: {{updated}} aktualisiert, {{count}} brauchen Aufmerksamkeit",
+          "firstStart": "{{name}} ist weiter auf {{version}}: Die neue Version ist nicht gestartet: {{reason}}."
+        }
+      },
+      "watch": {
+        "set": "Erinnerung für „{{title}}\" gesetzt: {{when}}.",
+        "changed": "Erinnerung für „{{title}}\" geändert: {{when}}.",
+        "cancelled": "Erinnerung für „{{title}}\" abgesagt.",
+        "snoozed": "Erinnerung für „{{title}}\" auf {{when}} verschoben.",
+        "snoozeUndone": "Verschieben der Erinnerung für „{{title}}\" zurückgenommen.",
+        "skipped": "Erinnerung für „{{title}}\" übersprungen.",
+        "skipUndone": "Überspringen der Erinnerung für „{{title}}\" zurückgenommen.",
+        "taskChanged": "Aufgabe der Erinnerung für „{{title}}\" geändert.",
+        "restored": "Erinnerung für „{{title}}\" wiederhergestellt: {{when}}.",
+        "next": "Erinnerung für das nächste „{{title}}\" gesetzt: {{when}}.",
+        "moved": "Erinnerung für „{{title}}\" auf {{when}} verschoben.",
+        "movedStarted": "„{{title}}\" wurde verschoben und hat schon begonnen, daher gibt es keine Erinnerung.",
+        "removed": "Erinnerung für „{{title}}\" abgesagt: es wurde entfernt.",
+        "woken": "„{{title}}\" hat sich geändert. Ich prüfe jetzt die Erinnerung.",
+        "movedBy": "„{{title}}\" wurde verschoben. Ich erinnere dich um {{when}}.",
+        "movedByStarted": "„{{title}}\" wurde verschoben und hat schon begonnen.",
+        "removedBy": "„{{title}}\" wurde entfernt, daher habe ich die Erinnerung abgesagt.",
+        "wokenBy": "„{{title}}\" hat sich geändert. Ich prüfe, ob die Erinnerung noch passt.",
+        "missed": "Verpasst: {{title}}. Der Server war zur Erinnerungszeit aus.",
+        "onHold": "Die Erinnerung für „{{title}}\" wartet, solange diese Beobachtung pausiert ist.",
+        "dropped": "Die Erinnerung für „{{title}}\" wurde mit ihrer Beobachtung entfernt.",
+        "lastKnown": "Erinnerung für das nächste „{{title}}\" gesetzt: {{when}}. Das ist der letzte bekannte Termin; eine Änderung des Eintrags setzt die folgenden.",
+        "seriesEnded": "Für „{{title}}\" ist kein späterer Termin bekannt, daher gibt es jetzt keine Erinnerung. Eine Änderung des Eintrags setzt die nächste."
+      },
+      "approval": {
+        "title": "{{workflow}} wartet auf dich",
+        "step": "{{step}}: Gib den Schritt frei oder lehne ihn ab, bevor er läuft.",
+        "agentCall": "{{step}}: Der Agent will einen Aufruf machen, der sendet oder löscht.",
+        "message": "{{step}}: {{message}}"
       }
     },
     "tabs": {
@@ -791,6 +928,36 @@
         "upgraded": "{{name}} aktualisiert",
         "removed": "{{name}} entfernt",
         "staged": "{{name}} übertragen"
+      }
+    },
+    "chatsOff": "Chats sind ausgeschaltet",
+    "emptyBodyNoChats": "Hier erscheinen Updates und abgeschlossene Vorgänge.",
+    "runProgress": "Fortschritt: {{title}}",
+    "runStarted": "Gestartet {{when}}",
+    "viewProgress": "Fortschritt ansehen",
+    "seeRun": "Lauf ansehen",
+    "openUpdates": "Aktualisierungen öffnen",
+    "updatesPending_one": "{{count}} Aktualisierung verfügbar",
+    "updatesPending_other": "{{count}} Aktualisierungen verfügbar",
+    "updatesNone": "Alles ist aktuell",
+    "approvals": {
+      "title": "Wartet auf dich",
+      "stepTitle": "{{workflow}}: {{step}}",
+      "callTitle": "{{workflow}} möchte {{tool}} verwenden",
+      "ofOwner": "Geteilt von {{name}}",
+      "until": "Schließt {{when}}",
+      "readOnly": "Du siehst diese Anfrage, aber nur Personen, die das Projekt bearbeiten dürfen, können sie beantworten.",
+      "approve": "Genehmigen",
+      "approveEdited": "Mit Änderungen genehmigen",
+      "reject": "Ablehnen",
+      "edit": "Erst ändern",
+      "badJson": "{{field}} ist nicht richtig geschrieben. Prüfe Klammern und Anführungszeichen.",
+      "offTitle": "Genehmigungen sind auf diesem Server aus.",
+      "offBody": "Ein Administrator hat sie ausgeschaltet: Automationen senden und löschen, ohne jemanden zu fragen.",
+      "receipt": {
+        "approved": "Genehmigt. Die Automation läuft weiter.",
+        "rejected": "Abgelehnt. Der Schritt läuft nicht.",
+        "closed": "Jemand hat schon geantwortet, oder die Anfrage ist geschlossen."
       }
     }
   },
@@ -1053,7 +1220,8 @@
       "page": "Seite",
       "dashboard": "Dashboard",
       "knowledge": "Wissen",
-      "voice_profile": "Stimmprofil"
+      "voice_profile": "Stimmprofil",
+      "plugin": "Plugin"
     },
     "scope": {
       "user": "Alle deine Chats",
@@ -1156,6 +1324,17 @@
       "thisProject": "dieses Projekt",
       "why": "Geben Sie das Projekt erneut mit Bearbeitungsrechten frei und bitten Sie dann erneut um die Notiz, falls Sie sie noch möchten.",
       "nameHint": "Projektname aus dem Ordner übernommen"
+    },
+    "plugin": {
+      "label": "Die Plugin-Aktion",
+      "help": "Der Assistent hat darum gebeten. Es läuft in deinem Namen, wenn du bestätigst. Prüfe, ob du das willst: Der Assistent liest Text aus Plugin-Marktplätzen, die jeder veröffentlichen kann.",
+      "action": "Aktion",
+      "plugin": "Plugin",
+      "scope": "Für",
+      "install": "Installation",
+      "source": "Quelle",
+      "ref": "Branch oder Tag",
+      "marketplace": "Marktplatz-ID"
     }
   },
   "proposalsPage": {
@@ -1459,13 +1638,17 @@
     "mcp": "MCP-Server"
   },
   "triggersPage": {
-    "runLimit": "Zeitlimit eines Laufs"
+    "runLimit": "Zeitlimit eines Laufs",
+    "presets": {
+      "event": "Wenn ein Ereignis eintrifft"
+    }
   },
   "sandboxProfile": {
     "label": "Sandbox-Profil",
     "tools": "Programme: {{tools}}",
     "notAllowed": "Dein Administrator hat dir dieses Profil nicht freigegeben",
     "absent": "Diese Version hat kein Image dafür",
+    "customAbsent": "Auf diesem Host können keine eigenen Images ausgeführt werden",
     "unavailable": "{{title}} ist nicht verfügbar: {{reason}}.",
     "draft": "Der neue Chat startet in {{title}}. Wähle hier ein Profil oder ändere es später im Chat.",
     "source": {
@@ -1476,7 +1659,7 @@
     "switchWarning": "Beim Wechsel startet die Sandbox neu. Deine Dateien bleiben. Laufende Prozesse und installierte Pakete gehen verloren.",
     "switchTo": "Zu {{title}} wechseln",
     "cancel": "Abbrechen",
-    "preparing": "Das Image {{title}} wird vorbereitet, {{percent}} %",
+    "preparing": "Das Image {{title}} wird vorbereitet",
     "failed": "Das Image {{title}} konnte nicht vorbereitet werden: {{error}}",
     "fallback": "{{title}} konnte nicht verwendet werden, daher laufen Befehle in {{base}}.",
     "newerImage": "Ein neueres Image ist verfügbar. Es gilt, wenn die Sandbox neu startet.",
@@ -1510,7 +1693,50 @@
       "reload": "Neu laden",
       "ownerError": "Die Einstellungen des Besitzers sind nicht verfügbar oder haben sich geändert: {{message}}",
       "save": "Speichern",
-      "loadError": "Die Sandbox-Profile konnten nicht gelesen werden."
+      "loadError": "Die Sandbox-Profile konnten nicht gelesen werden.",
+      "custom": {
+        "title": "Eigene Profile",
+        "intro": "Profile mit eigenen Images. Nur Administratoren können sie hinzufügen. Jedes Image muss per Digest angegeben sein und in einer Registry liegen, die anonymes Herunterladen erlaubt.",
+        "new": "Neues Profil",
+        "providerDefault": "Vorgabe des Anbieters",
+        "toolsPlaceholder": "go, make",
+        "field": {
+          "id": "ID",
+          "title": "Name",
+          "description": "Beschreibung",
+          "image": "Image (name@sha256:…)",
+          "cpus": "CPUs",
+          "memory_mib": "Arbeitsspeicher in MiB",
+          "disk_mib": "Speicherplatz in MiB",
+          "tools": "Programme, die das Image hinzufügt, durch Kommas getrennt"
+        },
+        "error": {
+          "id": "ID: Kleinbuchstaben, Ziffern und -, beginnend mit einem Buchstaben, höchstens 32 Zeichen. Sie darf nicht doppelt vorkommen und nicht base, media oder office sein.",
+          "title": "Name: 1 bis 40 Zeichen reiner Text.",
+          "description": "Beschreibung: 1 bis 200 Zeichen reiner Text.",
+          "image": "Image: name@sha256:<digest> verwenden, höchstens 512 Zeichen. Ein Tag wird nicht akzeptiert.",
+          "cpus": "CPUs: 0 bis 64.",
+          "memory_mib": "Arbeitsspeicher: 0 oder 256 bis 262144 MiB.",
+          "disk_mib": "Speicherplatz: 0 oder 64 bis 1048576 MiB.",
+          "tools": "Programme: höchstens 24, je höchstens 40 Zeichen, keines doppelt.",
+          "count": "Es gibt zu viele eigene Profile."
+        },
+        "phase": {
+          "idle": "Noch nicht vorbereitet",
+          "ready": "Bereit",
+          "pulling": "Wird vorbereitet, {{percent}}%",
+          "failed": "Fehlgeschlagen",
+          "absent": "Kein Image"
+        },
+        "notOffered": "Vom aktuellen Backend nicht angeboten",
+        "prepare": "Jetzt vorbereiten",
+        "cannotPrepare": "Das aktuelle Backend kann dieses Image nicht vorbereiten.",
+        "prepareError": "Das Image konnte nicht vorbereitet werden: {{message}}",
+        "remove": "Profil entfernen",
+        "add": "Profil hinzufügen",
+        "limit": "Sie können höchstens {{max}} Profile hinzufügen.",
+        "unsupported": "Aktualisieren Sie dieses Add-on, um Profile mit eigenen Images hinzuzufügen."
+      }
     }
   },
   "harness": {
@@ -1535,5 +1761,216 @@
       "reason": "Die Einstellung dieses Chats ist {{window}} Token, der Chat braucht mindestens {{minimum}}.",
       "fix": "Fenster des Modells verwenden"
     }
+  },
+  "event": {
+    "listening": "Lauscht:",
+    "announceAccepted": "{{name}} wurde erstellt. Kopiere jetzt das Geheimnis: Es wird nur einmal angezeigt.",
+    "sentence": {
+      "typed": "Wenn {{source}} {{type}} sendet",
+      "any": "Wenn {{source}} ein beliebiges Ereignis sendet",
+      "where": " mit {{matches}}",
+      "and": " und "
+    },
+    "hook": {
+      "title": "Hook-Adresse und Geheimnis",
+      "urlLabel": "Hook-URL",
+      "secretLabel": "Geheimnis (wird einmal angezeigt)",
+      "curlLabel": "Beispielaufruf",
+      "copy": "Kopieren",
+      "copied": "Kopiert",
+      "copyUrl": "Hook-URL kopieren",
+      "copySecret": "Geheimnis kopieren",
+      "copyCurl": "Beispielaufruf kopieren",
+      "paste": "Füge die URL und das Geheimnis in die Webhook-Einstellungen des Absenders ein. Das Geheimnis wird nicht noch einmal angezeigt.",
+      "noSecret": "Das Geheimnis wird nicht noch einmal angezeigt. Erneuere es, um ein neues zu erhalten.",
+      "rotate": "Geheimnis erneuern",
+      "rotateTitle": "Geheimnis von {{name}} erneuern?",
+      "rotateBody": "Das alte Geheimnis funktioniert sofort nicht mehr. Trage das neue beim Absender ein, bevor sein nächstes Ereignis kommt.",
+      "rotateConfirm": "Erneuern",
+      "rotated": "Neues Geheimnis erstellt.",
+      "rotateFailed": "Das Geheimnis konnte nicht erneuert werden: {{message}}"
+    },
+    "form": {
+      "source": "Absender",
+      "sourceHint": "Der Name des Absenders, zum Beispiel github.",
+      "sourceEmpty": "Nenne den Absender der Ereignisse.",
+      "type": "Ereignistyp",
+      "typeHint": "Leer lassen, um jeden Ereignistyp anzunehmen.",
+      "matches": "Nur wenn (ein Feld=Wert pro Zeile)",
+      "matchesHint": "Bis zu 8 Zeilen, zum Beispiel action=opened.",
+      "createdTitle": "{{name}} ist bereit",
+      "done": "Fertig"
+    }
+  },
+  "watch": {
+    "section": "Beobachtung",
+    "new": "Neue Beobachtung",
+    "titleNew": "Neue Beobachtung",
+    "titleEdit": "{{name}} bearbeiten",
+    "source": "Beobachten",
+    "sourceHelp": "Nur Add-ons, die ihre Änderungen melden, werden angezeigt.",
+    "sourcePick": "Add-on wählen",
+    "types": "Zu beachtende Änderungen",
+    "typesHelp": "Lass alles leer, um jede Änderung zu beachten.",
+    "typeOneHelp": "Wähle eine Änderung. Eine Automation nimmt immer nur eine.",
+    "typeAny": "Jede Änderung",
+    "offset": "Erinnere mich",
+    "none": "Keine Standarderinnerung",
+    "atTime": "Zur Uhrzeit",
+    "minutesBefore_one": "{{count}} Min. vorher",
+    "minutesBefore_other": "{{count}} Min. vorher",
+    "hoursBefore_one": "{{count}} Stunde vorher",
+    "hoursBefore_other": "{{count}} Stunden vorher",
+    "daysBefore_one": "{{count}} Tag vorher",
+    "daysBefore_other": "{{count}} Tage vorher",
+    "minutesAfter_one": "{{count}} Min. danach",
+    "minutesAfter_other": "{{count}} Min. danach",
+    "hoursAfter_one": "{{count}} Stunde danach",
+    "hoursAfter_other": "{{count}} Stunden danach",
+    "daysAfter_one": "{{count}} Tag danach",
+    "daysAfter_other": "{{count}} Tage danach",
+    "allDay": "Ganztägige Dinge",
+    "allDayMorning": "Am Morgen, um 08:00",
+    "allDayNone": "Keine Erinnerung",
+    "quiet": "Ruhezeiten",
+    "quietFrom": "Von",
+    "quietTo": "Bis",
+    "quietHelp": "Eine Erinnerung in dieser Zeit kommt am Abend davor.",
+    "tasks": "Standardaufgaben",
+    "tasksHelp": "In deinen Worten, zum Beispiel: für Anrufe mit anderen eine Zusammenfassung 30 Min. vorher vorbereiten.",
+    "problemSource": "Wähle, was beobachtet wird.",
+    "problemQuiet": "Ruhezeiten brauchen einen Anfang und ein Ende.",
+    "emptyTitle": "Noch nichts zu beobachten",
+    "emptyBody": "Kein installiertes Add-on meldet seine Änderungen. Installiere das Kalender-Add-on, um Erinnerungen an deine Termine zu bekommen.",
+    "summary": "{{source}}, {{offset}}",
+    "watches": "Beobachtet",
+    "state": "Status",
+    "on": "An",
+    "paused": "Pausiert",
+    "permissions": "Berechtigungen bearbeiten",
+    "reminders": "Nächste Erinnerungen",
+    "remindersEmpty": "Noch keine Erinnerungen. Die Beobachtung legt eine an, wenn etwas hinzukommt.",
+    "dueLine": "{{when}}, {{offset}}",
+    "adjQuiet": "am Abend davor, außerhalb deiner Ruhezeiten",
+    "adjAllDay": "am Morgen des Tages",
+    "skipped": "Übersprungen",
+    "snoozed": "Verschoben",
+    "started": "Hat schon begonnen",
+    "open": "Öffnen",
+    "snooze": "Später",
+    "skip": "Überspringen",
+    "changeTime": "Zeit ändern…",
+    "newTime": "Neue Zeit",
+    "saveTime": "Speichern",
+    "save": "Beobachtung speichern",
+    "cancel": "Abbrechen",
+    "undo": "Rückgängig",
+    "doneSnooze": "Verschoben auf {{when}}.",
+    "doneSkip": "Übersprungen. Sie kommt wieder, wenn sich der Eintrag verschiebt.",
+    "doneRetime": "Verlegt auf {{when}}.",
+    "doneUndo": "Rückgängig gemacht.",
+    "loadFailed": "Die Erinnerungen konnten nicht gelesen werden: {{message}}",
+    "sourcesFailed": "Die Add-ons, die Änderungen melden, konnten nicht gelesen werden: {{message}}",
+    "viewWatch": "Beobachtung ansehen",
+    "saved": "Beobachtung gespeichert.",
+    "nameRequired": "Eine Beobachtung braucht einen Namen.",
+    "promptRequired": "Schreib, was die Beobachtung tun soll.",
+    "promptHint": "Dieser Text startet jeden Lauf der Beobachtung.",
+    "enabledHint": "Eine ausgeschaltete Beobachtung behält ihre Erinnerungen; sie warten, bis sie wieder an ist.",
+    "change": {
+      "title": {
+        "create": "Erinnerung für {{title}} setzen",
+        "update": "Erinnerung für {{title}} ändern",
+        "delete": "Erinnerung für {{title}} absagen"
+      },
+      "help": "Nichts ändert sich, bis du zustimmst.",
+      "stale": "Die Erinnerung hat sich seit der Anfrage geändert. Frag erneut.",
+      "watch": "Beobachtung",
+      "when": "Wann",
+      "task": "Aufgabe",
+      "none": "keine",
+      "receipt": {
+        "create": "Erinnerung gesetzt:",
+        "update": "Erinnerung geändert:",
+        "delete": "Erinnerung abgesagt:",
+        "dismissed": "Nicht geändert:",
+        "undone": "Rückgängig gemacht:"
+      },
+      "blocked": {
+        "expired": "Die Zeit zum Rückgängigmachen ist vorbei; ändere die Erinnerung auf der Seite der Beobachtung.",
+        "edited": "Die Erinnerung wurde seitdem geändert; ändere sie auf der Seite der Beobachtung.",
+        "removed": "Die Erinnerung oder ihre Beobachtung wurde seitdem entfernt."
+      },
+      "announce": {
+        "applied": "Änderung der Erinnerung für {{title}} angenommen.",
+        "dismissed": "Die Erinnerung für {{title}} bleibt, wie sie war.",
+        "undone": "Änderung der Erinnerung für {{title}} rückgängig gemacht."
+      }
+    }
+  },
+  "incognito": {
+    "label": "Inkognito",
+    "stateOff": "Inkognito: aus",
+    "stateOn": "Inkognito: {{level}}",
+    "about": "Ein privater Chat: Er wird nicht aufgelistet und endet, wenn du ihn verlässt.",
+    "aboutLocked": "Dieser Chat ist inkognito. Schalte es aus, um den Chat zu beenden; die Stufe lässt sich nicht ändern.",
+    "levelLabel": "Inkognito-Stufe",
+    "levels": {
+      "memory-off": "Ohne Gedächtnis",
+      "zero-retention": "Keine Speicherung"
+    },
+    "describe": {
+      "memory-off": "Dieser Chat liest und speichert kein Gedächtnis. Er erscheint in keiner Liste und endet, wenn du ihn verlässt. Protokolle und Traces bleiben wie gewohnt.",
+      "zero-retention": "Der Server behält nichts von diesem Chat, nur Nutzungszähler. Er liest und speichert kein Gedächtnis, nimmt keine Anhänge an und endet, wenn du ihn verlässt."
+    },
+    "blocked": "In einem Inkognito-Chat nicht verfügbar",
+    "noProject": "Ein Inkognito-Chat gehört zu keinem Projekt.",
+    "discardTitle": "Inkognito-Chat beenden?",
+    "discardMessage": "Der Chat wird gelöscht und kann nicht wieder geöffnet werden.",
+    "discardConfirm": "Chat beenden"
+  },
+  "tool": {
+    "card": {
+      "ran_one": "1 Befehl ausgeführt",
+      "ran_other": "{{count}} Befehle ausgeführt",
+      "ranOn_one": "1 Befehl auf {{name}} ausgeführt",
+      "ranOn_other": "{{count}} Befehle auf {{name}} ausgeführt",
+      "changed_one": "1 Änderung vorgenommen",
+      "changed_other": "{{count}} Änderungen vorgenommen",
+      "changedOn_one": "1 Änderung in {{name}} vorgenommen",
+      "changedOn_other": "{{count}} Änderungen in {{name}} vorgenommen",
+      "files_one": "1 Ausgabedatei",
+      "files_other": "{{count}} Ausgabedateien",
+      "failed_one": "1 fehlgeschlagen",
+      "failed_other": "{{count}} fehlgeschlagen",
+      "waiting_one": "1 nicht angewendet",
+      "waiting_other": "{{count}} nicht angewendet",
+      "canUndo_one": "1 kann rückgängig gemacht werden",
+      "canUndo_other": "{{count}} können rückgängig gemacht werden",
+      "applied_one": "{{count}} angewendet",
+      "applied_other": "{{count}} angewendet",
+      "noUndoRun_one": "Der Befehl wurde ausgeführt und kann nicht rückgängig gemacht werden.",
+      "noUndoRun_other": "Die Befehle wurden ausgeführt und können nicht rückgängig gemacht werden.",
+      "noUndo_one": "Diese Änderung kann nicht rückgängig gemacht werden.",
+      "noUndo_other": "Diese Änderungen können nicht rückgängig gemacht werden.",
+      "noUndoWhy_one": "Diese Änderung kann nicht rückgängig gemacht werden: {{reason}}.",
+      "noUndoWhy_other": "Diese Änderungen können nicht rückgängig gemacht werden: {{reason}}.",
+      "someNoUndo_one": "1 dieser Änderungen kann nicht rückgängig gemacht werden.",
+      "someNoUndo_other": "{{count}} dieser Änderungen können nicht rückgängig gemacht werden.",
+      "noUndoTag": "Kein Rückgängig",
+      "download": "Hier steht nur der Anfang einer Datei. Laden Sie sie herunter, um alles zu lesen.",
+      "exit": "Exit-Code {{code}}",
+      "notApplied": "Nicht angewendet",
+      "previewStart": "Der Anfang der Datei.",
+      "downloadButton": "Herunterladen",
+      "downloadFile": "{{name}} herunterladen",
+      "review": "Prüfen und bestätigen",
+      "reviewUnavailable": "Das Add-on ist aus oder kann seine Freigabe hier nicht zeigen, daher lässt sich diese Änderung nicht aus dem Chat öffnen.",
+      "held_one": "1 Änderung wartet auf deine Bestätigung",
+      "held_other": "{{count}} Änderungen warten auf deine Bestätigung"
+    }
+  },
+  "confirmDelete": {
+    "workflow": "Der Workflow, seine Läufe und sein Start werden gelöscht."
   }
 }

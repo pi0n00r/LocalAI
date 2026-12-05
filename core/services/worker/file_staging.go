@@ -8,8 +8,10 @@ import (
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/mudler/LocalAI/core/services/nodes"
 	"github.com/mudler/LocalAI/core/services/storage"
 	"github.com/mudler/LocalAI/core/services/workerctl"
 	"github.com/mudler/LocalAI/pkg/safefile"
@@ -104,12 +106,25 @@ type fileStagingVerbs struct {
 	// ensureGroup lives as long as the verbs so concurrent ensures of one key
 	// share a single download and a single capacity reservation.
 	ensureGroup singleflight.Group
+	// keyLocks serializes the ensures of one key whose sha256 differ. They
+	// share one cached path, and each drops a copy with another sha256, so
+	// running them at once would have each evict the file the other had just
+	// downloaded.
+	keyLocks sync.Map // key -> *sync.Mutex
 }
 
 // ensure downloads an object storage key into the local cache.
 func (v *fileStagingVerbs) ensure(ctx context.Context, req workerctl.FileEnsureRequest) workerctl.FileEnsureReply {
-	value, err, _ := v.ensureGroup.Do(req.Key, func() (any, error) {
-		return ensureWorkerFile(ctx, v.fm, v.capacity, req.Key)
+	value, err, _ := v.ensureGroup.Do(req.Key+"\x00"+req.SHA256, func() (any, error) {
+		mu, _ := v.keyLocks.LoadOrStore(req.Key, &sync.Mutex{})
+		mu.(*sync.Mutex).Lock()
+		defer mu.(*sync.Mutex).Unlock()
+		// The download is shared by every caller of this key. It must not end
+		// when the caller that happened to start it goes away: the others wait
+		// for the same result, and a carrier with a request context (HTTP)
+		// cancels that context when its caller leaves. The NATS server passes a
+		// context that never ends.
+		return ensureWorkerFile(context.WithoutCancel(ctx), v.fm, v.capacity, req.Key, req.SHA256)
 	})
 	if err != nil {
 		xlog.Error("File ensure failed", "key", req.Key, "error", err)
@@ -145,12 +160,12 @@ func (v *fileStagingVerbs) stage(ctx context.Context, req workerctl.FileStageReq
 
 // temp allocates an empty temporary file in the staging cache.
 func (v *fileStagingVerbs) temp(context.Context, workerctl.FileTempRequest) workerctl.FileTempReply {
-	tmpDir := filepath.Join(v.cacheDir, "staging-tmp")
+	tmpDir := outputTempDir(v.cacheDir)
 	if err := os.MkdirAll(tmpDir, 0750); err != nil {
 		return workerctl.FileTempReply{Error: fmt.Sprintf("creating temp dir: %v", err)}
 	}
 
-	f, err := os.CreateTemp(tmpDir, "localai-staging-*.tmp")
+	f, err := os.CreateTemp(tmpDir, nodes.OutputTempStorePrefix+"*"+nodes.OutputTempSuffix)
 	if err != nil {
 		return workerctl.FileTempReply{Error: fmt.Sprintf("creating temp file: %v", err)}
 	}
@@ -161,6 +176,11 @@ func (v *fileStagingVerbs) temp(context.Context, workerctl.FileTempRequest) work
 
 	xlog.Debug("Allocated temp file", "path", localPath)
 	return workerctl.FileTempReply{LocalPath: localPath}
+}
+
+// outputTempDir is the directory the files.temp verb allocates output files in.
+func outputTempDir(cacheDir string) string {
+	return filepath.Join(cacheDir, "staging-tmp")
 }
 
 // listDir lists the files below a key prefix, relative to its directory.
@@ -217,6 +237,14 @@ func registerFileReleaseVerb(srv controlServer, fm *storage.FileManager, cacheDi
 		return workerctl.FileReleaseReply{Error: invalidFileRequest}
 	}, func(ctx context.Context, req workerctl.FileReleaseRequest) workerctl.FileReleaseReply {
 		var err error
+		if req.RequestID == "" && nodes.IsOutputTempName(req.Key) {
+			// An output file allocated by the files.temp verb, which the
+			// frontend fetched or no longer needs.
+			if err := nodes.RemoveOutputTemp(outputTempDir(cacheDir), req.Key); err != nil {
+				return workerctl.FileReleaseReply{Error: err.Error()}
+			}
+			return workerctl.FileReleaseReply{}
+		}
 		if req.RequestID != "" {
 			// Beginning a request release can wait on the capacity guard; the
 			// bound keeps one stuck request from holding up the verb.
@@ -331,7 +359,12 @@ type ephemeralStagingCapacity interface {
 	Release(path string) error
 }
 
-func ensureWorkerFile(ctx context.Context, fm *storage.FileManager, capacity *EphemeralCapacityGuard, key string) (string, error) {
+// ensureWorkerFile downloads key into the cache. sha, when set, is the sha256
+// the file must have; a cached copy with another one is downloaded again.
+func ensureWorkerFile(ctx context.Context, fm *storage.FileManager, capacity *EphemeralCapacityGuard, key, sha string) (string, error) {
+	if !strings.HasPrefix(key, "ephemeral/") {
+		return fm.DownloadVerified(ctx, key, sha)
+	}
 	if capacity == nil {
 		return fm.Download(ctx, key)
 	}

@@ -57,7 +57,7 @@ function api(page, initial = [], { refuse = [], tests = {} } = {}) {
         return r.fulfill({ json: { connectors: s.items } })
       })
       await page.route(/\/api\/chats(\?.*)?$/, r => r.fulfill({ json: { conversations: [], persistent: true, files: true } }))
-      await page.route('**/api/chats/notifications*', r => r.fulfill({ json: { notifications: [], unread: 0 } }))
+      await page.route('**/api/notifications*', r => r.fulfill({ json: { notifications: [], unread: 0 } }))
     },
   }
 }
@@ -256,7 +256,7 @@ test.describe('Chat MCP connectors', () => {
     const a = api(page, [rowOf], { tests: { m1: many } })
     await a.install()
     await page.goto('/app/mcp-connectors')
-    await row(page, 'Docs').locator('.ad-tile__open').click()
+    await row(page, 'Docs').locator('.ao-tile__open').click()
     const pane = page.getByTestId('mcp-details')
     await expect(pane.getByRole('heading', { name: 'Docs' })).toBeVisible()
     await expect(pane).toContainText('Not tested in this browser yet.')
@@ -283,7 +283,7 @@ test.describe('Chat MCP connectors', () => {
     const a = api(page, [local], { tests: { m9: { ok: false, tools: [], error: 'startup failed: calling "initialize": EOF', output: short } } })
     await a.install()
     await page.goto('/app/mcp-connectors')
-    await row(page, 'Local tools').locator('.ad-tile__open').click()
+    await row(page, 'Local tools').locator('.ao-tile__open').click()
     const pane = page.getByTestId('mcp-details')
     await expect(pane.getByTestId('mcp-output')).toHaveCount(0)
     await pane.getByTestId('mcp-details-test').click()

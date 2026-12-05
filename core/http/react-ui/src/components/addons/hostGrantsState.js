@@ -74,18 +74,28 @@ export function normalizePreview(payload) {
   const ops = (Array.isArray(p.ops) ? p.ops : []).map(o => normalizeOp(o, requested))
   const blockedRequired = list(p.blockedRequired)
   return {
+    // "unpinned" is the digest of a mutable development entry. It is sent back
+    // as it is; the dialog says the package is not pinned.
     digest: typeof p.digest === 'string' ? p.digest : '',
+    // The library index listed the operations, so the owner answered without
+    // downloading the package.
+    fromIndex: p.fromIndex === true,
     version: typeof p.version === 'string' ? p.version : '',
     revision: Number(p.revision) || 0,
     nonce: typeof p.nonce === 'string' ? p.nonce : '',
+    signer: typeof p.signer === 'string' ? p.signer : '',
     official: p.official === true ? true : (p.official === false ? false : null),
     // The owner keeps UI grants locked: the dialog shows what the add-on asks for and grants nothing.
     locked: p.locked === true,
-    lockedReason: p.lockedReason === 'no_auth' ? 'no_auth' : 'deployment',
+    lockedReason: p.lockedReason,
     // Operations that are new in this version. Empty on an install.
     added: list(p.added),
     requested,
     ops,
+    // The registry hosts the add-on asks to set credentials for.
+    credentialHosts: list(p.credentialHosts),
+    // An unsigned package that asks for control: its approval needs a tick of its own.
+    acknowledgeUnsignedRequired: p.acknowledgeUnsignedRequired === true,
     blockedRequired,
     canInstall: p.canInstall !== false && blockedRequired.length === 0,
   }
@@ -125,9 +135,10 @@ export function approvedOps(preview, ticked) {
 }
 
 // The body of the install or upgrade that carries the approval.
-export function approvalBody(preview, ticked, { operationId, action = 'install', sourceId, addonId, version, blanketAck, downgrade } = {}) {
+export function approvalBody(preview, ticked, { operationId, action = 'install', sourceId, addonId, version, blanketAck, downgrade, acknowledgeUnsigned } = {}) {
   const approve = { digest: preview.digest, ops: approvedOps(preview, ticked), revision: preview.revision, nonce: preview.nonce }
-  if (blanketAck) approve.blanketAck = true
+  if (!preview.locked && blanketAck) approve.blanketAck = true
+  if (!preview.locked && acknowledgeUnsigned) approve.acknowledgeUnsigned = true
   // Only an install from a file can be a downgrade, and only after a tick.
   return { operationId, action, sourceId, addonId, version, ...(downgrade ? { downgrade: true } : {}), approve }
 }
@@ -154,14 +165,23 @@ export function installBlock(preview) {
   for (const n of preview.blockedRequired) if (!blocked.includes(n)) blocked.push(n)
   if (blocked.length > 0) return { kind: 'blocked', ops: blocked }
   if (unsupported.length > 0) return { kind: 'unsupported', ops: unsupported }
+  const missing = preview.ops.filter(o => preview.locked && o.required && o.status === 'not_allowed').map(o => o.name)
+  if (missing.length) return { kind: 'missing', ops: missing }
+  // A locked unsigned package that asks for control says so by itself.
+  if (preview.canInstall === false && !(preview.locked && preview.acknowledgeUnsignedRequired)) return { kind: 'refused', ops: [] }
   return null
+}
+
+export function installBlockWords(block, t) {
+  const key = { blocked: 'cannotInstallBlocked', unsupported: 'cannotInstallUnsupported', missing: 'requiredNotAllowed', refused: 'errors.blocked_by_policy' }[block.kind]
+  return t(`hostAccess.${key}`, { ops: block.ops.join(', ') })
 }
 
 // The key of the words for a refusal of a host-grants route.
 export function hostErrorKey(error) {
   if (!error) return 'unavailable'
   const type = error.type || ''
-  if (['not_human_surface', 'locked_by_deployment', 'blocked_by_policy', 'revision_conflict', 'approval_stale', 'approval_required'].includes(type)) return type
+  if (['not_human_surface', 'locked_by_deployment', 'blocked_by_policy', 'revision_conflict', 'approval_stale', 'approval_required', 'unsigned_not_acknowledged'].includes(type)) return type
   if (error.kind === 'unknown_outcome') return 'unknownOutcome'
   if (error.kind === 'denied') return 'denied'
   if (error.kind === 'auth') return 'auth'
@@ -207,7 +227,7 @@ export function normalizeOverview(payload) {
   return {
     revision: Number(p.revision) || 0,
     locked: p.locked === true,
-    lockedReason: p.lockedReason === 'no_auth' ? 'no_auth' : 'deployment',
+    lockedReason: p.lockedReason,
     blanket: {
       mode,
       includeOptional: b.includeOptional === true,
@@ -261,6 +281,28 @@ export function blanketHolders(overview) {
 // The add-ons that wait for an approval, for the banner.
 export function pendingApprovals(overview) {
   return overview.addons.filter(a => a.pendingUpgrade && a.pendingUpgrade.delta.length > 0)
+}
+
+// Where the approval of one add-on stands, from the upgrade the store follows
+// for it: 'waiting' (no operation, the administrator has not approved),
+// 'queued' or 'running' (approved, the operation is on its way), 'cancelling',
+// or 'failed' (the operation ended badly, a new try is a new review).
+export function approvalStage(op) {
+  if (!op) return 'waiting'
+  if (op.state === 'failed') return 'failed'
+  if (op.state === 'cancelling') return 'cancelling'
+  return op.phase === 'queued' ? 'queued' : 'running'
+}
+
+// The approvals that still ask the administrator for something: an add-on whose
+// approved upgrade is queued, running or being canceled is not one of them. A
+// failed one is, since the next step is a new review.
+export function awaitingApproval(overview, opOf) {
+  if (!overview) return []
+  return pendingApprovals(overview).filter(a => {
+    const stage = approvalStage(opOf(a.id))
+    return stage === 'waiting' || stage === 'failed'
+  })
 }
 
 // ---- The blanket switch -----------------------------------------------------

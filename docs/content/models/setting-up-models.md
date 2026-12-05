@@ -20,7 +20,7 @@ This section covers everything you need to know about installing and configuring
 
 The Model Gallery is the simplest way to install models. It provides pre-configured models ready to use.
 
-GPU recommendations require a memory estimate within 95% of the detected model memory budget at a 4096-token context. If none of the sampled candidates fit, the recommendation section is hidden. You can still browse the gallery and check individual models at your intended context size. On the Models page the recommendations appear as a "Best for this machine" list in the pane beside the table while no model is selected. Once you have installed a model, the list shows only the best fit and offers the others behind "more that fit". The Home page also omits static GPU suggestions when no fitting recommendation is available.
+GPU recommendations require a memory estimate within 95% of the detected model memory budget at a 4096-token context. If none of the sampled candidates fit, the recommendation section is hidden. You can still browse the gallery and check individual models at your intended context size. On the Models page the recommendations appear as a "Best for this machine" list in **Your host**, which the host chip in the page header opens. Once you have installed a model, the list shows only the best fit and offers the others behind "more that fit". The Home page also omits static GPU suggestions when no fitting recommendation is available.
 
 ### Via WebUI
 
@@ -36,12 +36,12 @@ For more details, refer to the [Gallery Documentation]({{% relref "/models" %}})
 
 The same Models page owns the complete lifecycle. Switch to **Installed** to
 search local configurations, filter them by running, idle, disabled, pinned,
-or distributed state, and open a model's runtime controls. Load and stop are on
+or distributed state with **Filters**, and open a model's runtime controls. Load and stop are on
 each row; edit, pin, disable, backend logs, and remove are in the row menu and in
 the details of the selected model. The current view, search, filter, and
 selection are stored in the URL so links and browser history preserve your place.
-The disk strip in the page header shows the free space on the models disk and
-opens a review of what can be removed to free more (see
+The host chip in the page header shows the free space on the models disk. Its
+**Free up space** button opens a review of what can be removed to free more (see
 [Model gallery]({{% relref "/models" %}})).
 
 ### Via CLI
@@ -112,6 +112,31 @@ custom key-value preferences. The backend list can be narrowed by modality
 first. Fields that the selected backend cannot use are hidden, and anything you
 typed into them is kept in case you switch back.
 
+#### What a GGUF repository import picks
+
+When the source is a Hugging Face repository with GGUF files, the llama.cpp
+importer chooses the files from the listing. The same choices apply to
+`POST /models/import-uri`, where the preferences go in the `preferences` object.
+
+| Preference | Default | Effect |
+|------------|---------|--------|
+| `quantizations` | `q4_k_m` | Comma-separated quantizations of the main model, best first. A token must match whole: `f16` does not select `bf16`. When none matches, the last model in the listing is used. |
+| `mmproj_quantizations` | `f16`, then `bf16` | Comma-separated quantizations of the vision or audio projector, tried before the default order `f16`, `bf16`, `q8_0`, `f32`. `f32` is chosen only when no smaller build exists. |
+| `drafter_quantizations` | `q8_0`, then `bf16`, `f16` | Comma-separated quantizations of the speculative-decoding drafter, tried before the default order. Set `none` (or `off`, `no`, `false`) to import no drafter. |
+
+Files that llama.cpp ships next to a model are never imported as the model
+itself: drafters (a file name with `dspark-`, `dflash-`, `eagle3-` or `mtp-`, the
+sidecar keywords of llama.cpp) and `imatrix` files.
+
+When the repository ships a drafter, the import downloads one next to the
+model and writes `draft_model` and the matching `spec_type` into the model
+configuration: `draft-dspark` with `spec_n_max:3` for a `dspark-` file,
+`draft-dflash` for `dflash-`, `draft-eagle3` for `eagle3-` and `draft-mtp` for
+`mtp-`. If a repository has several kinds, the order of preference is DSpark,
+DFlash, EAGLE3, then MTP. A drafter is paired only with a model from the same
+repository, and only on the `llama-cpp` backend. The import form has no field
+for `drafter_quantizations`; add it with a custom preference.
+
 The source format check does not contact the source or validate it as a model.
 An HTTPS URL can point to a web page rather than model weights.
 
@@ -156,6 +181,12 @@ ready. These configurations are queued:
 has finished, so a failed download never leaves a config pointing at
 files that do not exist. A configuration that only references files
 already on disk is written immediately, as before.
+
+The import is listed in **Activity** while it runs. The files are downloaded
+one after the other, and for a configuration with several `download_files`
+entries the job says which file it is on, for example `File 2 of 3:
+model.gguf`. `GET /api/operations` gives the same as `fileName`, `fileIndex`
+and `fileCount`.
 
 A queued import runs through the same installer as a gallery
 installation, so it differs from an immediate write in two ways:
@@ -204,6 +235,15 @@ local-ai run huggingface://TheBloke/phi-2-GGUF/phi-2.Q8_0.gguf
 local-ai run ollama://gemma:2b
 ```
 
+An `ollama://` import works like this:
+
+- The model must be a GGUF file. LocalAI reads the first bytes of the weights before the download and again after it, and refuses anything else with "this model is not a GGUF file".
+- The model name is `<name>-<tag>`, so `ollama://qwen3:8b` becomes `qwen3-8b`. A `library/` prefix is dropped, a `user/model:tag` model becomes `user-model-tag`, and the tag `latest` adds nothing to the name. The weights are saved as `<name>.gguf`.
+- The sampling defaults the model's author published (`temperature`, `top_k`, `top_p`, `min_p`, `repeat_penalty`, `seed`, `num_predict` as `max_tokens`, and `stop` as `stopwords`) become the defaults of the model. Other keys, including `num_ctx`, are ignored. The import preferences `temperature`, `top_k`, `top_p`, `min_p`, `repeat_penalty`, `seed`, `max_tokens` and `stopwords` take priority over them.
+- A vision model's projector is downloaded as a second file, `<name>-mmproj.gguf`, and set as `mmproj`.
+- The chat template stays the one inside the GGUF file. LocalAI does not import the Ollama template, system prompt or license.
+- A model or tag that does not exist, or a manifest without model weights, fails the import with an error that names the model.
+
 ### Standard OCI Registry
 
 ```bash
@@ -227,6 +267,8 @@ To run models via URI, specify a URI to a model file or a configuration file whe
 {{% callout style="note" %}}
 When using `file://` URLs, the path must point to a file within your models directory (specified by `MODELS_PATH`). Files outside this directory are rejected for security reasons.
 {{% /callout %}}
+
+Every blob that LocalAI downloads from an OCI or Ollama registry is checked against its sha256 digest and size. A download that fails the check, or fails for any other reason, leaves no partial file behind.
 
 Configuration files can be used to customize the model defaults and settings. For advanced configurations, refer to the [Customize Models section]({{% relref "/start/customize-model" %}}).
 
@@ -323,12 +365,14 @@ Choose one of the following methods to run LocalAI:
 {{< tabs >}}
 {{% tab title="Docker" %}}
 
+Create the `models` and `data` folders as your own user before you start the container. When you own both folders, LocalAI runs as your user, and the files stay yours on the host. See [Container user and permissions]({{% relref "/start/install/containers#container-user-and-permissions" %}}).
+
 ```bash
-mkdir models
+mkdir -p models data
 
 cp your-model.gguf models/
 
-docker run -p 8080:8080 -v $PWD/models:/models -ti --rm localai/localai:latest --models-path /models --context-size 700 --threads 4
+docker run -p 8080:8080 -v "$PWD/models:/models" -v "$PWD/data:/data" -ti --rm localai/localai:latest --models-path /models --context-size 700 --threads 4
 
 curl http://localhost:8080/v1/completions -H "Content-Type: application/json" -d '{
      "model": "your-model.gguf",
@@ -346,13 +390,13 @@ For other Docker images, please refer to the table in [the container images sect
 ### Example:
 
 ```bash
-mkdir models
+mkdir -p models data
 
 wget https://huggingface.co/TheBloke/Luna-AI-Llama2-Uncensored-GGUF/resolve/main/luna-ai-llama2-uncensored.Q4_0.gguf -O models/luna-ai-llama2
 
 cp -rf prompt-templates/getting_started.tmpl models/luna-ai-llama2.tmpl
 
-docker run -p 8080:8080 -v $PWD/models:/models -ti --rm localai/localai:latest --models-path /models --context-size 700 --threads 4
+docker run -p 8080:8080 -v "$PWD/models:/models" -v "$PWD/data:/data" -ti --rm localai/localai:latest --models-path /models --context-size 700 --threads 4
 
 curl http://localhost:8080/v1/models
 
@@ -371,14 +415,19 @@ curl http://localhost:8080/v1/chat/completions -H "Content-Type: application/jso
 {{% /tab %}}
 {{% tab title="Docker Compose" %}}
 
+Download the compose file and create the folders for the bind mounts:
+
 ```bash
-git clone https://github.com/go-skynet/LocalAI
+curl -fsSL https://localai.io/install/docker-compose.yaml -o docker-compose.yaml
+mkdir -p models backends data configuration
+```
 
-cd LocalAI
+In `docker-compose.yaml`, replace the four named volumes with the four bind-mount lines from the comments (`./models:/models` and the others). Then copy the model and start LocalAI:
 
+```bash
 cp your-model.gguf models/
 
-docker compose up -d --pull always
+docker compose up -d
 
 curl http://localhost:8080/v1/models
 
@@ -392,8 +441,10 @@ curl http://localhost:8080/v1/completions -H "Content-Type: application/json" -d
 {{% callout style="tip" %}}
 **Other Docker Images**:
 
-For other Docker images, please refer to the table in [Getting Started](https://localai.io/basics/getting_started/#container-images).
+For other Docker images, please refer to the table in [the container images section]({{% relref "/start/install/containers" %}}).
  {{% /callout %}}
+
+To keep the named volumes of the compose file instead, copy the model into the running container: `docker compose cp your-model.gguf localai:/models/`.
 
 Note: If you are on Windows, ensure the project is on the Linux filesystem to avoid slow model loading. For more information, see the [Microsoft Docs](https://learn.microsoft.com/en-us/windows/wsl/filesystems).
 
@@ -528,6 +579,13 @@ curl http://localhost:8080/api/models/storage
 It returns per-model sizes with the shared portion split out, the
 file-to-models relation, and missing references. Files in the models directory
 that no configuration references are not included.
+
+### Update a Model
+
+LocalAI checks every six hours whether the gallery entry of an installed model
+changed, and tells you on the **Updates** page and in the notification center.
+It never upgrades a model by itself. See [Model Updates]({{% relref "/models/model-updates" %}})
+for the states, the upgrade steps and the rollback.
 
 ### Remove Models
 

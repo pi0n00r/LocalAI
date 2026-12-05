@@ -25,6 +25,7 @@ An agent has:
 | `addons` | IDs of installed add-ons. |
 | `collections` | Names of your collections. |
 | `skills` | Names of skills. The index of skills and the `load_skill` tool of the chat offer only these. |
+| `plugins` | Install IDs of [plugins]({{% relref "/features/plugins" %}}). A chat with the agent gets the skills of these plugins only, and only those you enabled for yourself. The skills of a granted plugin need no entry in `skills`. |
 | `builtins_off` | Groups of built-in tools the agent's chats never have: `shell`, `files`, `web`, `media`, `collections`, `subagents`, `triggers`, `changes`, `localai_client` (the inference tools) and `localai_admin` (the server-management tools). It is a ceiling: a chat with the agent shows the group switched off and cannot switch it on. Empty (the default): the chat has every group it has by default. A group this server does not offer is dropped. |
 | `builtins_on` | Opt-in groups of built-in tools that chats with the agent start with: `saved_agents` and `localai_admin`. The chat can switch them off. `localai_admin` is for administrators and is never offered in a messaging chat or a run that starts by itself, whatever the agent says. |
 | `network` | The network of the [Sandbox]({{% relref "/addons/catalogue/work/sandbox-settings#network-access" %}}) commands of the agent's trigger and connector runs: `off` (the default), `registries` (called Custom in the UI: the package registries and the administrator's custom domains) or `all` (every public host), capped by the administrator's `chats_egress_ceiling`. A run never shows a card: a host outside it is blocked, and the block is in the run's output. A chat you start with the agent starts with this preset too; you change it in the chat's Tools menu. The agent form sets it in the add-ons fold. |
@@ -54,10 +55,15 @@ An add-on you turn on for a chat, or name in an agent, is allowed to change
 your data in that chat. A tool call that adds rows, changes a schema, creates a
 database or starts a job is applied at once, as you, with the same permission
 and stale-data checks as the Add-ons page. There is no confirmation card. The
-model is told what was applied, and the tool entry in the chat says it. A change the add-on kept a change set for can be undone from the
-chat with an Undo button (Tables rows, schema and databases, and Fine-tuning and
-Quantization job starts); the result says whether a change can be undone and, if
-not, why. File changes of the Sandbox and Office add-ons are one change set in the
+model is told what was applied, and the chat shows it under the turn: one card
+for each add-on, such as "Ran 5 commands on Devbox" with "SSH · 3 output files".
+Open the card to see one row for each call (the command or the tool, its time,
+the exit code of a command that failed) and the files that a call left in the
+chat. A file shows its first part in the card, and **Download** gets the whole
+file. A change the add-on kept a change set for can be undone from the chat with
+an Undo button (Tables rows, schema and databases, and Fine-tuning and
+Quantization job starts). When the changes of a card cannot be undone, the card
+says so once, with the reason. File changes of the Sandbox and Office add-ons are one change set in the
 history of your files and can be undone there. A trigger or a scheduled run behaves the same, with no
 proposal waiting for a browser. Other ways to call add-on tools, such as the
 OpenAI-compatible API and MCP, still store a proposal that only your own
@@ -85,7 +91,7 @@ the next turn is refused instead; it never falls back to all your files.
 ### Pages
 
 The Agents page (**Agents** in the sidebar, `/app/agents`) lists your agents with the chats that ran with
-each one, and links to the **Triggers** and the [**Tasks**]({{% relref "/features/chats-and-agents/agent-jobs" %}}).
+each one, and links to **Automations** and the [**Tasks**]({{% relref "/features/chats-and-agents/agent-jobs" %}}).
 A page for one agent (`/app/agents/{id}`) shows its definition, the triggers that
 start it and its run history from the server (the chats you had with it and the
 ones its triggers and connectors started). Create and edit an agent in a form of
@@ -107,8 +113,10 @@ curl -X POST .../api/chats -H 'Content-Type: application/json' -d '{"agent_id": 
 
 With authentication on, add `-H "Authorization: Bearer $API_KEY"` to each request.
 
+`takes` and `gives` are what the agent takes and gives as a step of a [workflow]({{% relref "/features/chats-and-agents/workflows" %}}): at most 32 fields each, as `{path, type, items, label, description, example, fields}`, with the types `text`, `number`, `yesno`, `time`, `list` and `record`. An agent with no `gives` gives its last answer as the text `answer`. On the agent's edit page, **In automations** edits both lists. The agent page lists the workflows with a step of the agent under **Used by automations**; `GET /api/chats/agents/{id}/automations` lists them, with the one-step automations that ask the agent. While any of them uses the agent, `DELETE /api/chats/agents/{id}` is refused with `409` (`agent_in_use`) unless it has `force=true`: the page shows the list and asks before it deletes.
+
 `GET`, `PUT` and `DELETE /api/chats/agents/{id}` read, replace and delete one.
-A `PUT` replaces every field except `folders` (see below), the tool switches `builtins_off` and `builtins_on` and the [connections](#connections-of-an-agent), which it keeps when the body does not name them (an empty list or object clears them). Chats that already run with the agent use the new
+A `PUT` replaces every field except `folders` (see below), the tool switches `builtins_off` and `builtins_on`, the [connections](#connections-of-an-agent) and `takes` and `gives`, which it keeps when the body does not name them (an empty list or object clears them). Chats that already run with the agent use the new
 definition from their next turn. Another user's agent is `404`, unless it is
 [shared with you](#share-an-agent): then you may read it and chat with it, and
 an edit, a delete or an export is `403`.
@@ -613,6 +621,18 @@ are one answer); `409` with `agent_not_shared` for a new message in a chat whose
 agent is no longer shared with you; `409` with `sharing_disabled` when the server
 does not share agents.
 
+### Act for another user
+
+An administrator can add `?user_id=<user id>` to the saved-agent routes (list,
+create, read, update, delete, export, import, create from a template, share,
+references, needs, runs and the project move) to act on the agents of that user.
+The rules are the same as on the [project routes]({{% relref "/features/chats-and-agents/projects-reference" %}}#act-for-another-user):
+`403` for a user who is not an administrator and names someone else, `400` for
+a malformed id, `404` for an unknown user, and one `User impersonation` log line
+per request. An agent of your own, or of the user you act for, has an `owner`
+field with the id of its owner. An agent shared with you never shows the id of
+its owner, only the name in `access.owner`.
+
 Sharing needs named accounts. In local-owner mode, with no accounts, the agents
 show no sharing. The grants live in the sharing policy of the add-on owner (see
 [Share with your team]({{% relref "/features/sharing" %}}#distributed-mode)). The agent keeps only
@@ -659,6 +679,71 @@ daily limit, this keeps a writer that reacts to the run's output, such as a
 page that saves after each change it sees, from starting runs in a loop: at
 most one run a minute and 24 a day by default. An `AGENTS.md` file in a folder, or above it, is added to the first
 message as rules for the run. Treat it as text from whoever can write there.
+
+### Where a trigger reports
+
+The answer of a run goes to the Inbox by default. A trigger that a messaging
+app proposed, or that you set to report to a connection, can send the answer to
+a chat or a channel of that connection instead. The Automations page and the page
+of each trigger say where the runs report, under **Reports to**:
+
+| Shown | Meaning |
+|---|---|
+| Inbox | The default. The answer goes to your Inbox. |
+| Channel *name*, with the connection and its service | The answer is posted at the top of a channel you approved for that connection. |
+| Chat *id*, with the connection and its service | The answer goes to the chat (or thread) of the messaging app where the trigger was proposed. The chat is shortened. |
+
+The page also says when a run reports if that is not every run: only when the
+answer changes, or only when a run fails. It never shows a token or a whole
+chat address.
+
+A warning, with words and not only a colour, appears when the destination
+cannot receive a report now: the connection is off, deleted or unavailable (its
+add-on does not run), the channel is no longer approved, or the connection may
+not write there. Until you fix it, the report goes to the Inbox. The page links
+to the connections page. The same fields are in `delivery` of the trigger in
+`GET /api/chats/triggers`: `target`, `channel_label`, `channel_ref`,
+`chat_ref`, `connection_name`, `connection_kind`, `connection_kind_title`,
+`state` (`ok`, `off`, `gone`, `unavailable`, `no_channel`, `blocked`) and
+`mode`.
+
+#### Change where a trigger reports
+
+Open the trigger, select **Edit**, and open the **Reports** section. It shows
+where the runs report now, and two choices:
+
+- **Where runs report**: the Inbox, a channel that you approved on one of your
+  connections, or **Keep** for the channel that the trigger uses now. A trigger
+  that a messaging app proposed can also go back to **The chat where it was
+  proposed**, and it can only use channels of that same connection.
+- **When to report**: every run, only when the answer changes, or only when a
+  run fails.
+
+The list holds only the channels that can receive a report now: the connection
+is yours and on, its add-on runs and can receive reports, you let it write in
+channels, and you approved the channel. Under the list, the form names your
+other connections and says why each one has no channel to offer. Any kind of
+messaging connection works the same way.
+
+The form saves at once, because you are the person who changes it; a
+confirmation card is shown only when the model asks for the change in a chat.
+
+The REST API does the same. `POST` and `PUT /api/chats/triggers` take
+`delivery`: `{"target": "channel", "connection": <id>, "channel": <id or
+label>, "mode": "always" | "on_change" | "on_problem"}`, `{"target": "inbox"}`
+to go back to the Inbox, or `{"target": "origin"}` for a trigger that a
+messaging app proposed (leave `connection` out for such a trigger: it keeps its
+own). Leave `delivery` out of a `PUT` to keep where the trigger reports. The
+server makes the same checks as for `update_trigger` and answers `400` with the
+reason when one fails. It checks only a new place: a save that sends back the
+same place, or the same place with another mode, works even while the
+connection is off. `GET /api/chats/triggers/destinations?agent_id=<id>&trigger=<id>`
+lists your connections with the channels you approved, the channel that the
+trigger reports to now (`current`), `from_chat` for a trigger that a messaging
+app proposed, and a `reason` (`off`, `addon_off`, `tool_only`, `talkback_off`,
+`no_channel`) for a connection with no channel to offer. It never returns a
+token or a sender. A proposal that waits for an answer keeps the place that was
+proposed: confirm it first, then change it.
 
 ### What a run gets
 
@@ -707,6 +792,8 @@ message as rules for the run. Treat it as text from whoever can write there.
   records the prompt and completion tokens of its model requests (`tokens` on the
   run), and a trigger reports the average of its last runs, the most runs one day
   can have, and whether the model is a remote service (`cost` on the trigger).
+  For a schedule, the maximum counts its times on a matching local calendar day,
+  up to its daily limit. A daily schedule still counts as one across a clock change.
   LocalAI keeps no price list, so the cost is in tokens only.
 - **History.** A trigger keeps its last 200 finished runs, and every run of
   the last two days. A finished run older than 30 days is removed, whatever the
@@ -737,7 +824,7 @@ that cannot be read at that moment gives a read only run.
 | Files | `act.files` | `write_file`, `edit_file`, `move_file`, `delete_file`, and the built-in `bash` of this machine. |
 | Add-on actions | `act.addons`, or `act.addons:<add-on id>` for one add-on | Every add-on tool whose kind is not `read` (`action`, `write`, `schema`, `create`), including an add-on that serves `bash`. |
 | Outside | `act.spend` | MCP tools (of a server or a connector), and an add-on action tool that the add-on declares with a permission, which means it acts outside LocalAI with a credential. The last one needs `act.addons` as well. |
-| Send | `act.send` | Reserved for messages beyond the delivery target. No tool of this class exists yet. |
+| Send | `act.send` | `send_message` in a trigger run: a message to an approved channel of one of the owner's connections, in addition to the delivery target. See [Write to a messaging connection]({{% relref "/features/chats-and-agents/chats-tools#from-a-trigger-run" %}}). |
 
 What a run holds:
 
@@ -745,7 +832,7 @@ What a run holds:
   grants of its agent (`builtins`). A trigger without an agent has no ceiling but
   its own `acts`. Set `acts` in the body of `POST /api/chats/triggers` or
   `PUT /api/chats/triggers/{id}`: leave it out to keep the value, send `[]` to
-  clear it. The trigger form (the **Permissions** section on the Triggers page)
+  clear it. The trigger form (the **Permissions** section on the Automations page)
   edits the same list. A model can ask for `acts` only when it proposes a trigger
   (`propose_trigger` takes an optional `acts` list), and only for what its own
   agent holds; no tool changes the `acts` of a trigger afterwards. The proposal
@@ -775,7 +862,7 @@ agent, plus `act.files` for a plan that writes a file), `read_only` whether a ru
 can only read and `read_only_why` why: `no_acts` (it holds none), `agent` (its
 agent holds none of them), `declared` (the proposal said `read_only`) or `binding`
 (a connection in `auto_readonly` mode made it). A trigger that a connection made
-without asking also holds only the acts that its binding allows now, and `binding` gives the ID of that connection (it is left out for other triggers). The Triggers page shows the same:
+without asking also holds only the acts that its binding allows now, and `binding` gives the ID of that connection (it is left out for other triggers). The Automations page shows the same:
 a "Read only" mark on each row, and the reason on the trigger.
 
 A refused tool stays in the tool list and answers with one plain sentence instead
@@ -818,7 +905,7 @@ folder, like every chat of the agent:
 - In a chat with the agent, the trigger tools name folders as the chat does
   (`/In` and `/workspace/home/In` are `In` in the agent's folder) and refuse a
   folder outside it. `list_triggers`, `update_trigger` and `delete_trigger`
-  see only the triggers of that agent; change the others on the Triggers page.
+  see only the triggers of that agent; change the others on the Automations page.
 
 The folder is looked up at every save and every run, so all frontends of a
 cluster apply the same rule (stateless per request).
@@ -883,7 +970,7 @@ composer before you start the chat to have none from the first message.
 
 In a chat, the model can propose a trigger with `propose_trigger` and list yours
 with `list_triggers`. A proposal is not active and runs nothing. It waits for you
-in the chat and on the Triggers page (`/app/triggers`, `GET /api/chats/triggers/proposals`, with
+in the chat and on the Automations page (`/app/automations`, `GET /api/chats/triggers/proposals`, with
 `?chat={id}` for the ones made in one chat). Change it first if you want
 (`PUT .../proposals/{id}` with the same body as a trigger; it stays a proposal),
 then confirm it (`POST .../proposals/{id}/confirm`, with your `time_zone` when it
@@ -905,14 +992,14 @@ in another browser and on every frontend of a cluster.
   at 09:00 (Europe/Rome)"), the name of the trigger, its next run, **View
   trigger** (the trigger has the proposal's id) and **Undo**.
 - **Undo** (`POST .../proposals/{id}/undo`) switches the trigger off and removes it
-  from the Triggers page. The proposal stays as an undone record, and **Schedule
+  from the Automations page. The proposal stays as an undone record, and **Schedule
   it again** (`POST .../proposals/{id}/reopen`) makes it wait for your answer
   again. Undo is refused with `409` once the trigger ran (a run started by hand
-  counts) or you edited or switched it on the Triggers page; the receipt then
+  counts) or you edited or switched it on the Automations page; the receipt then
   tells you to remove it there. The response carries `can_undo` and `undo_blocked`
   (`ran` or `edited`).
 - **Declined** leaves a quiet one-line receipt with **Restore**.
-- A trigger you delete on the Triggers page ends the receipt: the card says the
+- A trigger you delete on the Automations page ends the receipt: the card says the
   trigger was removed (`404`).
 
 At the start of its next turn the model is told what became of the triggers it
@@ -924,7 +1011,7 @@ of 10 waiting proposals or 50 triggers.
 A schedule trigger runs at most once every 5 minutes, however it is made. A
 shorter one (for example `* * * * *`, every minute) is refused with the reason,
 and the model is told to propose a slower one. An edit of the proposal keeps the
-same floor, and so do the Triggers page and the REST API when you create a
+same floor, and so do the Automations page and the REST API when you create a
 trigger or change its schedule. A trigger that was saved with a shorter schedule
 before this floor keeps running; you can rename it or edit its prompt, and only
 a change of its schedule is checked.
@@ -940,7 +1027,11 @@ limit when there is one (and the lower limit that applies if the administrator
 set one) and how to stop it.
 When you create a trigger whose plan names a widget, LocalAI writes the
 trigger's id into that widget as `trigger`, so the widget can show when it runs.
-A form that edits a trigger and does not send the plan keeps it.
+A form that edits a trigger and does not send the plan keeps it. An empty field
+of the plan, or an empty `min_gap_seconds`, also keeps the saved value; to empty
+one, name it in `clear`, such as `"clear": ["reads", "min_gap_seconds"]`
+(`reads`, `writes`, `widget` or `min_gap_seconds`). The automation editor does
+this for the fields you clear under **Advanced settings**.
 
 ### Changes from a chat
 
@@ -980,7 +1071,7 @@ After you apply a change the card is a receipt with **Undo** for one day.
 restores the trigger with the same id and settings; its run history is not
 restored, and the chats of its runs were never removed. **Undo** is refused
 (`409`, with the reason) after the day, when the trigger was changed on the
-Triggers page since, or, for a delete, when you already have 50 triggers. A
+Automations page since, or, for a delete, when you already have 50 triggers. A
 change that waits cannot apply once the trigger was changed or removed after
 the model asked for it: the card says so and keeps only **Dismiss**.
 
@@ -1041,6 +1132,35 @@ A trigger in a response also has `plan` (`reads`, `writes`, `widget`), `cost`
 file trigger, and each run its `tokens`. A create or replace takes `plan`,
 `estimated_tokens` and `min_gap_seconds`; an empty one keeps the stored value.
 
+An event trigger (`"kind": "event"`) starts a run when a service or a device
+client posts an event to its hook. Create it with `source` (the sender name,
+required), `event_type` (empty takes any type) and `matches` (up to 8
+`field=value` checks on the JSON body, where `field` is a dot path such as
+`pull_request.base.ref`). It has no schedule or folder. A trigger of this kind
+in a response has the same three fields and `hook_path`, the path of its hook
+(`/api/chats/triggers/{id}/hook`); add the address of your server.
+
+The response to the create has `secret`, the key that signs the events (32
+random bytes, base64url). It is shown there and in the response of
+`POST /api/chats/triggers/{id}/secret`, which makes a new one, and never again:
+get, list, update and the administrator views leave it out, and a `secret` in the
+body of a create or replace is ignored. The old secret stops working at once. A
+replace keeps the stored secret. A replace that makes a trigger an event trigger
+gives it a secret; rotate it to read it. Only the owner can rotate; for a trigger
+that is not an event trigger the call is a `400`.
+
+A model in a Studio chat can propose an event trigger with `propose_trigger` and
+`kind` `event`: it gives `source`, `event_type`, `matches` and an optional
+one-line `condition` (at most 300 characters), which is added to the prompt as
+`Act only if: ...`. It names in `acts` what the run needs, within what its agent
+holds; without acts the run only reads. The proposal is off and has no secret.
+When you confirm it, the response (`POST /api/chats/triggers/proposals/{id}/confirm`)
+has `secret` and `hook_path` once, as the create does; paste them into the
+sender. Reloading the proposal or the chat never shows the secret again. A
+messaging-app chat cannot propose an event trigger: create it in Studio. How a
+sender signs a call, the GitHub setup and the limits are on
+[Event triggers]({{% relref "/features/chats-and-agents/chats-event-triggers" %}}).
+
 `GET`, `PUT` and `DELETE /api/chats/triggers/{id}` read, replace and delete one,
 and `POST .../enable` and `.../disable` switch it. Deleting a trigger stops its
 running run and drops its queued runs; the chats it made stay. Another user's
@@ -1049,11 +1169,15 @@ administration tools.
 
 ## Inbox
 
-The inbox lists what ended while you were elsewhere: a trigger run that
-finished or failed, or something that needs you. Each item has a kind
+The inbox is the notification center. It lists what ended while you were
+elsewhere: backend updates, a finished install or removal, a trigger run that
+finished or failed, or something that needs you. It does not need the chats:
+with the chats off (`LOCALAI_DISABLE_CHATS`) the bell, the update notices and
+browser push still work, and an item that points into a chat stays in the list,
+says **Chats are off** and opens nothing. Each item has a kind
 (`run_ended`, `run_failed` or `needs_attention`), a status (`ok` or `failed`),
 a source (`trigger`, `connector` or `system`; empty on items stored before
-sources existed), a short title and text, and a link to the chat it is about.
+sources existed), a short title and text, and a link to what it is about (a chat, the Updates page or the Models page).
 A chat that a run started is unread until you open it: opening the chat marks
 its notifications read.
 
@@ -1063,8 +1187,9 @@ narrow screen it is an icon of the rail; on a phone it is a bell in the header
 (and an entry in the menu). It shows the unread count (99+ above 99), in red
 when an unread item is a failure, and opens one panel (a sheet over the bottom
 of the screen on a phone). An administrator always sees the entry. Anyone else
-sees it once they have items. Nobody sees it when the chats are off or the
-account lacks the `chats` feature. A change that waits for you is listed in the
+sees it once they have items. Nobody sees it when the server has no notification
+center (its store could not start). The `chats` feature does not matter: a
+person whose `chats` feature is off keeps their inbox. A change that waits for you is listed in the
 panel but is not in the count. An administrator also sees an **Activity** tab in the panel, with installs, updates and removals (see [Activity]({{% relref "/administration/activity" %}})); operations are never in the count. In the panel:
 
 - **All**, **Unread** and **Failed** filter the list. **Failed** shows every
@@ -1072,7 +1197,7 @@ panel but is not in the count. An administrator also sees an **Activity** tab in
 - Items are grouped under **Today**, **Yesterday** and **Earlier**. Each one
   shows what sent it, when (the exact time on hover) and, for a failure, the
   reason.
-- A click on an item marks it read and opens its chat. A connector that was
+- A click on an item marks it read and opens what it is about. A connector that was
   switched off opens the connectors page.
 - Hover an item (or focus it) to mark it read or delete it. With the keyboard,
   the arrow keys, Home and End move between items, Enter opens one, Delete
@@ -1090,19 +1215,25 @@ Most items are written once. LocalAI itself writes a few kinds that it keeps up 
 
 - A **set item** shows a set of things, each with an id. When the set gets an id it did not show before, the item comes back as a new, unread item at the top. It reaches the browser push and the Telegram chat once, like any new item. When the set only gets smaller, or its text changes, the item is edited in place: it keeps its place, its read state and its hidden state, and nothing is pushed. An empty set removes the item.
 - Delete, **Clear read** and **Clear all** do not forget a keyed item: they hide it. It stays hidden while the set is the same or smaller, and it comes back, unread, only for a new id. Marking it read keeps it in the list, and later edits do not make it unread again.
-- A **once item** is posted when its key is new and never again, also after you deleted it. LocalAI uses one for each result of an automatic update, so a failure that repeats at the next pass does not fill the inbox.
+- A **once item** is posted when its key is new and never again, also after you deleted it. LocalAI uses one for each result of an automatic update, so a failure that repeats at the next pass does not fill the inbox, and one for the end of each install, removal or upgrade, keyed by the operation.
 
-Some items have a `code` and `params` in the API (`updates.digest`, `updates.result`, `updates.checkFailed`). The app words them in your language from the params. `title` and `body` stay in English: they are the fallback for a client that does not know the code, and the text of browser push and Telegram. The update items are described in [Updates in the inbox]({{% relref "/models/backends#updates-in-the-inbox" %}}).
+Some items have a `code` and `params` in the API (`updates.digest`, `updates.result`, `updates.checkFailed`, `updates.opDone`, `updates.opFailed`, and for gallery models `models.updateAvailable`, `models.upgradeDone`, `models.upgradeFailed`, `models.removedOld`). The app words them in your language from the params. `title` and `body` stay in English: they are the fallback for a client that does not know the code, and the text of browser push and Telegram. The update items are described in [Updates in the inbox]({{% relref "/models/backends#updates-in-the-inbox" %}}), and the model items in [Model updates]({{% relref "/models/model-updates#where-you-see-it" %}}).
 
 ```
-curl ".../api/chats/notifications?unread=1"          # the unread ones, and the unread count
-curl .../api/chats/notifications/count
-curl -X POST .../api/chats/notifications/read -H 'Content-Type: application/json' -d '{"all": true}'
-curl -X DELETE .../api/chats/notifications -H 'Content-Type: application/json' -d '{"ids": [12, 13]}'
-curl -X DELETE .../api/chats/notifications -H 'Content-Type: application/json' -d '{"all": true}'                    # empty the inbox
-curl -X DELETE .../api/chats/notifications -H 'Content-Type: application/json' -d '{"all": true, "read_only": true}' # remove only the read ones
-curl -N .../api/chats/notifications/events            # new ones as server-sent events
+curl ".../api/notifications?unread=1"          # the unread ones, and the unread count
+curl .../api/notifications/count
+curl -X POST .../api/notifications/read -H 'Content-Type: application/json' -d '{"all": true}'
+curl -X DELETE .../api/notifications -H 'Content-Type: application/json' -d '{"ids": [12, 13]}'
+curl -X DELETE .../api/notifications -H 'Content-Type: application/json' -d '{"all": true}'                    # empty the inbox
+curl -X DELETE .../api/notifications -H 'Content-Type: application/json' -d '{"all": true, "read_only": true}' # remove only the read ones
+curl -N .../api/notifications/events            # new ones as server-sent events
 ```
+
+These routes carry no feature gate and work with the chats on or off. The older
+paths `/api/chats/notifications...` and `/api/chats/push/...` answer the same
+handlers while the chats are on (they stay behind the `chats` feature), so a
+client written for them keeps working; with the chats off they answer `404`.
+`GET /api/features` has `notifications: true` when the notification center runs.
 
 **Clear all** asks first, in the
 panel, and says how many notifications it removes. **Clear read** keeps the
@@ -1119,7 +1250,10 @@ When notifications are read or deleted, the stream sends a
 their unread badge follows. The notifications are rows in the shared database,
 so clearing the inbox on one frontend clears it for all of them. The frontend
 that stores a new or revived item runs the push and the Telegram forward, so
-each happens once in a cluster. An item that LocalAI writes on its own (see
+each happens once in a cluster. Only an item that a trigger or a connector sent
+is forwarded to a Telegram or Slack chat; the news of the system (updates,
+finished operations, the conversion of old data) stays in the inbox and in
+browser push. An item that LocalAI writes on its own (see
 above) is written by one frontend only: the one that holds the lock of the
 work that produces it.
 
@@ -1127,12 +1261,12 @@ work that produces it.
 
 The inbox page can ask the browser for permission and subscribe it to push. A
 notification is then pushed to that browser, with its title and link and nothing
-else, also when no LocalAI tab is open. Clicking it opens the chat.
+else, also when no LocalAI tab is open. Clicking it opens what it is about.
 
 ```
-curl .../api/chats/push/key                       # the server's VAPID public key
-curl -X POST .../api/chats/push/subscribe -H 'Content-Type: application/json' -d '{"endpoint": "https://...", "keys": {"p256dh": "...", "auth": "..."}}'
-curl -X DELETE .../api/chats/push/subscribe -H 'Content-Type: application/json' -d '{"endpoint": "https://..."}'
+curl .../api/notifications/push/key                       # the server's VAPID public key
+curl -X POST .../api/notifications/push/subscribe -H 'Content-Type: application/json' -d '{"endpoint": "https://...", "keys": {"p256dh": "...", "auth": "..."}}'
+curl -X DELETE .../api/notifications/push/subscribe -H 'Content-Type: application/json' -d '{"endpoint": "https://..."}'
 ```
 
 - The server makes its VAPID key pair the first time it is needed and keeps it
@@ -1148,11 +1282,15 @@ curl -X DELETE .../api/chats/push/subscribe -H 'Content-Type: application/json' 
 
 ## Storage and clusters
 
-Saved agents, triggers, runs, notifications and push subscriptions are stored
-beside your chats: in the database when there is one, in JSON files under the
-data path otherwise, and in memory when there is no data path (the page then says
-persistent features are off, and push is off). The JSON stores are for a single
-process.
+Saved agents, triggers and runs are stored beside your chats: in the database
+when there is one, in JSON files under the data path otherwise, and in memory
+when there is no data path (the page then says persistent features are off). The
+notifications and the push subscriptions are kept by the notification center,
+which the server starts by itself, also with the chats off. It picks the same
+kind of store (the database table `studio_notifications`, JSON files under
+`<data path>/chats/notifications` and `<data path>/chats/push`, or memory with
+push off), so an upgrade moves no data, and a failing chats store no longer takes
+the notifications with it. The JSON stores are for a single process.
 
 A cluster needs PostgreSQL, as the chats do. This is how each part of the state
 behaves with several frontends:
@@ -1165,7 +1303,7 @@ behaves with several frontends:
 | A due time or a file version | Shared | One unique row for each trigger and due key. Two frontends cannot start the same run. |
 | Trigger proposals and changes asked for in a chat | Stateless | Rows in the trigger table. Each request reads and writes them in the database, so any frontend can show, apply or undo them. The answer to a change (apply, dismiss, undo) is a conditional update of its row: when two frontends answer the same change at once, one wins and the other answers `409`, so a change is applied or undone once. |
 | Quiet periods of waiting files, the memory of a run's own writes | Per leader | Kept by the Runner of the current leader. A new leader reads the change feed again from its saved position, which stays below the oldest waiting file, so a file that was waiting is found again. |
-| Live notifications | Shared, live only | Sent over the message bus to every frontend, with the "read or deleted" signal. A client that missed one lists the inbox, which is the record. |
+| Live notifications | Shared, live only | Sent over the message bus (subject `chats.notify.<hash>`, unchanged) to every frontend, with the "read or deleted" signal. A client that missed one lists the inbox, which is the record. |
 | The supervisor of a running run | Per instance | The frontend that started the run watches it. The leader also ends any run that nobody watches whose chat is over, so a run is not lost when its frontend dies. |
 | Where the turn of a run runs | Stateless | On the frontend that started it, or on a chat worker when the frontends send unattended turns there. The turn claim, its heartbeat and the waiting messages are in the database, so either one can run it and only one does. |
 

@@ -19,6 +19,10 @@ type ChatsProject struct {
 	ID          string `json:"id"`
 	Name        string `json:"name"`
 	Description string `json:"description,omitempty"`
+	// Owner is the id of the user that owns the project. Every response
+	// carries it: the caller's own id, or the user an administrator acts for
+	// with ?user_id=.
+	Owner string `json:"owner"`
 	// Slug is the name of the project's folder under Projects/ in the caller's files.
 	Slug string `json:"slug"`
 	// Status is active, archived or broken. Error says why a project is broken.
@@ -104,6 +108,18 @@ type ChatsProjectTrigger struct {
 // ChatsProjectTriggerList is the response of the project triggers endpoint.
 type ChatsProjectTriggerList struct {
 	Triggers []ChatsProjectTrigger `json:"triggers"`
+	// Workflows are the automations with steps that belong to the project:
+	// its members may answer their approvals.
+	Workflows []ChatsProjectWorkflow `json:"workflows"`
+}
+
+// ChatsProjectWorkflow is a workflow of a project, as a brief row. trigger_id
+// is the trigger that starts it, empty for one started by hand.
+type ChatsProjectWorkflow struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	TriggerID string `json:"trigger_id,omitempty"`
+	Enabled   bool   `json:"enabled"`
 }
 
 // ChatsProjectLoop is a loop in a chat of an agent of a project, as a brief

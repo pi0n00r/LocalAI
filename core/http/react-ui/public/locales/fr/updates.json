@@ -1,6 +1,6 @@
 {
   "title": "Mises à jour",
-  "supporting": "Les backends, backends de bibliothèque et add-ons qui ont une version plus récente.",
+  "supporting": "Les backends, backends de bibliothèque, add-ons et modèles de la galerie qui ont une version plus récente.",
   "loading": "Chargement des mises à jour",
   "adminOnly": {
     "title": "Les mises à jour sont réservées aux administrateurs",
@@ -40,7 +40,8 @@
     "name": {
       "gallery": "Galerie de backends",
       "library": "Bibliothèque de backends",
-      "addons": "Add-ons"
+      "addons": "Add-ons",
+      "models": "Galerie de modèles"
     },
     "checked": "vérifié {{when}}",
     "ok": "vérifié",
@@ -66,7 +67,8 @@
     "title": {
       "gallery": "La vérification de la galerie de backends a échoué, des mises à jour de backends peuvent donc manquer.",
       "library": "La vérification de la bibliothèque a échoué, des mises à jour de backends de bibliothèque peuvent donc manquer.",
-      "addons": "La vérification des add-ons a échoué, des mises à jour d'add-ons peuvent donc manquer."
+      "addons": "La vérification des add-ons a échoué, des mises à jour d'add-ons peuvent donc manquer.",
+      "models": "La vérification de la galerie de modèles a échoué : des mises à jour de modèles peuvent manquer."
     },
     "lastGood": "La liste ci-dessous vient de la dernière vérification réussie, {{when}}. Raison : {{error}}.",
     "noGood": "Aucune vérification n'a encore réussi. Raison : {{error}}.",
@@ -87,21 +89,23 @@
     "ready": "Prêtes à mettre à jour",
     "current_one": "{{count}} à jour",
     "current_other": "{{count}} à jour",
-    "selectAll": "Sélectionner toutes les prêtes",
-    "selectNone": "Ne rien sélectionner",
     "show": "Afficher",
-    "hide": "Masquer"
+    "hide": "Masquer",
+    "other": "Autres modèles"
   },
   "row": {
     "tag": {
       "gallery": "Backend",
       "library": "Backend de bibliothèque",
-      "addon": "Add-on"
+      "addon": "Add-on",
+      "model": "Modèle"
     },
     "origin": {
       "gallery": "Galerie de backends",
       "library": "Bibliothèque : {{id}}",
-      "libraryUnnamed": "Bibliothèque"
+      "libraryUnnamed": "Bibliothèque",
+      "model": "Galerie {{gallery}}",
+      "modelUnnamed": "Galerie de modèles"
     },
     "signed": "signé",
     "versions": "{{from}} vers {{to}}",
@@ -110,7 +114,6 @@
     "drift_one": "{{count}} diffère",
     "drift_other": "{{count}} diffèrent",
     "old": "d'une vérification antérieure",
-    "select": "Sélectionner {{name}}",
     "update": "Mettre à jour",
     "updateNamed": "Mettre à jour {{name}}",
     "check": "Vérifier",
@@ -136,18 +139,17 @@
     },
     "updatingPhase": "Mise à jour : {{phase}}",
     "updatingPlain": "Mise à jour",
-    "addonConfirm": "Demande votre confirmation dans ce navigateur",
+    "queued": "En file d'attente, en attente d'une place libre",
     "nodesAction": "Nœuds",
     "nodesNamed": "Afficher les nœuds de {{name}}",
-    "needsConfirm": "{{name}} tourne sur des nœuds et demande d’abord votre confirmation. Utilisez Mettre à jour sur sa ligne."
+    "heldBack": "Retenue : cette version n’a pas démarré. Les mises à jour automatiques l’ignorent jusqu’à la sortie d’une nouvelle version. Mettez-la à jour ici pour réessayer."
   },
   "bulk": {
     "start": "Mettre à jour {{count}} prêtes",
     "running": "Mise à jour {{current}} sur {{total}}",
     "summary": "{{done}} mises à jour, {{failed}} en échec, {{skipped}} ignorées",
-    "details": "Détails",
     "retryFailed": "Réessayer les échecs ({{count}})",
-    "dismiss": "Fermer"
+    "review": "Vérifier les mises à jour"
   },
   "check": {
     "result_one": "Vérification terminée : {{count}} mise à jour.",
@@ -156,10 +158,6 @@
     "failedSources_other": "{{count}} sources en échec.",
     "throttled": "Une vérification a eu lieu il y a un instant. Voici son résultat."
   },
-  "live": {
-    "updated": "{{name}} a été mis à jour.",
-    "failed": "{{name}} n'a pas été mis à jour."
-  },
   "empty": {
     "title": "Rien à mettre à jour pour l'instant",
     "body": "Installez un backend ou un add-on et ses mises à jour apparaîtront ici.",
@@ -167,26 +165,7 @@
     "addons": "Ouvrir les apps"
   },
   "dialog": {
-    "title": "Mettre à jour les prêtes",
-    "intro": "Choisissez ce qu'il faut mettre à jour. Chaque élément est mis à jour séparément, l'un après l'autre, et compte comme terminé seulement quand une nouvelle vérification ne le liste plus. Un échec n'arrête pas les autres.",
-    "selection": "Choisir ce qu'il faut mettre à jour",
-    "selectAll": "Tout sélectionner",
-    "selectNone": "Ne rien sélectionner",
-    "item": "Mettre à jour {{name}}",
-    "versions": "{{from}} vers {{to}}",
-    "blocked": "Ne peut pas démarrer",
-    "start": "Mettre à jour la sélection",
-    "starting": "Mise à jour...",
-    "retry": "Réessayer les échecs ({{count}})",
-    "again": "Nouvelle sélection",
-    "close": "Fermer",
-    "closeRunning": "Fermer (continue en arrière-plan)",
-    "runningNote": "Fermer cette fenêtre n'arrête pas les mises à jour.",
-    "progress": "Mise à jour {{current}} sur {{total}}",
-    "summary": "{{done}} mises à jour, {{failed}} en échec, {{skipped}} ignorées",
-    "empty": "Rien à mettre à jour.",
-    "selectedCount_one": "{{count}} sélectionné",
-    "selectedCount_other": "{{count}} sélectionnés"
+    "close": "Fermer"
   },
   "item": {
     "queued": "En file",
@@ -266,5 +245,294 @@
     "otherOrigin": "Bibliothèque {{library}}",
     "otherOriginChannel": "Bibliothèque {{library}}, canal {{channel}}",
     "runningNote": "Arrêter empêche les nœuds qui n’ont pas commencé de démarrer."
+  },
+  "model": {
+    "chip": {
+      "edited": "Modifié",
+      "held": "Bloqué",
+      "unknown": "Inconnu",
+      "gone": "Absent de la galerie",
+      "cleanup": "Ancienne version conservée"
+    },
+    "phase": {
+      "queued": "en attente de démarrage",
+      "starting": "démarrage",
+      "preflight": "vérification du disque, du backend et des fichiers",
+      "staging": "téléchargement des nouveaux fichiers",
+      "unloading": "arrêt du modèle",
+      "committing": "passage à la nouvelle version",
+      "loading": "démarrage de la nouvelle version",
+      "confirmed": "terminé",
+      "rolling-back": "remise en place de l'ancienne version",
+      "rolled-back": "ancienne version remise en place",
+      "failed": "échec",
+      "resolving": "recherche des fichiers",
+      "downloading": "téléchargement",
+      "verifying": "vérification des fichiers",
+      "persisting": "enregistrement"
+    },
+    "detail": {
+      "failed": "La mise à niveau a échoué : {{message}}. L'ancienne version continue de servir.",
+      "rolledBack": "La mise à niveau a échoué et l'ancienne version a été remise en place : {{message}}. L'ancienne version continue de servir.",
+      "updating": "Mise à niveau : {{phase}}",
+      "edited_one": "Vous avez modifié {{count}} clé que cette mise à jour change aussi. Choisissez la valeur à garder.",
+      "edited_other": "Vous avez modifié {{count}} clés que cette mise à jour change aussi. Choisissez la valeur à garder.",
+      "configOnly": "Seuls la configuration ou les modèles de prompt changent. Rien à télécharger.",
+      "files_one": "{{count}} fichier change.",
+      "files_other": "{{count}} fichiers changent.",
+      "held": "Bloqué sur cette version.",
+      "heldNewer": "Bloqué sur cette version. La galerie en propose une plus récente.",
+      "legacy": "LocalAI n'a pas enregistré l'origine de ce modèle. Adoptez-le pour recevoir les mises à jour. Votre configuration ne change pas.",
+      "notChecked": "Pas encore vérifié.",
+      "checkFailed": "La vérification n'a pas pu lire l'entrée de la galerie : {{message}}",
+      "unreadable": "Les fichiers du modèle sont illisibles : {{message}}",
+      "gone": "Aucune galerie ne propose plus {{entry}}. La version installée continue de fonctionner.",
+      "cleanup_one": "Mis à niveau. L'ancienne version reste sur le disque ({{count}} fichier) jusqu'à ce que vous la supprimiez.",
+      "cleanup_other": "Mis à niveau. L'ancienne version reste sur le disque ({{count}} fichiers) jusqu'à ce que vous la supprimiez."
+    },
+    "action": {
+      "upgrade": "Mettre à niveau",
+      "upgradeNamed": "Mettre à niveau {{name}}",
+      "removeOld": "Supprimer l'ancienne version",
+      "removeOldNamed": "Supprimer l'ancienne version de {{name}}",
+      "hold": "Bloquer cette version",
+      "release": "Débloquer",
+      "releaseNamed": "Débloquer {{name}}",
+      "more": "Plus d'actions pour {{name}}",
+      "adopt": "Adopter",
+      "adoptNamed": "Adopter {{name}}",
+      "retryAdopt": "Réessayer l'adoption",
+      "retryAdoptNamed": "Réessayer l'adoption de {{name}}",
+      "choose": "Choisir la galerie et l'entrée"
+    },
+    "dialog": {
+      "title": "Mettre à niveau {{name}} ?",
+      "intro": "De {{from}} à {{to}}. Rien ne change avant votre confirmation.",
+      "loadedTitle": "{{name}} est chargé en ce moment.",
+      "loadedBody": "La mise à niveau l'arrête, remplace les fichiers et la configuration, puis le redémarre. Les requêtes vers ce modèle attendent ou échouent jusqu'à son retour. Si la nouvelle version ne démarre pas, l'ancienne est remise en place.",
+      "notLoaded": "{{name}} n'est pas chargé en ce moment. La mise à niveau démarre une fois la nouvelle version pour vérifier qu'elle fonctionne, et remet l'ancienne en place sinon.",
+      "loadUnknown": "Impossible de savoir si {{name}} est chargé. Si c'est le cas, la mise à niveau l'arrête puis le redémarre.",
+      "filesTitle": "Fichiers",
+      "noFiles": "Aucun fichier ne change.",
+      "disk": "Les nouveaux fichiers se téléchargent à côté des anciens : le disque doit avoir de la place pour les deux. La galerie n'indique pas la taille des fichiers, donc l'espace nécessaire n'est pas connu avant le téléchargement.",
+      "diskNone": "Rien à télécharger.",
+      "uncheckedTitle_one": "{{count}} fichier n'a pas de somme de contrôle dans la galerie.",
+      "uncheckedTitle_other": "{{count}} fichiers n'ont pas de somme de contrôle dans la galerie.",
+      "uncheckedBody": "La mise à niveau ne télécharge pas de poids sans somme de contrôle : elle s'arrête à la première vérification.",
+      "configOnly": "Appliquer seulement la configuration et les modèles de prompt",
+      "configOnlyHint": "Cette mise à jour ne change aucun fichier du modèle : rien ne se télécharge.",
+      "keysTitle": "Clés que vous avez modifiées et que la mise à jour change aussi",
+      "keysIntro": "Choisissez la valeur à garder pour chaque clé. La mise à niveau ne peut pas démarrer tant qu'une clé n'a pas de choix.",
+      "keepMine": "Garder la mienne",
+      "takeGallery": "Prendre celle de la galerie",
+      "notSet": "non défini",
+      "kept_one": "Gardée telle que vous l’avez définie : {{keys}}. La mise à jour ne la change pas.",
+      "kept_other": "Gardées telles que vous les avez définies : {{keys}}. La mise à jour ne les change pas.",
+      "after": "L'ancienne version reste sur le disque après la mise à niveau. Supprimez-la avec « Supprimer l'ancienne version ».",
+      "missing_one": "Choisissez une valeur pour {{count}} clé",
+      "missing_other": "Choisissez une valeur pour {{count}} clés",
+      "confirm": "Mettre à niveau",
+      "confirmStop": "Arrêter et mettre à niveau",
+      "needChoices": "Le serveur demande un choix pour d'autres clés. Choisissez une valeur pour chacune, puis confirmez à nouveau.",
+      "startFailed": "La mise à niveau n'a pas pu démarrer : {{message}}"
+    },
+    "change": {
+      "added": "nouveau",
+      "changed": "modifié",
+      "removed": "supprimé"
+    },
+    "role": {
+      "weights": "poids",
+      "mmproj": "projecteur de vision",
+      "template": "modèle de prompt",
+      "artifact": "artefact",
+      "config": "configuration"
+    },
+    "remove": {
+      "title": "Supprimer l'ancienne version de {{name}} ?",
+      "body_one": "Cela supprime {{count}} ancien fichier que la mise à niveau a gardé. Le modèle continue avec la nouvelle version. Cette action est irréversible.",
+      "body_other": "Cela supprime {{count}} anciens fichiers que la mise à niveau a gardés. Le modèle continue avec la nouvelle version. Cette action est irréversible.",
+      "confirm": "Supprimer l'ancienne version",
+      "pending": "Suppression…"
+    },
+    "live": {
+      "started": "La mise à niveau de {{name}} a démarré.",
+      "failed": "{{name}} : {{message}}",
+      "removed_one": "{{name}} : {{count}} ancien fichier supprimé.",
+      "removed_other": "{{name}} : {{count}} anciens fichiers supprimés.",
+      "held": "{{name}} est bloqué sur cette version.",
+      "released": "{{name}} n'est plus bloqué.",
+      "adopted": "{{name}} adopté depuis la galerie {{gallery}}. LocalAI vérifie maintenant ses mises à jour.",
+      "adoptedDiffers": "{{name}} adopté depuis la galerie {{gallery}}. Ses fichiers diffèrent de l'entrée de la galerie, donc une mise à jour est proposée.",
+      "adoptedNoCheck": "{{name}} adopté, mais la vérification des mises à jour a échoué : {{message}}",
+      "adoptFailed": "{{name}} n'a pas pu être adopté : {{message}}"
+    },
+    "card": {
+      "title": "Mises à jour",
+      "current": "À jour",
+      "open": "Ouvrir les mises à jour",
+      "holdHint": "Ne proposer aucune mise à jour pour ce modèle tant que cette option est activée."
+    },
+    "adopt": {
+      "title": "Adopter {{name}}",
+      "intro": "Plusieurs galeries listent ce modèle. Choisissez l'entrée dont il provient.",
+      "legend": "Entrées de la galerie",
+      "gallery": "Galerie {{gallery}}",
+      "after": "LocalAI enregistre l'entrée et vérifie ses mises à jour. Votre configuration ne change pas.",
+      "failed": "Adoption impossible : {{message}}",
+      "introNone": "Indiquez la galerie et l'entrée dont ce modèle provient.",
+      "galleryLabel": "Galerie",
+      "galleryAny": "N'importe quelle galerie",
+      "search": "Rechercher des entrées",
+      "match": "correspond à ce modèle",
+      "loading": "Chargement des entrées...",
+      "none": "Aucune entrée trouvée dans cette galerie. Essayez une autre recherche ou saisissez galerie@entrée ci-dessous.",
+      "pickGallery": "Choisissez une galerie pour lister ses entrées, ou saisissez galerie@entrée ci-dessous.",
+      "freeLabel": "Ou saisissez galerie@entrée",
+      "freePlaceholder": "galerie@entrée",
+      "needsInput": "Votre choix est nécessaire : {{message}}",
+      "rowFailed": "Adoption impossible : {{message}}"
+    },
+    "bulk": {
+      "title": "Modèles sans galerie enregistrée",
+      "count": "{{count}} modèles n'ont pas d'origine de galerie enregistrée.",
+      "adoptAll": "Tout adopter ({{count}})",
+      "dismissAll": "Tout ignorer",
+      "summary": "{{adopted}} adoptés, {{input}} demandent votre choix, {{failed}} en échec.",
+      "leftInput": "{{name}} demande une galerie et une entrée : {{message}}",
+      "leftFailed": "{{name}} a échoué : {{message}}",
+      "retry": "Réessayer les {{count}} restants",
+      "done": "Tout adopter : {{adopted}} adoptés, {{input}} demandent votre choix, {{failed}} en échec."
+    },
+    "dismiss": {
+      "action": "Ignorer (ne pas suivre)",
+      "done": "{{count}} modèles ne sont plus suivis.",
+      "restored": "{{count}} modèles sont de nouveau suivis.",
+      "failed": "Impossible de modifier le suivi : {{message}}",
+      "restore": "Restaurer",
+      "restoreNamed": "Restaurer {{name}}",
+      "restoreAll": "Tout restaurer",
+      "group": "Non suivis : {{count}}",
+      "chip": "Non suivi"
+    }
+  },
+  "review": {
+    "title_one": "Vérifier {{count}} mise à jour",
+    "title_other": "Vérifier {{count}} mises à jour",
+    "loadingTitle": "Vérifier les mises à jour",
+    "intro": "Rien ne change avant que vous ne lanciez.",
+    "loading": "Lecture du plan",
+    "loadError": "Impossible de lire le plan des mises à jour.",
+    "selectAll": "Tout sélectionner",
+    "selectNone": "Ne rien sélectionner",
+    "selected_one": "{{count}} sur {{total}} sélectionnée",
+    "selected_other": "{{count}} sur {{total}} sélectionnées",
+    "order": "Les backends d’abord, puis les modèles, puis les extensions une par une. Chaque mise à jour garde la version précédente jusqu’à ce que la nouvelle fonctionne. Une fois lancée, vous pouvez fermer cette fenêtre et quitter la page.",
+    "group": {
+      "backends": "Backends ({{count}})",
+      "addons": "Extensions ({{count}})",
+      "models": "Modèles ({{count}})"
+    },
+    "item": "Mettre à jour {{name}}",
+    "backsUp": "Sauvegarde vos données",
+    "modelNote": "Non sélectionné par défaut : mettre à jour un modèle le recharge. Les anciens fichiers restent jusqu’à votre confirmation.",
+    "blocked": "Impossible de lancer : {{reason}}",
+    "empty": "Rien à mettre à jour.",
+    "start_one": "Mettre à jour {{count}} élément",
+    "start_other": "Mettre à jour {{count}} éléments",
+    "startOne": "Mettre à jour",
+    "cancel": "Annuler",
+    "singleTitle": "Mettre à jour {{name}} ?",
+    "singleLoading": "Mettre à jour",
+    "singleNote": "L’ancienne version reste jusqu’à ce que la nouvelle fonctionne.",
+    "risk": {
+      "stopsModels_one": "Arrête {{count}} modèle chargé pendant le changement",
+      "stopsModels_other": "Arrête {{count}} modèles chargés pendant le changement",
+      "stopsModelsNodes_one": "Arrête {{count}} modèle chargé sur {{nodes}} nœuds pendant le changement",
+      "stopsModelsNodes_other": "Arrête {{count}} modèles chargés sur {{nodes}} nœuds pendant le changement",
+      "migratesData": "Vos données sont migrées. Une sauvegarde vérifiée est faite d’abord.",
+      "editedKeys_one": "Vous avez modifié {{count}} réglage de ce modèle. Utilisez {{action}} sur sa ligne pour choisir quoi garder.",
+      "editedKeys_other": "Vous avez modifié {{count}} réglages de ce modèle. Utilisez {{action}} sur sa ligne pour choisir quoi garder.",
+      "held": "Cette version attend votre approbation.",
+      "cluster_one": "Mis à jour sur {{count}} nœud",
+      "cluster_other": "Mis à jour sur {{count}} nœuds",
+      "drift_one": "{{count}} nœud a une autre version en ce moment. La mise à jour amène chaque nœud à la nouvelle.",
+      "drift_other": "{{count}} nœuds ont une autre version en ce moment. La mise à jour amène chaque nœud à la nouvelle.",
+      "configOnly": "Ne change que les réglages du modèle. Rien n’est téléchargé."
+    },
+    "follow": "Voir la série"
+  },
+  "run": {
+    "group": "Cette série de mises à jour",
+    "title_one": "Mise à jour de {{count}} élément",
+    "title_other": "Mise à jour de {{count}} éléments",
+    "count": {
+      "updated_one": "{{count}} mis à jour",
+      "updated_other": "{{count}} mis à jour",
+      "running_one": "{{count}} en cours",
+      "running_other": "{{count}} en cours",
+      "waiting_one": "{{count}} en attente",
+      "waiting_other": "{{count}} en attente",
+      "attention_one": "{{count}} demande votre attention",
+      "attention_other": "{{count}} demandent votre attention"
+    },
+    "started": "Lancée {{when}}",
+    "finished": "Terminée {{when}}",
+    "result": {
+      "attention_one": "{{updated}} mis à jour, {{count}} demande votre attention",
+      "attention_other": "{{updated}} mis à jour, {{count}} demandent votre attention",
+      "done_one": "{{count}} mis à jour",
+      "done_other": "{{count}} mis à jour",
+      "cancelled_one": "Série annulée, {{count}} mis à jour",
+      "cancelled_other": "Série annulée, {{count}} mis à jour",
+      "clean": "Rien n’est resté à moitié mis à jour",
+      "unknown_one": "{{count}} résultat n’est pas encore confirmé",
+      "unknown_other": "{{count}} résultats ne sont pas encore confirmés"
+    },
+    "progress": "Progression de la série de mises à jour",
+    "cancelRemaining": "Annuler le reste",
+    "retryFailed": "Relancer les échecs",
+    "dismiss": "Masquer",
+    "actionFailed": "La demande a échoué : {{message}}",
+    "phase": {
+      "queued": "En file d’attente",
+      "running": "Mise à jour",
+      "updated": "Mis à jour",
+      "failed": "Échec",
+      "rolled_back": "Rétabli",
+      "cancelled": "Annulé",
+      "skipped": "Ignoré",
+      "unconfirmed": "Non confirmé"
+    },
+    "queued": {
+      "afterBackends": "En attente des backends.",
+      "oneAddon": "Les extensions se mettent à jour une par une.",
+      "waitingFor": "En attente de {{name}}.",
+      "plain": "En attente de démarrage.",
+      "afterModels": "En attente des modèles.",
+      "backendLimit": "En attente d’une place libre pour les backends.",
+      "sameBackend": "En attente d’une autre opération sur ce backend.",
+      "oneModel": "Les modèles se mettent à jour un par un."
+    },
+    "detail": {
+      "updating": "Mise à jour en cours",
+      "node": "Nœud {{index}} sur {{count}} : {{message}}",
+      "failed": "{{reason}}. {{name}} reste en {{version}} et vos données sont inchangées.",
+      "rolledBack": "La nouvelle version n’a pas démarré : {{reason}}. {{name}} reste en {{version}} et vos données sont inchangées.",
+      "unconfirmed": "Impossible de confirmer. Vérifiez à nouveau la version de {{name}}.",
+      "cancelled": "Annulée. {{name}} reste en {{version}}.",
+      "skipped": "Ignorée.",
+      "skippedWhy": "Ignorée : {{reason}}.",
+      "checking": "Vérification que la mise à jour est appliquée."
+    },
+    "details": {
+      "toggle": "Détails",
+      "code": "Code : {{code}}",
+      "node": "{{name}} : {{phase}}",
+      "none": "Le serveur n’a pas donné plus de détails."
+    },
+    "busy": "Une série de mises à jour est en cours.",
+    "unavailable": "Les séries de mises à jour ne sont pas disponibles sur ce serveur.",
+    "auto": "Mise à jour automatique"
   }
 }

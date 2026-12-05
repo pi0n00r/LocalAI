@@ -5,6 +5,7 @@
 // word one operation differently) and `chats` (the few strings that exist only
 // in the inbox). `t` is a translator that can reach both.
 import { formatBytes } from './format.js'
+import { isAddonInstallOp, needsApproval } from './addonQueue.js'
 
 // How many finished operations "Recent" lists, and how long one stays there.
 export const RECENT_MAX = 5
@@ -95,6 +96,7 @@ export function failedTitleOf(op, t) {
 // The reason a failed operation gives. An add-on failure carries a code the
 // UI words itself; anything else is the server's own text.
 export function reasonOf(op, t) {
+  if (isAddonInstallOp(op) && needsApproval(op)) return t('activity.addonNeedsReview', OP)
   if (op?.isAddon && op.failureCode) return t(`activity.addonFailure.${op.failureCode}`, { ...OP, defaultValue: op.error })
   return op?.error || ''
 }
@@ -104,6 +106,15 @@ export function reasonOf(op, t) {
 // A queued operation says it waits. The pieces a job does not report are left
 // out: a legacy install has no phase and no bytes, a single-node install no
 // node count.
+// The file a download is on, for a model with several files: "File 2 of 3:
+// name.gguf", or "File: name.gguf" when the operation does not know how many
+// files it has. Empty when the server names no file.
+export function fileOf(op, t) {
+  if (!op?.fileName || op.isQueued) return ''
+  if (op.fileIndex > 0 && op.fileCount > 1) return t('activity.fileOf', { ...OP, index: op.fileIndex, count: op.fileCount, name: op.fileName })
+  return t('activity.file', { ...OP, name: op.fileName })
+}
+
 export function detailOf(op, t) {
   if (op?.isQueued) return t('inbox.ops.waiting')
   const parts = []
@@ -123,13 +134,29 @@ export function detailOf(op, t) {
   else if (PHASE_KEYS[op?.phase]) phaseText = t(PHASE_KEYS[op.phase], OP)
   // Only the managed-artifact path reports phases, so the server's own message
   // is all a legacy install has to say.
+  const file = fileOf(op, t)
   if (phaseText) parts.push(phaseText)
-  else if (op?.message && !op?.isAddon) parts.push(op.message)
+  // The file line says what the raw message says, without the server path.
+  if (file) parts.push(file)
+  else if (!phaseText && op?.message && !op?.isAddon) parts.push(op.message)
   if (Number.isFinite(op?.currentBytes) && Number.isFinite(op?.totalBytes) && op.totalBytes > 0) {
     parts.push(`${formatBytes(op.currentBytes)} / ${formatBytes(op.totalBytes)}`)
   }
   if (Number.isFinite(op?.bytesPerSecond) && op.bytesPerSecond > 0) parts.push(`${formatBytes(op.bytesPerSecond)}/s`)
   return parts.join(' · ')
+}
+
+// Retry means "do this again": install, or upgrade for an upgrade. A failed
+// deletion would need the delete endpoint and a staging operation is driven by
+// the router, so neither is retryable. A queued add-on install is retried from
+// the Add-ons page, where its host access is reviewed again: there is no
+// install call to repeat from a list of operations.
+export function canRetryOp(op) {
+  if (isAddonInstallOp(op)) return false
+  // An upgrade of another tab or of before a reload has no entry in this
+  // browser's store, which is what a retry of an add-on goes through.
+  if (op?.isAddon && !String(op.jobID).startsWith('addon:')) return false
+  return Boolean(op?.error) && !op.isDeletion && op.taskType !== 'staging'
 }
 
 // Cancel is offered while the operation can still be called off. An
@@ -168,15 +195,3 @@ export function recentTitle(rec, t) {
   return t(`inbox.ops.recent.${kind}`, { name: nameOf(rec) })
 }
 
-// The tab a key moves to from `current`, or '' for a key that is not a tab
-// key. Two tabs, so the arrows wrap and Home and End are the two ends.
-const TABS = ['notifications', 'activity']
-export function nextTab(current, key) {
-  const at = TABS.indexOf(current)
-  if (at < 0) return ''
-  if (key === 'ArrowRight') return TABS[(at + 1) % TABS.length]
-  if (key === 'ArrowLeft') return TABS[(at - 1 + TABS.length) % TABS.length]
-  if (key === 'Home') return TABS[0]
-  if (key === 'End') return TABS[TABS.length - 1]
-  return ''
-}

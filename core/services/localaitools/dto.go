@@ -1,6 +1,11 @@
 package localaitools
 
 import (
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/mudler/LocalAI/core/http/auth"
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/voiceprofile"
 	"github.com/mudler/LocalAI/pkg/modelsearch"
@@ -165,6 +170,90 @@ type Node struct {
 	TotalVRAM   uint64 `json:"total_vram,omitempty"`
 	Healthy     bool   `json:"healthy"`
 	LastSeen    string `json:"last_seen,omitempty"`
+	// Route is how the frontends reach the node: nats, websocket (the tunnel
+	// over a websocket) or p2p (the tunnel of a worker that joined with an
+	// invite). Empty when the node reports nothing.
+	Route string `json:"route,omitempty"`
+	// PeerID is the P2P peer of a node that joined over P2P.
+	PeerID string `json:"peer_id,omitempty"`
+	// SplitServer is true when the node may serve model-split workers.
+	SplitServer bool `json:"split_server,omitempty"`
+	// Status is the node status: healthy, unhealthy, offline, draining or
+	// pending.
+	Status string `json:"status,omitempty"`
+	// DrainDeadline and LeavingReplicas describe a drain: when the replicas
+	// left on the node are removed, and how many are still on it.
+	DrainDeadline   string `json:"drain_deadline,omitempty"`
+	LeavingReplicas int    `json:"leaving_replicas,omitempty"`
+	// Routes says, for each route of the node, if it is live: what the health
+	// monitor judges the node by. A node stays healthy while one route that
+	// carries work (nats or tunnel) is live.
+	Routes []NodeRouteState `json:"routes,omitempty"`
+}
+
+// NodeRouteState is one route of a node: heartbeat, nats or tunnel, with the
+// transport of the tunnel (websocket or p2p), its state (live, reconnecting or
+// down) and why it is not live.
+type NodeRouteState struct {
+	Route     string `json:"route"`
+	Transport string `json:"transport,omitempty"`
+	State     string `json:"state"`
+	Reason    string `json:"reason,omitempty"`
+}
+
+// DrainNodeRequest is the input of drain_node.
+type DrainNodeRequest struct {
+	NodeID string `json:"node_id" jsonschema:"backend node ID from list_nodes"`
+	Action string `json:"action" jsonschema:"drain or resume"`
+	// Force removes the node's replicas at once instead of waiting for
+	// their replacements.
+	Force bool `json:"force,omitempty" jsonschema:"drain only: remove the node's replicas at once instead of waiting until replacements load on other nodes"`
+	// Timeout is the drain deadline as a duration such as 10m. Empty uses
+	// the server default.
+	Timeout string `json:"timeout,omitempty" jsonschema:"drain only: deadline as a duration such as 10m, after which the replicas left on the node are removed; empty uses the server default"`
+}
+
+// The actions of drain_node.
+const (
+	DrainActionDrain  = "drain"
+	DrainActionResume = "resume"
+)
+
+// NodeDrain is the result of drain_node.
+type NodeDrain struct {
+	NodeID string `json:"node_id"`
+	// Status is the node status after the action: draining or healthy.
+	Status string `json:"status"`
+	// Immediate is true when the replicas were removed at once.
+	Immediate bool `json:"immediate,omitempty"`
+	// DrainDeadline is when the replicas left on the node are removed.
+	DrainDeadline string `json:"drain_deadline,omitempty"`
+	// LeavingReplicas is the number of loaded replicas still on the node.
+	LeavingReplicas int `json:"leaving_replicas"`
+}
+
+// NodeSplitServer is the result of set_node_split_server.
+type NodeSplitServer struct {
+	NodeID      string `json:"node_id"`
+	SplitServer bool   `json:"split_server"`
+	// Detached is the number of split workers that were attached to the node
+	// and are now attached to no node.
+	Detached int `json:"detached"`
+}
+
+// NodeRoute names the route of a node from what it reported: NATS when it is
+// attached to NATS, then its tunnel, over P2P for a node with a peer ID and
+// over a websocket otherwise.
+func NodeRoute(attached []string, peerID string) string {
+	switch {
+	case slices.Contains(attached, "nats"):
+		return "nats"
+	case peerID != "":
+		return "p2p"
+	case slices.Contains(attached, "tunnel"):
+		return "websocket"
+	}
+	return ""
 }
 
 // SetNodeVRAMBudgetRequest is the input for set_node_vram_budget. It PUTs
@@ -174,6 +263,49 @@ type Node struct {
 type SetNodeVRAMBudgetRequest struct {
 	NodeID string `json:"node_id"          jsonschema:"The federated node id (from list_nodes) whose VRAM budget to set."`
 	Budget string `json:"budget,omitempty" jsonschema:"VRAM allocation cap as a percentage (e.g. 80%) or absolute amount (e.g. 12GB). Empty string clears the override."`
+}
+
+// SetNodeLimitsRequest is the input for set_node_limits. Each field that is
+// set becomes an admin override for the node; Reset clears every override
+// so the worker's env and the cluster settings apply again.
+type SetNodeLimitsRequest struct {
+	NodeID                    string   `json:"node_id" jsonschema:"The node id (from list_nodes)."`
+	MaxActiveBackends         *int     `json:"max_active_backends,omitempty" jsonschema:"Models kept loaded on the node; 0 means no limit."`
+	VRAMBudget                *string  `json:"vram_budget,omitempty" jsonschema:"GPU memory budget of the node, e.g. 80% or 12GB; empty string clears this override."`
+	MemoryReclaimerThreshold  *float64 `json:"memory_reclaimer_threshold,omitempty" jsonschema:"Memory use from 0 to 1 above which idle models on the node are unloaded."`
+	ModelSwap                 *bool    `json:"model_swap,omitempty" jsonschema:"Whether the node may unload an idle model to make room for another."`
+	DistributedMemoryEviction *string  `json:"distributed_memory_eviction,omitempty" jsonschema:"allow, never or inherit (the cluster setting): whether the node may unload idle models to make room for a model whose size is estimated from its weight file."`
+	Reset                     bool     `json:"reset,omitempty" jsonschema:"Clear every override of the node instead of setting values."`
+}
+
+// NodeLimits is the effective memory limits of a node, and the source of
+// each value: override, worker, cluster or default.
+type NodeLimits struct {
+	NodeID                    string            `json:"node_id"`
+	MaxActiveBackends         int               `json:"max_active_backends"`
+	VRAMBudget                string            `json:"vram_budget"`
+	MemoryReclaimerEnabled    bool              `json:"memory_reclaimer_enabled"`
+	MemoryReclaimerThreshold  float64           `json:"memory_reclaimer_threshold"`
+	ModelSwap                 bool              `json:"model_swap"`
+	DistributedMemoryEviction bool              `json:"distributed_memory_eviction"`
+	Sources                   map[string]string `json:"sources"`
+}
+
+// ModelMemoryPolicy is the input for set_model_memory_policy: the memory
+// settings to change. A field left out keeps its value.
+type ModelMemoryPolicy struct {
+	MaxActiveBackends         *int     `json:"max_active_backends,omitempty" jsonschema:"Models kept loaded (per node in distributed mode); 0 means no limit."`
+	ModelSwap                 *bool    `json:"model_swap,omitempty" jsonschema:"Unload the least recently used idle model to make room for another. Off: the request waits, then gets a 503 with Retry-After."`
+	DistributedMemoryEviction *bool    `json:"distributed_memory_eviction,omitempty" jsonschema:"Distributed mode: unload idle models on a worker node to make room for a model whose size is estimated from its weight file. Such a load is never refused."`
+	SizeAwareEviction         *bool    `json:"size_aware_eviction,omitempty" jsonschema:"Unload the largest model first instead of the least recently used."`
+	ForceEvictionWhenBusy     *bool    `json:"force_eviction_when_busy,omitempty" jsonschema:"Also unload models that are serving requests. Interrupts those requests."`
+	LRUEvictionMaxRetries     *int     `json:"lru_eviction_max_retries,omitempty" jsonschema:"How many times a load waits for a busy model to become idle."`
+	LRUEvictionRetryInterval  *string  `json:"lru_eviction_retry_interval,omitempty" jsonschema:"The wait between those tries, e.g. 1s."`
+	WatchdogIdleEnabled       *bool    `json:"watchdog_idle_enabled,omitempty" jsonschema:"Unload models that stay idle longer than watchdog_idle_timeout."`
+	WatchdogIdleTimeout       *string  `json:"watchdog_idle_timeout,omitempty" jsonschema:"Idle time before a model is unloaded, e.g. 15m."`
+	MemoryReclaimerEnabled    *bool    `json:"memory_reclaimer_enabled,omitempty" jsonschema:"Unload idle models when memory use passes memory_reclaimer_threshold."`
+	MemoryReclaimerThreshold  *float64 `json:"memory_reclaimer_threshold,omitempty" jsonschema:"Memory use from 0 to 1, e.g. 0.9."`
+	VRAMBudget                *string  `json:"vram_budget,omitempty" jsonschema:"GPU memory budget, e.g. 80% or 12GB (on each worker node in distributed mode); empty string removes it."`
 }
 
 // ModelSchedulingConfig is the MCP wire shape for one per-model distributed
@@ -195,6 +327,9 @@ type ModelSchedulingConfig struct {
 	// Shadowed reports that another rule already governs TargetModel, leaving
 	// this one with no effect.
 	Shadowed bool `json:"shadowed,omitempty"`
+	// UpgradeStrategy is how an upgrade replaces the running replicas:
+	// stop_and_start (the default) or canary (stored, not available yet).
+	UpgradeStrategy string `json:"upgrade_strategy,omitempty"`
 }
 
 // SetSchedulingRequest is the input for set_scheduling. It mirrors
@@ -210,6 +345,7 @@ type SetSchedulingRequest struct {
 	BalanceAbsThreshold *int              `json:"balance_abs_threshold,omitempty"    jsonschema:"Optional absolute imbalance threshold override. Omit to preserve the existing value on updates."`
 	BalanceRelThreshold *float64          `json:"balance_rel_threshold,omitempty"    jsonschema:"Optional relative imbalance threshold override. Omit to preserve the existing value on updates."`
 	MinPrefixMatch      *float64          `json:"min_prefix_match,omitempty"         jsonschema:"Optional minimum prefix match threshold override. Omit to preserve the existing value on updates."`
+	UpgradeStrategy     *string           `json:"upgrade_strategy,omitempty"         jsonschema:"How a model upgrade replaces running replicas: stop_and_start (default) or canary (stored, not available yet: upgrades stop and start). Omit to preserve the existing value."`
 }
 
 // DeleteSchedulingRequest identifies the model scheduling rule to remove.
@@ -250,6 +386,9 @@ type Branding struct {
 	LogoURL           string `json:"logo_url"`
 	LogoHorizontalURL string `json:"logo_horizontal_url"`
 	FaviconURL        string `json:"favicon_url"`
+	// The accent colours an add-on set; empty for the bundled theme.
+	AccentLight string `json:"accent_light,omitempty"`
+	AccentDark  string `json:"accent_dark,omitempty"`
 }
 
 // SetBrandingRequest is the input for set_branding. Both fields are
@@ -470,6 +609,37 @@ type VRAMEstimateRequest struct {
 	ContextSize int    `json:"context_size,omitempty"  jsonschema:"Context size in tokens."`
 	GPULayers   int    `json:"gpu_layers,omitempty"    jsonschema:"Number of layers to offload to GPU. -1 for all."`
 	KVQuantBits int    `json:"kv_quant_bits,omitempty" jsonschema:"KV cache quantization bits (e.g. 4, 8, 16)."`
+	CacheTypeK  string `json:"cache_type_k,omitempty"  jsonschema:"llama.cpp K cache type (f16, q8_0, q4_0, ...). Empty uses the model's config."`
+	CacheTypeV  string `json:"cache_type_v,omitempty"  jsonschema:"llama.cpp V cache type (f16, q8_0, q4_0, ...). Empty uses the model's config."`
+	Batch       *int   `json:"batch,omitempty"         jsonschema:"Logical batch size. Absent uses the model's config; 0 uses LocalAI's default."`
+	UBatch      *int   `json:"ubatch,omitempty"        jsonschema:"Physical batch size, capped by the batch. Absent uses the model's config; 0 follows the batch."`
+}
+
+// CarrierWeightsInfo is the LLM-facing view of routing.carrier_weights.
+// Distributed is false on a frontend that is not distributed, and the weights
+// are then empty. A weight only breaks a tie between nodes that fit a request
+// equally well; it never overrides fit.
+type CarrierWeightsInfo struct {
+	Distributed bool `json:"distributed"`
+	// Weights are the values in force, 0 to 1000 each, higher wins.
+	Weights *CarrierWeightValues `json:"weights,omitempty"`
+	// Defaults apply to a weight that nobody set.
+	Defaults *CarrierWeightValues `json:"defaults,omitempty"`
+}
+
+// CarrierWeightValues holds one weight per carrier.
+type CarrierWeightValues struct {
+	NATS      int `json:"nats"`
+	WebSocket int `json:"websocket"`
+	P2P       int `json:"p2p"`
+}
+
+// SetCarrierWeightsRequest names the weights to change. A weight that is left
+// out stays as it is. 0 means: use this carrier only when no other carrier fits.
+type SetCarrierWeightsRequest struct {
+	NATS      *int `json:"nats,omitempty"      jsonschema:"Weight of nodes reached over NATS, 0 to 1000. Default 100."`
+	WebSocket *int `json:"websocket,omitempty" jsonschema:"Weight of nodes reached over a WebSocket tunnel, 0 to 1000. Default 50."`
+	P2P       *int `json:"p2p,omitempty"       jsonschema:"Weight of nodes reached over P2P, 0 to 1000. Default 25."`
 }
 
 // FailoverTargetInfo is the LLM-facing view of one failover chain target's
@@ -494,6 +664,83 @@ type FailoverChainInfo struct {
 	Pinned  string               `json:"pinned,omitempty"`
 	Targets []FailoverTargetInfo `json:"targets"`
 }
+
+// FederationP2PInfo is how this server reaches an instance over P2P.
+type FederationP2PInfo struct {
+	PeerID string `json:"peer_id"`
+	// State is off, listening, up, down or error.
+	State string `json:"state"`
+	// Path is direct, hole_punched or relayed; empty before the first
+	// request.
+	Path    string `json:"path,omitempty"`
+	Limited bool   `json:"limited,omitempty"`
+}
+
+// FederationModelInfo is a model an instance serves: its model name on
+// this server and its id at the instance.
+type FederationModelInfo struct {
+	Model      string `json:"model"`
+	UpstreamID string `json:"upstream_id"`
+}
+
+// FederationInstanceInfo is a LocalAI that can serve a group. ID "local" is
+// this server; any other ID is a remote.
+type FederationInstanceInfo struct {
+	ID        string                `json:"id"`
+	Name      string                `json:"name,omitempty"`
+	Local     bool                  `json:"local"`
+	Transport string                `json:"transport,omitempty"`
+	Status    string                `json:"status,omitempty"`
+	P2P       *FederationP2PInfo    `json:"p2p,omitempty"`
+	InFlight  int                   `json:"in_flight"`
+	Models    []FederationModelInfo `json:"models"`
+}
+
+// FederationMemberInfo is one model of a group with its health.
+type FederationMemberInfo struct {
+	Model        string `json:"model"`
+	Instance     string `json:"instance,omitempty"`
+	InstanceName string `json:"instance_name,omitempty"`
+	Drained      bool   `json:"drained"`
+	State        string `json:"state,omitempty"`
+	InFlight     int    `json:"in_flight"`
+	Constrained  bool   `json:"constrained,omitempty"`
+	LastError    string `json:"last_error,omitempty"`
+}
+
+// FederationGroupInfo is a model name served by several instances.
+type FederationGroupInfo struct {
+	Name    string                 `json:"name"`
+	Policy  string                 `json:"policy"`
+	State   string                 `json:"state,omitempty"`
+	Members []FederationMemberInfo `json:"members"`
+}
+
+// FederationInfo is the answer of list_federation.
+type FederationInfo struct {
+	Instances []FederationInstanceInfo `json:"instances"`
+	Groups    []FederationGroupInfo    `json:"groups"`
+}
+
+// FederationGroupAction is one change of a group. Action is create, update,
+// delete, drain or undrain. Create needs Name and at least two Members;
+// update takes Policy and/or Members; drain and undrain take Model.
+type FederationGroupAction struct {
+	Action  string   `json:"action" jsonschema:"create, update, delete, drain or undrain"`
+	Name    string   `json:"name" jsonschema:"the group's model name"`
+	Policy  string   `json:"policy,omitempty" jsonschema:"least_busy (default) or round_robin; for create and update"`
+	Members []string `json:"members,omitempty" jsonschema:"model names that serve the group (this server's models or entries of remotes, see list_federation); at least two; for create and update"`
+	Model   string   `json:"model,omitempty" jsonschema:"the member to drain or undrain"`
+}
+
+// Actions of manage_federation_group.
+const (
+	FederationActionCreate  = "create"
+	FederationActionUpdate  = "update"
+	FederationActionDelete  = "delete"
+	FederationActionDrain   = "drain"
+	FederationActionUndrain = "undrain"
+)
 
 // LoadCancelResult is what a cancel of a distributed load did. State is
 // "stopped" (the worker confirmed), "stopping" (recorded, stop pending; the model
@@ -591,4 +838,373 @@ type EgressEventsQuery struct {
 // SetChatEgressCeilingRequest is the input for set_chat_egress_ceiling.
 type SetChatEgressCeilingRequest struct {
 	Ceiling string `json:"ceiling" jsonschema:"The widest network preset any chat may use: off, registries or all."`
+}
+
+// P2PStatusInfo is the LLM-facing view of the P2P layer.
+type P2PStatusInfo struct {
+	// Mode is off, connect (dial out only) or share (accepts paired devices).
+	Mode           string   `json:"mode"`
+	Running        bool     `json:"running"`
+	Error          string   `json:"error,omitempty"`
+	PeerID         string   `json:"peer_id,omitempty"`
+	Addrs          []string `json:"addrs,omitempty"`
+	Reachability   string   `json:"reachability"`
+	RelayService   bool     `json:"relays_for_devices"`
+	PendingInvites int      `json:"pending_invites"`
+	Devices        int      `json:"devices"`
+}
+
+// P2PDeviceInfo is the LLM-facing view of one paired device.
+type P2PDeviceInfo struct {
+	ID     string `json:"id"`
+	Kind   string `json:"kind"`
+	Label  string `json:"label"`
+	PeerID string `json:"peer_id"`
+	// Status is active or revoked.
+	Status string `json:"status"`
+	Online bool   `json:"online"`
+	// Path is none, direct, hole_punched or relayed.
+	Path       string     `json:"path"`
+	RelayLabel string     `json:"relay,omitempty"`
+	LastSeenAt *time.Time `json:"last_seen_at,omitempty"`
+	// Models and AllModels say what a remote device may use.
+	Models    []string `json:"models,omitempty"`
+	AllModels bool     `json:"all_models,omitempty"`
+	// OwnerName is the user whose invite paired the device.
+	OwnerName string `json:"owner_name,omitempty"`
+	// SignIn is true when the device signs in as its owner.
+	SignIn bool `json:"sign_in,omitempty"`
+}
+
+// P2PInviteInfo is the LLM-facing view of one invite. The link is never part
+// of it: it is shown once, to the person who made it.
+type P2PInviteInfo struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Label string `json:"label"`
+	// Status is pending, used, expired or canceled.
+	Status    string    `json:"status"`
+	ExpiresAt time.Time `json:"expires_at"`
+	DeviceID  string    `json:"device_id,omitempty"`
+	// Phrase is the confirmation phrase of a used invite, which the admin
+	// compares with the one the device shows.
+	Phrase string `json:"phrase,omitempty"`
+	// RelayPass is the relay that holds the pass of the invite; empty when
+	// the link carries none.
+	RelayPass string `json:"relay_pass,omitempty"`
+	// Models and AllModels say what a remote invite grants: the names, or
+	// every model.
+	Models    []string `json:"models,omitempty"`
+	AllModels bool     `json:"all_models,omitempty"`
+}
+
+// P2PSplitWorkerInfo is the LLM-facing view of one model-split worker.
+type P2PSplitWorkerInfo struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Engine is llama (llama.cpp RPC) or mlx.
+	Engine string `json:"engine"`
+	// State is online (in use), offline, slow (only a relay reaches it; it
+	// waits for allow_slow_path), limited (only a public relay reaches it,
+	// which never carries model layers) or refused.
+	State         string `json:"state"`
+	Error         string `json:"error,omitempty"`
+	AllowSlowPath bool   `json:"allow_slow_path"`
+	// Path is none, direct, hole_punched or relayed.
+	Path       string `json:"path"`
+	RelayLabel string `json:"relay,omitempty"`
+	// RelayID is the relay of a relayed path, for get_p2p_relay_limits.
+	RelayID string `json:"relay_id,omitempty"`
+	// OwnRelay is true when that relay is one this server administers. With
+	// a data or time limit it ends each connection at the limit, also after
+	// Use anyway; set_p2p_relay_limits raises or removes the limits.
+	OwnRelay    bool   `json:"own_relay,omitempty"`
+	MemoryBytes uint64 `json:"memory_bytes"`
+	// NodeID is the backend node the worker is attached to (empty: this
+	// server); NodeName is its name. In a cluster a worker attached to no
+	// node is not used.
+	NodeID   string `json:"node_id,omitempty"`
+	NodeName string `json:"node_name,omitempty"`
+	// NodeOffline is true when that node is offline: the worker stays
+	// attached and waits for it.
+	NodeOffline bool `json:"node_offline,omitempty"`
+	// NodeNote says why a worker attached to no node was detached.
+	NodeNote string `json:"node_note,omitempty"`
+	// NodeRelay is whether the user's gated relays admit the node, so the
+	// worker can reach it through them: admitted, refused, pending or
+	// not_needed. NodeRelayReason says why when it is not admitted.
+	NodeRelay       string `json:"relay_admission,omitempty"`
+	NodeRelayReason string `json:"relay_admission_reason,omitempty"`
+}
+
+// P2PRelayLimitsInfo is the LLM-facing view of the limits of one relay.
+// Zero means no limit.
+type P2PRelayLimitsInfo struct {
+	// CircuitBytes is the data one circuit may carry in each direction.
+	CircuitBytes int64 `json:"circuit_bytes"`
+	// CircuitSeconds is the time one circuit may stay open.
+	CircuitSeconds int64 `json:"circuit_seconds"`
+	// RateBPS is the bandwidth of one circuit in each direction, in bytes
+	// per second.
+	RateBPS int64 `json:"rate_bps"`
+	// Ceiling is the most set_p2p_relay_limits may set for each limit; the
+	// operator of the relay sets it. Zero means no ceiling. With a ceiling a
+	// limit cannot be removed either.
+	Ceiling P2PRelayCeiling `json:"ceiling"`
+	// CanChange is true when this server is an admin of a gated relay.
+	CanChange bool `json:"can_change"`
+	// Restarted is true when the change made the relay restart its circuit
+	// service.
+	Restarted bool `json:"restarted,omitempty"`
+}
+
+// P2PRelayCeiling is the highest value an admin may set for each limit of a
+// relay. Zero means no ceiling.
+type P2PRelayCeiling struct {
+	CircuitBytes   int64 `json:"circuit_bytes"`
+	CircuitSeconds int64 `json:"circuit_seconds"`
+	RateBPS        int64 `json:"rate_bps"`
+}
+
+// SetP2PRelayLimitsRequest is the input of set_p2p_relay_limits. A field
+// that is left out stays as it is; zero removes that limit.
+type SetP2PRelayLimitsRequest struct {
+	ID             string `json:"id" jsonschema:"relay ID from list_p2p_relays"`
+	CircuitBytes   *int64 `json:"circuit_bytes,omitempty" jsonschema:"data one circuit may carry in each direction, in bytes (0 removes the limit; a value above the relay ceiling is refused)"`
+	CircuitSeconds *int64 `json:"circuit_seconds,omitempty" jsonschema:"time one circuit may stay open, in seconds (0 removes the limit)"`
+	RateBPS        *int64 `json:"rate_bps,omitempty" jsonschema:"bandwidth of one circuit in each direction, in bytes per second (0 removes the limit)"`
+}
+
+// P2PUserPairingInfo is the setting p2p_user_pairing: what an invite that a
+// user mints for their own device carries, and the limits of each user.
+type P2PUserPairingInfo struct {
+	// Relays is auto or none.
+	Relays         string `json:"relays"`
+	AllowOpenRelay bool   `json:"allow_open_relay"`
+	OmitLANAddrs   bool   `json:"omit_lan_addrs"`
+	MaxDevices     int    `json:"max_devices"`
+	MaxPending     int    `json:"max_pending"`
+	MaxTTLSeconds  int    `json:"max_ttl_seconds"`
+}
+
+// SetP2PUserPairingRequest is the input of set_p2p_user_pairing. A field
+// that is left out stays as it is.
+type SetP2PUserPairingRequest struct {
+	Relays         *string `json:"relays,omitempty" jsonschema:"auto (the server's relays) or none"`
+	AllowOpenRelay *bool   `json:"allow_open_relay,omitempty" jsonschema:"let the invites of users name an open relay"`
+	OmitLANAddrs   *bool   `json:"omit_lan_addrs,omitempty" jsonschema:"keep the local network addresses of the server out of the invites of users"`
+	MaxDevices     *int    `json:"max_devices,omitempty" jsonschema:"active devices one user may pair, 1 to 100"`
+	MaxPending     *int    `json:"max_pending,omitempty" jsonschema:"pending invites one user may have, 1 to 20"`
+	MaxTTLSeconds  *int    `json:"max_ttl_seconds,omitempty" jsonschema:"longest life of an invite of a user, in seconds, 60 to 86400"`
+}
+
+// P2PRelayInfo is the LLM-facing view of one relay.
+type P2PRelayInfo struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Addr  string `json:"addr"`
+	// Mode is gated, open, unclaimed or unknown.
+	Mode    string `json:"mode"`
+	State   string `json:"state"`
+	Health  string `json:"health,omitempty"`
+	Members int    `json:"members"`
+}
+
+// The actions of upgrade_model.
+const (
+	UpgradeModelActionUpgrade    = "upgrade"
+	UpgradeModelActionConfigOnly = "config_only"
+	UpgradeModelActionRetry      = "retry"
+	UpgradeModelActionRemoveOld  = "remove_old"
+	UpgradeModelActionHold       = "hold"
+	UpgradeModelActionUnhold     = "unhold"
+	UpgradeModelActionAdopt      = "adopt"
+)
+
+// UpgradeModelRequest is the input of upgrade_model. One flat schema for the
+// seven actions; the handler checks what each action needs.
+type UpgradeModelRequest struct {
+	Action  string            `json:"action"            jsonschema:"upgrade, config_only, retry, remove_old, hold, unhold or adopt."`
+	Name    string            `json:"name"              jsonschema:"Installed model name (from model_updates)."`
+	Choices map[string]string `json:"choices,omitempty" jsonschema:"upgrade and config_only only: mine or gallery for each edited key the update also changes (editedKeys with conflict true in model_updates)."`
+	Gallery string            `json:"gallery,omitempty" jsonschema:"adopt only: the gallery the model came from, when more than one lists it."`
+	Entry   string            `json:"entry,omitempty"   jsonschema:"adopt only: the gallery entry, when it differs from the model name."`
+}
+
+// ModelAdoptResult is what adopt recorded (REST schema.ModelAdoptResponse).
+type ModelAdoptResult struct {
+	Name       string `json:"name"`
+	Gallery    string `json:"gallery"`
+	Entry      string `json:"entry"`
+	FilesMatch bool   `json:"filesMatch"`
+}
+
+// ModelRemoveOldResult is what remove_old deleted (REST
+// schema.ModelRemoveOldResponse).
+type ModelRemoveOldResult struct {
+	Name    string   `json:"name"`
+	Removed []string `json:"removed"`
+	// Kept and Errors are set when only some files could be removed.
+	Kept   []string `json:"kept,omitempty"`
+	Errors []string `json:"errors,omitempty"`
+}
+
+// ModelHoldResult is the hold of a model after hold or unhold (REST
+// schema.ModelHoldResponse).
+type ModelHoldResult struct {
+	Name string `json:"name"`
+	Hold bool   `json:"hold"`
+}
+
+// UpgradeRunItemRef is one item of upgrade_run_start: a backend of a gallery
+// (gallery), of a library (library, name "<source>/<backend>") or a gallery
+// model (model). Add-ons are not assistant items.
+type UpgradeRunItemRef struct {
+	Kind       string `json:"kind"                  jsonschema:"gallery, library or model."`
+	Name       string `json:"name"                  jsonschema:"Backend or model name (library: <source>/<backend>), from backend_updates or model_updates."`
+	ExpectedTo string `json:"expected_to,omitempty" jsonschema:"The version or digest the update was shown to move to; the start is refused when it moved since."`
+}
+
+// UpgradeRunStartRequest is the input of upgrade_run_start.
+type UpgradeRunStartRequest struct {
+	Items []UpgradeRunItemRef `json:"items" jsonschema:"The items to update in one run."`
+}
+
+// UpgradeRunItem is one item of an upgrade run (REST upgraderun.Item).
+type UpgradeRunItem struct {
+	Key          string `json:"key"`
+	Kind         string `json:"kind"`
+	Name         string `json:"name"`
+	Title        string `json:"title,omitempty"`
+	From         string `json:"from,omitempty"`
+	To           string `json:"to,omitempty"`
+	Phase        string `json:"phase"`
+	Progress     int    `json:"progress"`
+	Message      string `json:"message,omitempty"`
+	ErrorKey     string `json:"error_key,omitempty"`
+	Error        string `json:"error,omitempty"`
+	JobID        string `json:"job_id,omitempty"`
+	QueuedReason string `json:"queued_reason,omitempty"`
+	Cancellable  bool   `json:"cancellable"`
+	Retryable    bool   `json:"retryable"`
+}
+
+// UpgradeRun is an upgrade run (REST upgraderun.Run).
+type UpgradeRun struct {
+	ID              string           `json:"id"`
+	Source          string           `json:"source"`
+	State           string           `json:"state"`
+	CreatedAt       string           `json:"created_at,omitempty"`
+	FinishedAt      string           `json:"finished_at,omitempty"`
+	CancelRequested bool             `json:"cancel_requested,omitempty"`
+	Items           []UpgradeRunItem `json:"items"`
+}
+
+// PromptCacheModel is the disk prompt cache of one model on one node.
+type PromptCacheModel struct {
+	Model   string `json:"model,omitempty"`
+	Model16 string `json:"model16"`
+	Bytes   int64  `json:"bytes"`
+	Files   int    `json:"files"`
+}
+
+// PromptCacheDisk is the disk state of a node at its last janitor sweep.
+// State is on, paused_low_disk, disabled_disk_full or unknown.
+type PromptCacheDisk struct {
+	State                  string `json:"state"`
+	CacheBytes             int64  `json:"cache_bytes"`
+	FreeBytes              uint64 `json:"free_bytes"`
+	TotalBytes             uint64 `json:"total_bytes"`
+	LowWatermarkBytes      uint64 `json:"low_watermark_bytes"`
+	CriticalWatermarkBytes uint64 `json:"critical_watermark_bytes"`
+	MaxBytes               int64  `json:"max_bytes"`
+	EffectiveCapBytes      int64  `json:"effective_cap_bytes"`
+	SharesModelsDisk       bool   `json:"shares_models_disk"`
+}
+
+// PromptCacheNode is the disk prompt cache of one node.
+type PromptCacheNode struct {
+	Node string `json:"node"`
+	// Enabled is false when the tier is off on the node; Error says why a
+	// node gave no usage (offline, no answer).
+	Enabled bool `json:"enabled"`
+	// OffReason says why the tier is off on the node: no_path,
+	// switched_off, network_disk or not_writable.
+	OffReason  string             `json:"off_reason,omitempty"`
+	Error      string             `json:"error,omitempty"`
+	Bytes      int64              `json:"bytes"`
+	Files      int                `json:"files"`
+	Namespaces int                `json:"namespaces"`
+	Status     PromptCacheDisk    `json:"status"`
+	Models     []PromptCacheModel `json:"models"`
+}
+
+// PromptCacheStatus is the answer of get_prompt_cache.
+type PromptCacheStatus struct {
+	Enabled bool              `json:"enabled"`
+	Shared  bool              `json:"shared"`
+	Nodes   []PromptCacheNode `json:"nodes"`
+	Total   PromptCacheTotal  `json:"total"`
+}
+
+// PromptCacheTotal sums the nodes that answered.
+type PromptCacheTotal struct {
+	Bytes       int64 `json:"bytes"`
+	Files       int   `json:"files"`
+	CapBytes    int64 `json:"cap_bytes"`
+	Nodes       int   `json:"nodes"`
+	Unreachable int   `json:"unreachable"`
+}
+
+// PromptCacheClearRequest is the input of clear_prompt_cache.
+type PromptCacheClearRequest struct {
+	Model string `json:"model,omitempty" jsonschema:"Model whose cached prompts to delete. Empty deletes the cache of every model."`
+}
+
+// PromptCacheClearResult says what clear_prompt_cache deleted.
+type PromptCacheClearResult struct {
+	Files int   `json:"files"`
+	Bytes int64 `json:"bytes"`
+}
+
+// UserAddonAccess is one user and the add-ons the user may use.
+type UserAddonAccess struct {
+	ID            string              `json:"id"`
+	Name          string              `json:"name"`
+	Role          string              `json:"role"`
+	Status        string              `json:"status"`
+	AllowedAddons auth.AddonAllowlist `json:"allowed_addons"`
+}
+
+// UserAddonName is the name of a user as the assistant may see it. An account
+// registered without a name holds its email address as the name, so a name
+// that equals the email or looks like an address is replaced by the ID.
+func UserAddonName(id, name, email string) string {
+	n := strings.TrimSpace(name)
+	if strings.Contains(n, "@") || strings.EqualFold(n, strings.TrimSpace(email)) {
+		return id
+	}
+	return name
+}
+
+// UserAddonAccessList is the answer of list_user_addons.
+type UserAddonAccessList struct {
+	Users  []UserAddonAccess `json:"users"`
+	Addons []auth.AddonMeta  `json:"addons"`
+}
+
+// SetUserAddonsRequest is the input for set_user_addons.
+type SetUserAddonsRequest struct {
+	UserID  string   `json:"user_id" jsonschema:"The user ID from list_user_addons."`
+	Enabled *bool    `json:"enabled" jsonschema:"Required. false: all add-ons. true: only the ids in addons."`
+	Addons  []string `json:"addons,omitempty" jsonschema:"Add-on ids, used when enabled is true."`
+}
+
+// SetUserAddonsResult is the saved access of a user.
+type SetUserAddonsResult struct {
+	UserID        string              `json:"user_id"`
+	AllowedAddons auth.AddonAllowlist `json:"allowed_addons"`
+	// Warning says what of taking the removed add-ons away did not finish.
+	// The saved access stands.
+	Warning string `json:"warning,omitempty"`
 }

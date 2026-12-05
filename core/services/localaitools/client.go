@@ -8,6 +8,8 @@ import (
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/backendupdates"
 	"github.com/mudler/LocalAI/core/services/modeladmin"
+	"github.com/mudler/LocalAI/core/services/modelupdates"
+	"github.com/mudler/LocalAI/pkg/enginesettings"
 	"github.com/mudler/LocalAI/pkg/vram"
 )
 
@@ -87,6 +89,39 @@ type LocalAIClient interface {
 	InstallLibraryBackend(ctx context.Context, req InstallLibraryBackendRequest) (*InstallLibraryBackendResult, error)
 	UpgradeBackend(ctx context.Context, name string) (jobID string, err error)
 
+	// ---- Upgrade runs ----
+	// StartUpgradeRun starts one server-owned run of backend and model
+	// updates. Add-on items are refused: their upgrade needs the
+	// administrator's own browser session.
+	StartUpgradeRun(ctx context.Context, req UpgradeRunStartRequest) (*UpgradeRun, error)
+	// UpgradeRuns returns one run by id, or the running run and the recent
+	// ones when id is empty.
+	UpgradeRuns(ctx context.Context, id string) ([]UpgradeRun, error)
+	// CancelUpgradeRun cancels a run, or one item of it when key is set.
+	CancelUpgradeRun(ctx context.Context, id, key string) (*UpgradeRun, error)
+
+	// ---- Model updates ----
+	// ModelUpdates returns the installed gallery models with their update
+	// state, as of the last check. It contacts no gallery.
+	ModelUpdates(ctx context.Context) (*modelupdates.Snapshot, error)
+	// CheckModelUpdates reads the galleries now, waits for the check and
+	// returns the new data. It installs nothing.
+	CheckModelUpdates(ctx context.Context) (*modelupdates.Snapshot, error)
+	// UpgradeModel queues the upgrade of an installed gallery model. With
+	// configOnly it applies the config and templates only. choices give mine
+	// or gallery for each edited key the update changes.
+	UpgradeModel(ctx context.Context, name string, configOnly bool, choices map[string]string) (jobID string, err error)
+	// RetryModelUpgrade queues the last, failed upgrade of a model again.
+	RetryModelUpgrade(ctx context.Context, name string) (jobID string, err error)
+	// RemoveOldModelVersion deletes the files the last confirmed upgrade kept.
+	RemoveOldModelVersion(ctx context.Context, name string) (*ModelRemoveOldResult, error)
+	// SetModelHold holds a model at its version, or releases it.
+	SetModelHold(ctx context.Context, name string, hold bool) (*ModelHoldResult, error)
+	// AdoptModel records the gallery origin of a model installed by an
+	// earlier release (state unknown, reason legacy). galleryName and entry
+	// are optional; a refusal lists the candidates.
+	AdoptModel(ctx context.Context, name, galleryName, entry string) (*ModelAdoptResult, error)
+
 	// ---- System ----
 	SystemInfo(ctx context.Context) (*SystemInfo, error)
 	ListNodes(ctx context.Context) ([]Node, error)
@@ -98,7 +133,25 @@ type LocalAIClient interface {
 	// node's VRAM allocation cap as a sticky admin override. Only meaningful
 	// in distributed mode; single-process clients report it as unavailable.
 	SetNodeVRAMBudget(ctx context.Context, nodeID, budget string) error
+	// SetNodeLimits sets the per-node overrides of the memory settings, or
+	// with Reset clears all of them, and returns the effective limits.
+	// Only meaningful in distributed mode.
+	SetNodeLimits(ctx context.Context, req SetNodeLimitsRequest) (*NodeLimits, error)
+	// DrainNode drains a node (action drain) or resumes a draining one
+	// (action resume). A drain keeps the node's replicas serving until
+	// replacements load elsewhere, unless Force.
+	DrainNode(ctx context.Context, req DrainNodeRequest) (*NodeDrain, error)
+	// SetModelMemoryPolicy changes the memory settings (Settings > Models in
+	// memory). In distributed mode they apply to every frontend and node.
+	SetModelMemoryPolicy(ctx context.Context, req ModelMemoryPolicy) error
 	VRAMEstimate(ctx context.Context, req VRAMEstimateRequest) (*vram.EstimateResult, error)
+	// ParseEngineCommand reads a pasted command line of an engine (for
+	// example llama-cpp) into model config keys. It only tokenises the text;
+	// nothing is run.
+	ParseEngineCommand(ctx context.Context, engine, command string) (*enginesettings.ParseResult, error)
+	// PreviewEngineCommand writes the command line of an engine for a
+	// partial model config. The text is for display only.
+	PreviewEngineCommand(ctx context.Context, engine string, config enginesettings.Config) (*enginesettings.BuildResult, error)
 
 	// ---- State ----
 	// ToggleModelState accepts modeladmin.ActionEnable / ActionDisable.
@@ -113,6 +166,12 @@ type LocalAIClient interface {
 	// SetBranding updates the text branding fields. Asset uploads are not
 	// exposed over MCP — admins use the Settings UI for binary files.
 	SetBranding(ctx context.Context, req SetBrandingRequest) (*Branding, error)
+	// GetPromptCache reports the disk prompt cache: size, free disk,
+	// effective cap and state of each node, and the size of each model.
+	GetPromptCache(ctx context.Context) (*PromptCacheStatus, error)
+	// ClearPromptCache deletes the disk prompt cache of one model, or of
+	// every model when model is empty.
+	ClearPromptCache(ctx context.Context, model string) (*PromptCacheClearResult, error)
 
 	// ---- Shared folders ----
 	// ListSharedFolders returns every shared folder with its members.
@@ -191,6 +250,55 @@ type LocalAIClient interface {
 	// index.
 	ClearRouterCorpus(ctx context.Context, routerModel string) (*RouterCorpusClearResult, error)
 
+	// ---- Distributed carrier weights ----
+	// GetCarrierWeights reads the weights that break a tie between equally fit
+	// nodes reached over NATS, WebSocket or P2P.
+	GetCarrierWeights(ctx context.Context) (*CarrierWeightsInfo, error)
+	// SetCarrierWeights changes some or all of the weights and returns the
+	// weights in force. A weight left out stays as it is.
+	SetCarrierWeights(ctx context.Context, req SetCarrierWeightsRequest) (*CarrierWeightsInfo, error)
+
+	// ---- P2P ----
+	// GetP2PStatus reports the mode and state of the P2P layer.
+	GetP2PStatus(ctx context.Context) (*P2PStatusInfo, error)
+	// ListP2PDevices lists the paired devices with how each one is
+	// connected. Needs P2P mode share.
+	ListP2PDevices(ctx context.Context) ([]P2PDeviceInfo, error)
+	// ListP2PInvites lists the invites and their state, never the links.
+	ListP2PInvites(ctx context.Context) ([]P2PInviteInfo, error)
+	// ListP2PRelays lists the relays the server knows.
+	ListP2PRelays(ctx context.Context) ([]P2PRelayInfo, error)
+	// GetP2PRelayLimits reads the limits of one relay.
+	GetP2PRelayLimits(ctx context.Context, id string) (*P2PRelayLimitsInfo, error)
+	// SetP2PRelayLimits changes the limits of a relay this server administers.
+	SetP2PRelayLimits(ctx context.Context, id string, req SetP2PRelayLimitsRequest) (*P2PRelayLimitsInfo, error)
+	// GetP2PUserPairing reads the setting p2p_user_pairing.
+	GetP2PUserPairing(ctx context.Context) (*P2PUserPairingInfo, error)
+	// SetP2PUserPairing changes the setting p2p_user_pairing.
+	SetP2PUserPairing(ctx context.Context, req SetP2PUserPairingRequest) (*P2PUserPairingInfo, error)
+
+	// ListUserAddons reads the users, the add-ons each may use and the
+	// installed add-ons.
+	ListUserAddons(ctx context.Context) (*UserAddonAccessList, error)
+	// SetUserAddons replaces the add-ons one user may use.
+	SetUserAddons(ctx context.Context, req SetUserAddonsRequest) (*SetUserAddonsResult, error)
+	// RevokeP2PDevice revokes a paired device: it is cut off at once.
+	RevokeP2PDevice(ctx context.Context, id string) error
+	// CancelP2PInvite cancels a pending invite.
+	CancelP2PInvite(ctx context.Context, id string) error
+	// ListP2PSplitWorkers lists the llama.cpp RPC and MLX workers that lend
+	// their memory to this server. Needs P2P mode share.
+	ListP2PSplitWorkers(ctx context.Context) ([]P2PSplitWorkerInfo, error)
+	// SetP2PSplitSlowPath uses a split worker over a relayed path ("Use
+	// anyway") or stops using it there.
+	SetP2PSplitSlowPath(ctx context.Context, id string, allow bool) (*P2PSplitWorkerInfo, error)
+	// SetP2PSplitNode attaches a split worker to a backend node of the
+	// cluster, or to this server with an empty node ID.
+	SetP2PSplitNode(ctx context.Context, id, nodeID string) (*P2PSplitWorkerInfo, error)
+	// SetNodeSplitServer declares a backend node a split server, or clears
+	// the declaration, which detaches its split workers.
+	SetNodeSplitServer(ctx context.Context, nodeID string, on bool) (*NodeSplitServer, error)
+
 	// ---- Failover chains ----
 	// ListFailoverChains reports every configured failover chain, its
 	// currently active target, and the health of each target.
@@ -201,6 +309,39 @@ type LocalAIClient interface {
 	// UnpinFailoverTarget removes chain's pin so health decides the
 	// active target again.
 	UnpinFailoverTarget(ctx context.Context, chain string) error
+
+	// ---- Federation ----
+	// GetFederation lists the LocalAI instances that can serve a group
+	// (this server and the remotes of kind localai) and the groups: model
+	// names served by several instances.
+	GetFederation(ctx context.Context) (*FederationInfo, error)
+	// ManageFederationGroup creates, updates, deletes, drains or undrains a
+	// group. It returns the group as it is after the change, nil after a
+	// delete.
+	ManageFederationGroup(ctx context.Context, req FederationGroupAction) (*FederationGroupInfo, error)
+
+	// ---- Plugins (Claude Code plugin format) ----
+	// They act as the acting user, with the rights of the plugins API:
+	// browsing, the user's own text-only installs and the user's switch for
+	// anyone; marketplaces and installs for everyone for administrators.
+	ListPluginMarketplaces(ctx context.Context) ([]PluginMarketplace, error)
+	AddPluginMarketplace(ctx context.Context, source, ref, id string) (*PluginMarketplace, error)
+	RefreshPluginMarketplace(ctx context.Context, id string) (*PluginMarketplace, error)
+	BrowsePlugins(ctx context.Context, q PluginBrowseQuery) (*PluginCatalog, error)
+	ListPluginInstalls(ctx context.Context, all bool) ([]PluginInstall, error)
+	// InstallPlugin fetches and checks the plugin (inspect), then queues the
+	// install of exactly what was checked. A plugin that runs code fails with
+	// an error that matches ErrPluginNeedsBrowser: only the administrator's
+	// browser session installs it.
+	InstallPlugin(ctx context.Context, plugin, scope string) (*PluginInstallResult, error)
+	// CheckPluginUpdate previews the update of one install. It applies
+	// nothing.
+	CheckPluginUpdate(ctx context.Context, installID string) (*PluginUpdateCheck, error)
+	// SetPluginEnabled turns an install on or off for the acting user. It
+	// never accepts code: an install that gained code fails with
+	// ErrPluginNeedsReenable.
+	SetPluginEnabled(ctx context.Context, installID string, on bool) (*PluginState, error)
+	RemovePlugin(ctx context.Context, installID string) error
 
 	// ---- Client (inference) ----
 	// These run inference through the LocalAI API as the acting user, so the

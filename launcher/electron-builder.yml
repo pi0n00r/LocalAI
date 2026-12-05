@@ -22,6 +22,15 @@ files:
   - package.json
   - "!**/*.map"
 asar: true
+# Linux x64 only (the hook returns at once for every other target): bundle
+# what the AppImage needs to start on hosts without glibc. See
+# scripts/portable-linux/after-pack.cjs and README.md.
+afterPack: scripts/portable-linux/after-pack.cjs
+# The static AppImage runtime (AppImage/type2-runtime), from the builder's
+# pinned and checksummed toolset. The default toolset's runtime needs FUSE 2
+# libraries of the host and a glibc loader before the app can even be mounted.
+toolsets:
+  appimage: 1.0.3
 # The feed is always `latest`, also for a release candidate. The GitHub
 # release of a release candidate is the newest release, so it must carry the
 # same feed file names as a stable release.
@@ -53,6 +62,13 @@ linux:
   syncDesktopName: true
 
 mac:
+  # The builder names the app bundle and CFBundleExecutable after
+  # executableName, not after productName, so the top-level
+  # `local-ai-launcher` would show as local-ai-launcher.app in the DMG, in
+  # Finder, Launchpad and the Dock. Override it here: the app is LocalAI.app
+  # and its executable is `LocalAI` (not the server's `local-ai`). Linux and
+  # Windows keep local-ai-launcher.
+  executableName: LocalAI
   target:
     - target: dmg
       arch: [arm64]
@@ -70,6 +86,8 @@ mac:
   # It does not notarize the DMG file: the workflow does that afterwards.
   # Without these variables it logs "skipped macOS notarization".
   extendInfo:
+    # Keep CFBundleName at the builder default: Electron uses it to find its helpers.
+    CFBundleDisplayName: LocalAI
     NSMicrophoneUsageDescription: The LocalAI WebUI uses the microphone for voice input and talk mode, only when you start them.
     NSCameraUsageDescription: The LocalAI WebUI uses the camera only when you start a feature that needs it, for example to send an image to a model.
   # The zip is what the updater applies. latest-mac.yml names it.
@@ -82,7 +100,8 @@ dmg:
   # The name of the DMG link that earlier releases used, so that link works.
   # The build workflow adds "dev" for a development build.
   artifactName: LocalAI.dmg
-  title: LocalAI Launcher
+  # The name of the mounted volume.
+  title: LocalAI
 
 win:
   # x64 only: the release has no windows/arm64 server. Windows on Arm runs the

@@ -45,7 +45,8 @@
     },
     "ui": {
       "title": "Tampilan",
-      "lede": "Tampilan LocalAI untuk Anda. Perubahan langsung terlihat; Simpan akan mempertahankannya."
+      "lede": "Tampilan LocalAI untuk Anda. Perubahan langsung terlihat; Simpan akan mempertahankannya.",
+      "browserLede": "Tampilan LocalAI di peramban ini. Perubahan langsung berlaku dan disimpan di sini."
     },
     "shortcuts": {
       "title": "Pintasan",
@@ -241,8 +242,25 @@
         }
       },
       "ui": {
-        "theme": {
+        "palette": {
           "label": "Tema",
+          "help": "Warna antarmuka. Setiap tema memiliki mode gelap dan terang.",
+          "options": {
+            "localai": "LocalAI",
+            "graphite": "Grafit",
+            "paper": "Kertas",
+            "black": "Hitam",
+            "high-contrast": "Kontras tinggi",
+            "terminal": "Terminal",
+            "dusk": "Senja",
+            "neon": "Neon",
+            "nord": "Nord",
+            "dracula": "Dracula",
+            "solarized": "Solarized"
+          }
+        },
+        "theme": {
+          "label": "Mode",
           "help": "Sistem mengikuti pengaturan perangkat Anda.",
           "options": {
             "dark": "Gelap",
@@ -300,7 +318,8 @@
         "none": "Tidak ada",
         "color": "Warna",
         "gradient": "Gradasi",
-        "image": "Gambar"
+        "image": "Gambar",
+        "video": "Video"
       },
       "color": "Warna latar belakang",
       "from": "Dari",
@@ -309,6 +328,11 @@
       "imagePath": "Jalur gambar di berkas Anda",
       "choose": "Pilih gambar",
       "imageBad": "Gunakan jalur berkas png, jpg, webp, gif, atau avif di berkas Anda, tanpa garis miring di awal dan tanpa ..",
+      "videoPath": "Jalur video di berkas Anda",
+      "chooseVideo": "Pilih video",
+      "videoBad": "Gunakan jalur berkas mp4, webm, atau mov di berkas Anda, tanpa garis miring di depan dan tanpa ..",
+      "posterPath": "Jalur gambar diam yang tampil sebelum video diputar (opsional)",
+      "posterHint": "Pictures/poster.jpg (gambar diam opsional)",
       "fit": "Penyesuaian",
       "fits": {
         "cover": "Penuhi halaman",
@@ -320,6 +344,7 @@
       "clear": "Hapus latar belakang",
       "pickFailed": "Folder tidak dapat dibaca.",
       "pickEmpty": "Tidak ada gambar atau folder di sini.",
+      "pickEmptyVideo": "Tidak ada video atau folder di sini.",
       "pickClose": "Tutup"
     },
     "nav": {
@@ -555,7 +580,7 @@
   },
   "discovery": {
     "ex": {
-      "title": "Buat LocalAI jadi milikmu",
+      "title": "Buat {{appName}} jadi milikmu",
       "lede": "Katakan di chat. Asisten menyimpannya, dan Anda bisa mengubah atau membatalkannya.",
       "hide": "Sembunyikan",
       "hiddenToast": "Contoh disembunyikan.",
@@ -657,8 +682,8 @@
       "new": "Catatan tentang hal baru",
       "newHint": "Label “Baru” singkat di bilah sisi saat sesuatu pertama kali muncul.",
       "examples": "Contoh di Home",
-      "examplesShown": "Kartu “Buat LocalAI jadi milikmu” tampil di Home selama masih ada yang bisa dicoba.",
-      "examplesHidden": "Kamu menyembunyikan kartu “Buat LocalAI jadi milikmu”.",
+      "examplesShown": "Kartu “Buat {{appName}} jadi milikmu” tampil di Home selama masih ada yang bisa dicoba.",
+      "examplesHidden": "Kamu menyembunyikan kartu “Buat {{appName}} jadi milikmu”.",
       "showExamples": "Tampilkan contoh lagi",
       "examplesBack": "Contoh kembali di Home.",
       "dismissed": "Yang dipelajari asisten",
@@ -676,7 +701,10 @@
     "trashCount_other": "{{count}} item di Sampah"
   },
   "trash": {
-    "empty": "Tempat sampah kosong.",
+    "loadMore": "Muat lebih banyak",
+    "previewFailed": "Pratinjau penghapusan tidak dapat dimuat.",
+    "empty": "Tidak ada item untuk dipulihkan.",
+    "nothingToPurge": "Tidak ada yang perlu dihapus secara permanen.",
     "restore": "Pulihkan",
     "emptyAll": "Kosongkan tempat sampah",
     "purge": "Hapus permanen",
@@ -695,7 +723,8 @@
     "confirmOne": {
       "title": "Hapus permanen?",
       "message": "{{path}}: ini menghapus permanen {{what}} beserta versi sebelumnya. Tindakan ini tidak dapat dibatalkan."
-    }
+    },
+    "restoring": "Memulihkan…"
   },
   "shared": {
     "adminTitle": "Folder bersama",
@@ -1273,5 +1302,6 @@
   },
   "projectMark": {
     "open": "Buka proyek {{name}}"
-  }
+  },
+  "extracting": "Mengekstrak…"
 }

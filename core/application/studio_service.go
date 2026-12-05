@@ -32,7 +32,6 @@ import (
 	"github.com/mudler/LocalAI/core/services/studio/hostexec"
 	"github.com/mudler/LocalAI/core/services/studio/media"
 	"github.com/mudler/LocalAI/core/services/studio/nibharness"
-	"github.com/mudler/LocalAI/core/services/studio/notify"
 	"github.com/mudler/LocalAI/core/services/studio/pages"
 	"github.com/mudler/LocalAI/core/services/studio/proposals"
 	"github.com/mudler/LocalAI/core/services/studio/session"
@@ -99,37 +98,19 @@ func (a *Application) initStudioService() {
 		a.studioTempDir, stateDir = dir, dir
 	}
 	var bus studio.Bus
-	var fan notify.Fanout
 	var replay studio.ReplayCarrier
 	var jobs bgjob.Carrier
 	instance := ""
-	if d := a.Distributed(); d != nil && d.Nats != nil {
-		bus = studio.NewBroadcastBus(d.Nats, nil)
-		fan = notify.NewBroadcastFanout(d.Nats, nil)
+	if d := a.Distributed(); d != nil && d.Broadcaster != nil && d.Replies != nil {
+		bus = studio.NewBroadcastBus(d.Broadcaster, nil)
 		// A client whose event stream reconnects to another frontend gets the
-		// events it missed from the process that runs the turn.
-		replay = studio.NewReplayCarrier(d.Nats, nil)
+		// events it missed from the process that runs the turn. When that
+		// process does not answer in time, the client reads the transcript.
+		replay = studio.NewReplayCarrier(d.Replies, nil)
 		// A turn that runs on another node reads, writes to and kills a
 		// background job on the node that runs it.
-		jobs = studio.NewJobCarrier(d.Nats, nil)
+		jobs = studio.NewJobCarrier(d.Replies, nil)
 		instance = a.applicationConfig.Distributed.InstanceID
-	}
-	inbox := notify.NewService(notify.Options{Store: a.studioNotify, Fanout: fan})
-	a.studioInbox = inbox
-	// A notification of a run goes to the Telegram chat of a binding too. The
-	// connector manager is set later, so the hook looks it up when it runs.
-	inbox.OnAdd(func(n notify.Notification) {
-		if c := a.studioConnectorsHook.Load(); c != nil {
-			c.Forward(context.Background(), n)
-		}
-	})
-	var pusher *notify.Pusher
-	if a.studioPush != nil {
-		pusher = notify.NewPusher(notify.PusherOptions{Store: a.studioPush})
-		// The frontend that stores a notification pushes it, so a notification
-		// is pushed once in a cluster.
-		inbox.OnAdd(pusher.SendAsync)
-		a.studioPusher = pusher
 	}
 	a.initStudioMCPConnectors()
 	a.studioWeb = newStudioWeb(a.applicationConfig, a.serverSelf())
@@ -144,6 +125,10 @@ func (a *Application) initStudioService() {
 		Provider:     a.studioProvider,
 		Users:        a.studioUsers(),
 		Allowed:      a.studioFeatureAllowed,
+		// The tools of an agent run that an add-on started are read from the
+		// delegation at each turn and at each call.
+		AddonRunPolicy: a.addonRunPolicy,
+		AddonRunLimit:  a.applicationConfig.EffectiveChatsTriggerRunLimit,
 		// Read at each turn, so the runtime setting applies at once.
 		SuggestionsDefault: func() bool { return !a.applicationConfig.DisableChatSuggestions },
 		StateDir:           stateDir,
@@ -156,15 +141,19 @@ func (a *Application) initStudioService() {
 		// shared through this process, which fails closed.
 		AgentShares:       studio.PolicyAgentShares{Policy: a.AddonPolicy, Forward: a.addonSharingForward},
 		ReferenceShares:   a.studioReferenceShares,
-		Notify:            inbox,
-		Push:              pusher,
+		Notify:            a.notifier,
+		Push:              a.notifyPusher,
 		AddonTools:        lateStudioAddons{a},
+		Plugins:           latePlugins{a},
 		SandboxJobs:       studio.NewSandboxJobs(lateStudioAddons{a}, sandboxJobAudit(a.studioHostExecAudit)),
 		Assistant:         studioAssistant{a},
 		ClientTools:       studioAssistant{a},
 		Collections:       studioCollections{a},
 		ContextTokens:     a.studioContextTokens,
 		RemoteModel:       a.studioRemoteModel,
+		ModelReach:        a.studioModelReach,
+		HelperModels:      a.studioHelperModels,
+		RemoteModels:      a.studioRemoteModels,
 		PageConsents:      a.studioPageConsents(),
 		PageErrors:        a.studioPageErrors(),
 		SharedFolderAudit: a.studioSharedFolderAudit(),
@@ -184,10 +173,13 @@ func (a *Application) initStudioService() {
 		MCPContent:        studioMCPContent{a: a},
 		AgentOptions:      a.studioAgentOptions,
 		PreserveThinking:  a.studioPreserveThinking,
+		NodeName:          a.studioNodeName,
 		Persistent:        a.studioStoreKind != "memory",
 		Files:             a.StudioFiles(),
 		Media:             media.New(a.studioProvider, media.UserLookup(a.studioUsers()), a.studioHelperModel).WithVisionChooser(a.studioVisionModel).WithClient(a.studioMediaClient),
 		Web:               a.studioWeb,
+
+		SandboxCustomProfiles: a.studioSandboxCustomProfiles,
 	}
 	if a.studioMCPConns != nil {
 		deps.MCPConnectors = a.studioMCPConns
@@ -253,8 +245,9 @@ func (a *Application) initStudioService() {
 	}
 	deps.IsAdmin = a.studioIsAdmin
 	deps.ToolPins = a.studioToolPins
-	if d := a.Distributed(); d != nil && d.Nats != nil && a.applicationConfig.Distributed.ChatWorkers && !a.applicationConfig.Distributed.ChatWorker {
-		deps.Workers = nodes.NewNATSChatStarter(d.Nats, nodes.WithChatStartTimeout(a.applicationConfig.Distributed.ChatStartTimeout))
+	if d := a.Distributed(); d != nil && d.Replies != nil && a.applicationConfig.Distributed.ChatWorkers && !a.applicationConfig.Distributed.ChatWorker {
+		// A start that reaches no chat worker runs on this frontend.
+		deps.Workers = nodes.NewChatStarter(d.Replies, nodes.WithChatStartTimeout(a.applicationConfig.Distributed.ChatStartTimeout))
 	}
 	if a.applicationConfig.Distributed.ChatWorker {
 		deps.RunLimit = a.studioWorkerRunLimit
@@ -445,6 +438,22 @@ func (a *Application) studioContextTokens(model string) int {
 	return corebackend.EffectiveRequestContextSize(cfg)
 }
 
+// studioNodeName returns the registry name of a worker node, for the chat to
+// show next to the node ID. It reads the registry at call time: the
+// distributed services start after the chat service. "" outside distributed
+// mode or when the node is gone.
+func (a *Application) studioNodeName(ctx context.Context, nodeID string) string {
+	d := a.Distributed()
+	if d == nil || d.Registry == nil {
+		return ""
+	}
+	node, err := d.Registry.Get(ctx, nodeID)
+	if err != nil || node == nil {
+		return ""
+	}
+	return node.Name
+}
+
 // studioPreserveThinking says whether a chat asks the model's chat template
 // to keep the reasoning of earlier turns. It does unless the model config sets
 // chat_template_kwargs.preserve_thinking to false. A model served by a remote
@@ -536,7 +545,7 @@ func studioAgentMCPServers(cfg *config.ModelConfig, permitted bool, only []strin
 // names that the model's configuration has, whether or not the model picks them
 // by itself; the names it cannot use come back as missing.
 func (a *Application) studioMCP(ctx context.Context, user, model string, only []string, limited bool) (mcpendpoint.ToolExecutor, []string) {
-	cfg, ok := a.ModelConfigLoader().GetModelConfig(model)
+	cfg, ok := a.studioMCPModelConfig(model)
 	if !ok || !cfg.MCP.HasMCPServers() || a.applicationConfig.DisableMCP {
 		return nil, only
 	}

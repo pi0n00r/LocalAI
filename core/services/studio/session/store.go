@@ -10,6 +10,9 @@ import (
 	"github.com/mudler/LocalAI/core/services/studio/sandbox"
 )
 
+// OutputPageBytes is the byte budget of a read_file page from a chat output.
+const OutputPageBytes = 1536
+
 // Store keeps chat records and transcripts. A chat belongs to one principal.
 // sessiontest.RunStoreSuite checks every implementation.
 type Store interface {
@@ -90,6 +93,10 @@ type ChatRecord struct {
 	// name of a server of the model, or "connector:<id>" for a connector of the
 	// user. It is kept the way AddonsOff is.
 	McpOff []string
+	// PluginsOff holds the install IDs of the plugins this chat has switched
+	// off. A chat keeps what is off, so a plugin enabled later is on in it.
+	// It is kept the way AddonsOff is.
+	PluginsOff []string
 	// BuiltinsOff holds the groups of built-in tools this chat has switched
 	// off, such as "web". It is kept the way AddonsOff is.
 	BuiltinsOff []string
@@ -236,6 +243,15 @@ const (
 	// tool that acts at once and cannot create triggers: its first message was
 	// written by a page, not typed by the person.
 	OriginPage = "page"
+	// OriginWorkflow marks the chat of an agent step of a workflow run;
+	// OriginID is "<run>/<step>/<item>". Like a trigger run it is unattended:
+	// it acts only within the grants of the workflow and of the agent.
+	OriginWorkflow = "workflow"
+	// OriginAddon marks the chat of a run of a saved agent that an add-on
+	// started for the person who delegated the agent to it (agent.run);
+	// OriginID is the delegation. Its first message is data from the
+	// add-on, and it gets only the tools the person allowed for such runs.
+	OriginAddon = "addon"
 )
 
 // Chat kinds.
@@ -330,9 +346,10 @@ type LoopMark struct {
 
 // Invocation is the command a user message carried.
 type Invocation struct {
-	// Kind is InvokeSkill or InvokeAgent.
+	// Kind is InvokeSkill, InvokeCommand or InvokeAgent.
 	Kind string `json:"kind"`
-	// Name is the skill's name, or the saved agent's name.
+	// Name is the skill's name, the plugin command's name
+	// ("<plugin>:<command>"), or the saved agent's name.
 	Name string `json:"name"`
 	// ID is the saved agent's id; empty for a skill.
 	ID string `json:"id,omitempty"`
@@ -341,7 +358,9 @@ type Invocation struct {
 // Invocation kinds.
 const (
 	InvokeSkill = "skill"
-	InvokeAgent = "agent"
+	// InvokeCommand is a command of a plugin.
+	InvokeCommand = "command"
+	InvokeAgent   = "agent"
 )
 
 // Entry roles.
@@ -408,6 +427,7 @@ const (
 	// The life of a write of an add-on that waits for a paired sender to
 	// confirm it in the chat.
 	HostNoteHoldWaiting   = "hold_waiting"
+	NoteHeldOutput        = "confirmed_addon_output"
 	HostNoteHoldConfirmed = "hold_confirmed"
 	HostNoteHoldCancelled = "hold_cancelled"
 	HostNoteHoldExpired   = "hold_expired"

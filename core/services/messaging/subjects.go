@@ -25,14 +25,27 @@ const (
 	QueueAgentWorkers     = "agent-workers"
 )
 
-// Chat starts (Request-Reply via NATS — load-balanced across chat workers).
-// A frontend sends the start of an unattended chat run here; one chat worker
-// runs the turn and replies whether it started or queued the message. The
-// turn's events and stop keep using the chats.events and chats.control subjects.
-const (
-	SubjectChatStart = "chats.start"
-	QueueChatWorkers = "chat-workers"
-)
+// subjectMCPPrefix is the root of the agent RPC subjects.
+const subjectMCPPrefix = "mcp."
+
+// SubjectNodeMCPToolExecute is the MCP tool call of one agent worker. A call
+// that names a node goes here; a call that does not goes to the queue group on
+// SubjectMCPToolExecute.
+func SubjectNodeMCPToolExecute(nodeID string) string {
+	return subjectMCPPrefix + sanitizeSubjectToken(nodeID) + ".tools.execute"
+}
+
+// SubjectNodeMCPDiscovery is the MCP discovery of one agent worker, as
+// SubjectNodeMCPToolExecute is its tool call.
+func SubjectNodeMCPDiscovery(nodeID string) string {
+	return subjectMCPPrefix + sanitizeSubjectToken(nodeID) + ".discovery"
+}
+
+// SubjectChatStart is the chat start: a request over the peer link to one
+// chat worker that the frontend picks from the node list. The worker runs the
+// turn and replies whether it started or queued the message. The turn's events
+// and stop keep using the chats.events and chats.control subjects.
+const SubjectChatStart = "chats.start"
 
 // SubjectFineTuneProgress returns the NATS subject for fine-tune progress.
 func SubjectFineTuneProgress(jobID string) string {
@@ -179,6 +192,25 @@ func SubjectNodeModelUnload(nodeID string) string {
 	return subjectNodePrefix + sanitizeSubjectToken(nodeID) + ".model.unload"
 }
 
+// SubjectNodeModelPrefetch asks a worker node to download, place or drop the
+// files of a model upgrade (workerctl.ModelPrefetchRequest).
+func SubjectNodeModelPrefetch(nodeID string) string {
+	return subjectNodePrefix + sanitizeSubjectToken(nodeID) + ".model.prefetch"
+}
+
+// SubjectNodePromptCacheSync brings the disk prompt cache of a worker node up
+// to date: the cluster settings and the purges it has not applied
+// (workerctl.PromptCacheSyncRequest). Request-reply.
+func SubjectNodePromptCacheSync(nodeID string) string {
+	return subjectNodePrefix + sanitizeSubjectToken(nodeID) + ".promptcache.sync"
+}
+
+// SubjectNodePromptCacheUsage asks a worker node what its disk prompt cache
+// holds (workerctl.PromptCacheUsageReply). Request-reply.
+func SubjectNodePromptCacheUsage(nodeID string) string {
+	return subjectNodePrefix + sanitizeSubjectToken(nodeID) + ".promptcache.usage"
+}
+
 // SubjectNodeModelDelete tells a worker node to delete model files from disk.
 // Uses NATS request-reply.
 func SubjectNodeModelDelete(nodeID string) string {
@@ -248,6 +280,15 @@ const (
 	// 6-hour upgrade-available cache flips to fresh on every replica, not
 	// just the one that handled the request.
 	SubjectCacheInvalidateBackends = "cache.invalidate.backends"
+	// SubjectCacheInvalidateP2PPeers is broadcast after a P2P device is paired
+	// or revoked. A frontend with a P2P host has its own allowlist; the others
+	// that run a host reload theirs from the shared store at once instead of at
+	// the next periodic reload.
+	SubjectCacheInvalidateP2PPeers = "cache.invalidate.p2ppeers"
+	// SubjectP2POwnerChanged is broadcast (CacheInvalidateEvent, Op claimed
+	// or released) when the frontend that runs a shared P2P identity
+	// changes.
+	SubjectP2POwnerChanged = "p2p.owner.changed"
 )
 
 // CacheInvalidateEvent is the payload for cache invalidation broadcasts.
@@ -281,6 +322,13 @@ func SubjectSyncStateDelta(name string) string {
 }
 
 const subjectSyncStatePrefix = "state."
+
+// P2POwnerCallSubject is the request and reply subject on which a replica
+// serves the P2P operations of the frontends that share its identity. It goes
+// over the peer link only.
+func P2POwnerCallSubject(instance string) string {
+	return "p2p.owner.call." + sanitizeSubjectToken(instance)
+}
 
 // Prefix-Cache Routing Sync (Pub/Sub - broadcast to all frontends)
 //

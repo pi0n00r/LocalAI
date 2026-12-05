@@ -2,6 +2,7 @@ package schema
 
 import (
 	"encoding/json"
+	"github.com/mudler/LocalAI/core/services/studio/workflows/fields"
 	"time"
 
 	"github.com/mudler/LocalAI/core/services/studio/connsets"
@@ -46,6 +47,9 @@ type ChatsSwitches struct {
 	BuiltinsOff []string `json:"builtins_off,omitempty"`
 	BuiltinsOn  []string `json:"builtins_on,omitempty"`
 	SkillsOff   []string `json:"skills_off,omitempty"`
+	// PluginsOff are the plugin install IDs the chat starts with off, in the
+	// form PUT /api/chats/{id}/plugins takes. At most 200.
+	PluginsOff []string `json:"plugins_off,omitempty"`
 	// Connections is the set of connections (connector binding IDs) the chat
 	// may use for each add-on whose tools run with a credential, by add-on ID.
 	// Each must be one of your own for that add-on. A single string is read as
@@ -57,6 +61,7 @@ type ChatsSwitches struct {
 // grants nothing, and a chat gets only what you may use at that moment.
 type ChatsAgent struct {
 	ID           string   `json:"id"`
+	Owner        string   `json:"owner,omitempty"`
 	Name         string   `json:"name"`
 	Description  string   `json:"description"`
 	Instructions string   `json:"instructions"`
@@ -65,6 +70,9 @@ type ChatsAgent struct {
 	Addons       []string `json:"addons"`
 	Collections  []string `json:"collections"`
 	Skills       []string `json:"skills"`
+	// Plugins are the install IDs of the plugins the agent may use (exact
+	// grant: empty grants none).
+	Plugins []string `json:"plugins"`
 	// Network is the network preset of the Sandbox commands of the agent's
 	// unattended runs: off (the default), registries or all, capped by the
 	// administrator's ceiling.
@@ -72,6 +80,12 @@ type ChatsAgent struct {
 	// ProjectID is the project the agent belongs to, absent for an agent of no
 	// project. It is set when the agent is created and cannot change.
 	ProjectID string `json:"project_id,omitempty" example:"3f2a9c"`
+	// Takes and Gives are what the agent takes and gives as a step of an
+	// automation, in the field format of the automations catalog. An agent
+	// that gives nothing declared gives one text, answer (its last reply);
+	// declared outputs are returned with the tool give_result.
+	Takes []ChatsAgentPort `json:"takes"`
+	Gives []ChatsAgentPort `json:"gives"`
 	// SandboxProfile is the sandbox profile of the agent's unattended runs and
 	// the starting profile of its chats (GET /api/chats/sandbox-profiles lists
 	// them). Empty: the administrator's default. A profile the Sandbox does
@@ -196,6 +210,22 @@ type ChatsAgentReferenceList struct {
 	References []ChatsAgentReference `json:"references"`
 }
 
+// ChatsAgentAutomation is an automation that uses an agent: a one-step
+// trigger that asks it (kind trigger) or a workflow with a step of it (kind
+// workflow). trigger_id is the trigger that starts it; the editor of the
+// automation opens with it.
+type ChatsAgentAutomation struct {
+	Kind      string `json:"kind" enums:"trigger,workflow"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	TriggerID string `json:"trigger_id,omitempty"`
+}
+
+// ChatsAgentAutomationList lists the automations that use an agent.
+type ChatsAgentAutomationList struct {
+	Automations []ChatsAgentAutomation `json:"automations"`
+}
+
 // ChatsAgentNeed is one thing an agent needs, and its state for you.
 type ChatsAgentNeed struct {
 	Kind  string `json:"kind" example:"collection"`
@@ -254,6 +284,19 @@ type ChatsAgentFolderWrite struct {
 	Mode string `json:"mode,omitempty"`
 }
 
+// ChatsAgentPort is one input or output of an agent: a name, a type, the
+// type of the items of a list, the fields of a record, and words by
+// language tag.
+type ChatsAgentPort struct {
+	Path        string            `json:"path"`
+	Type        string            `json:"type" enums:"text,number,yesno,time,list,record"`
+	Items       string            `json:"items,omitempty"`
+	Label       map[string]string `json:"label,omitempty"`
+	Description map[string]string `json:"description,omitempty"`
+	Example     any               `json:"example,omitempty" swaggertype:"object"`
+	Fields      []ChatsAgentPort  `json:"fields,omitempty"`
+}
+
 // ChatsAgentWrite creates or replaces a saved agent.
 type ChatsAgentWrite struct {
 	Name         string   `json:"name"`
@@ -264,12 +307,20 @@ type ChatsAgentWrite struct {
 	Addons       []string `json:"addons,omitempty"`
 	Collections  []string `json:"collections,omitempty"`
 	Skills       []string `json:"skills,omitempty"`
-	Network      string   `json:"network,omitempty"`
+	// Plugins are the install IDs of the plugins the agent may use.
+	Plugins []string `json:"plugins,omitempty"`
+	Network string   `json:"network,omitempty"`
 	// ProjectID makes the agent a project agent. It is read on create only: it
 	// must be one of your own active projects (404 for an unknown or foreign
 	// one, 400 for an archived one). A write to an existing agent may leave it
 	// out or repeat the stored value; a different value is 400.
 	ProjectID string `json:"project_id,omitempty"`
+	// Takes and Gives are the inputs and outputs of the agent as a step of an
+	// automation (see ChatsAgent): at most 32 each, names without dots, types
+	// text, number, yesno, time, list or record. A write without them keeps
+	// the stored ones; an empty list clears them.
+	Takes []ChatsAgentPort `json:"takes,omitempty"`
+	Gives []ChatsAgentPort `json:"gives,omitempty"`
 	// SandboxProfile is the sandbox profile of the agent (see ChatsAgent).
 	// A profile ID, or empty for the default; a value that is not a profile ID
 	// is 400.
@@ -350,6 +401,10 @@ type ChatsConversation struct {
 	AgentID  string `json:"agent_id,omitempty"`
 	Origin   string `json:"origin,omitempty"`
 	OriginID string `json:"origin_id,omitempty"`
+	// OriginAddon is the add-on that started an agent run (origin addon,
+	// where OriginID is the delegation). Empty when the person took the
+	// delegation back.
+	OriginAddon string `json:"origin_addon,omitempty"`
 	// Assistant is true for a chat that has the LocalAI management tools.
 	Assistant bool `json:"assistant,omitempty"`
 	// ProjectID is the project the chat belongs to; PulledProjects are the
@@ -359,9 +414,11 @@ type ChatsConversation struct {
 	PulledProjects []string `json:"pulled_projects,omitempty"`
 	// Collections is the restriction of the chat's collection tools: only
 	// these collections. Absent means all of the user's collections.
-	Collections []string  `json:"collections,omitempty"`
-	Created     time.Time `json:"created"`
-	Updated     time.Time `json:"updated"`
+	Collections []string `json:"collections,omitempty"`
+	// PluginsOff are the plugin install IDs switched off in the chat.
+	PluginsOff []string  `json:"plugins_off,omitempty"`
+	Created    time.Time `json:"created"`
+	Updated    time.Time `json:"updated"`
 	// Running is true while a turn runs. LastTurn is how the last finished turn
 	// ended: done, stopped, failed, interrupted, or paused (the tool loop
 	// reached its step limit; send a message to go on).
@@ -385,6 +442,10 @@ type ChatsConversation struct {
 	// Harness says whether the chat has the context window the chat agent
 	// needs. It is set when a single chat is opened, created or changed.
 	Harness *ChatsHarness `json:"harness,omitempty"`
+	// Incognito is the privacy level of an incognito chat (memory-off or
+	// zero-retention), empty for any other chat. An incognito chat lives in
+	// the memory of the server only and is never listed.
+	Incognito string `json:"incognito,omitempty"`
 }
 
 // ChatsHarness is the window check of a chat for the user who asks. The
@@ -483,6 +544,9 @@ type ChatsConversationList struct {
 	// ImageModel is the model that describes the images of a chat whose own
 	// model cannot look at them. It is empty when no model can.
 	ImageModel string `json:"image_model,omitempty"`
+	// Incognito is the server's incognito setting, so the page knows whether
+	// to offer incognito chats and up to which level.
+	Incognito *ChatsIncognito `json:"incognito,omitempty"`
 }
 
 // ChatsConversationDetail is a conversation with the messages waiting for the model.
@@ -829,6 +893,9 @@ type ChatsFailure struct {
 	RetryAfter int `json:"retry_after,omitempty"`
 	// Detail is the error text, cleaned, for the technical view.
 	Detail string `json:"detail,omitempty"`
+	// Backend is the backend the cause is about, when it is known (code
+	// model_backend_outdated).
+	Backend string `json:"backend,omitempty"`
 }
 
 // ChatsToolCard points the interface at a record that belongs to a tool result.
@@ -915,12 +982,21 @@ type ChatsMessageList struct {
 // ChatsEvent is one server-sent event of a conversation. Kind is text,
 // reasoning, tool_start, tool_end, checkpoint, turn_start, turn_end, error,
 // pending_delivered, sub_agent_started, sub_agent_done, compacted, usage or
-// trigger_proposed.
+// trigger_proposed, inference_started, inference_routed or inference_finished.
 type ChatsEvent struct {
-	Kind string `json:"kind"`
-	Turn int    `json:"turn,omitempty"`
-	Text string `json:"text,omitempty"`
-	// Tool is set for tool_start and tool_end.
+	// turn_start identifies the run. The inference events also identify the call;
+	// only routed carries a node and only finished carries a success flag.
+	// NodeName is the name of the node in the registry, when the server could
+	// resolve it; Node stays its ID.
+	RunID    string `json:"run_id,omitempty"`
+	CallID   string `json:"call_id,omitempty"`
+	Node     string `json:"node,omitempty"`
+	NodeName string `json:"node_name,omitempty"`
+	Success  *bool  `json:"success,omitempty"`
+	Kind     string `json:"kind"`
+	Turn     int    `json:"turn,omitempty"`
+	Text     string `json:"text,omitempty"`
+	// Tool is set for tool_start, tool_progress and tool_end.
 	Tool *ChatsToolEvent `json:"tool,omitempty"`
 	// IDs names the messages of pending_delivered, the conversation of
 	// sub_agent_started and sub_agent_done, or the proposal of trigger_proposed.
@@ -936,10 +1012,12 @@ type ChatsEvent struct {
 	// is a stable name of the cause, such as model_backend_missing; Model names
 	// the model it is about; Retry is the seconds until a model in cooldown
 	// loads again; Detail is the error text without addresses and secrets.
-	Code   string `json:"code,omitempty"`
-	Model  string `json:"model,omitempty"`
-	Retry  int    `json:"retry,omitempty"`
-	Detail string `json:"detail,omitempty"`
+	Code  string `json:"code,omitempty"`
+	Model string `json:"model,omitempty"`
+	Retry int    `json:"retry,omitempty"`
+	// Backend names the backend of a model_backend_outdated failure.
+	Backend string `json:"backend,omitempty"`
+	Detail  string `json:"detail,omitempty"`
 }
 
 // ChatsUsage is what one model request used. It feeds the context meter and
@@ -958,17 +1036,29 @@ type ChatsUsage struct {
 	// Node is the worker node that served the request. It is set only when
 	// the server exposes the node header (--expose-node-header).
 	Node string `json:"node,omitempty"`
+	// NodeName is the name of Node in the registry, when the server could
+	// resolve it.
+	NodeName string `json:"node_name,omitempty"`
 	// PromptMs is the time the backend took to read the prompt, in
 	// milliseconds, when the backend reports it.
 	PromptMs float64 `json:"prompt_ms,omitempty"`
 }
 
+// ChatsToolProgress describes the current work of one tool invocation.
+type ChatsToolProgress struct {
+	Message string `json:"message"`
+	Percent *int   `json:"percent,omitempty"`
+}
+
 // ChatsToolEvent describes a tool call.
 type ChatsToolEvent struct {
-	Name    string `json:"name"`
-	Summary string `json:"summary,omitempty"`
-	OK      bool   `json:"ok,omitempty"`
-	Output  string `json:"output,omitempty"`
+	CallID string `json:"call_id,omitempty"`
+	// Absent on start/end, explicitly null when a tool_progress clears the message.
+	Progress **ChatsToolProgress `json:"progress,omitempty"`
+	Name     string              `json:"name"`
+	Summary  string              `json:"summary,omitempty"`
+	OK       bool                `json:"ok,omitempty"`
+	Output   string              `json:"output,omitempty"`
 	// Seq is the sequence number of the call's transcript line, on tool_end. A
 	// client that wants the app's input and result reads that one line with
 	// GET /api/chats/{id}/messages?after=<seq-1>&limit=1.
@@ -1142,12 +1232,26 @@ type ChatsUndoResponse struct {
 	Conflicts []ChatsFileConflict `json:"conflicts,omitempty"`
 }
 
-// ChatsTrashEntry is a deletion that can be undone.
-type ChatsTrashEntry struct {
+// ChatsTrashPageEntry describes one visible deletion without sizing it.
+type ChatsTrashPageEntry struct {
 	Rev   int64     `json:"rev"`
 	Title string    `json:"title"`
 	At    time.Time `json:"at"`
 	Paths []string  `json:"paths"`
+}
+
+type ChatsTrashPage struct {
+	Entries    []ChatsTrashPageEntry `json:"entries"`
+	NextCursor *int64                `json:"next_cursor"`
+}
+
+type ChatsTrashCount struct {
+	Count int64 `json:"count"`
+}
+
+// ChatsTrashEntry includes sizes for the original, unpaged response.
+type ChatsTrashEntry struct {
+	ChatsTrashPageEntry
 	// Files, Folders and Bytes say what deleting the entry for good removes.
 	Files   int   `json:"files"`
 	Folders int   `json:"folders"`
@@ -1274,6 +1378,18 @@ type ChatsSkill struct {
 	// New is true for a personal skill that was imported and that no chat has
 	// used yet. The first use clears it.
 	New bool `json:"new,omitempty"`
+	// Plugin, PluginTitle and PluginInstall name the plugin of a skill of the
+	// plugin layer: its plugin ID (name@marketplace), its name, and the
+	// install that provides it.
+	Plugin        string `json:"plugin,omitempty"`
+	PluginTitle   string `json:"plugin_title,omitempty"`
+	PluginInstall string `json:"plugin_install,omitempty"`
+	// NoModel is set for a plugin skill that only a person may call; NoMenu
+	// for one that stays out of the / menu. ArgumentHint is the hint of its
+	// arguments in that menu.
+	NoModel      bool   `json:"no_model,omitempty"`
+	NoMenu       bool   `json:"no_menu,omitempty"`
+	ArgumentHint string `json:"argument_hint,omitempty"`
 }
 
 // ChatsSkillList is the skills a user has.
@@ -1626,8 +1742,12 @@ type ChatsNotificationsDelete struct {
 }
 
 // ChatsTrigger is a trigger: work that starts by itself, as you, in a new chat.
-// Kind is schedule or file. A schedule trigger has schedule and time_zone; a
-// file trigger has folder, a path inside your files, and quiet_seconds.
+// Kind is schedule, file or event. A schedule trigger has schedule and
+// time_zone; a file trigger has folder, a path inside your files, and
+// quiet_seconds; an event trigger has source, event_type and matches, and
+// hook_path, the path that a device client or a service posts events to. The
+// secret that signs the events is never part of a trigger: only the response of
+// a create and of a rotate carries it.
 type ChatsTrigger struct {
 	ID           string `json:"id"`
 	Name         string `json:"name"`
@@ -1637,7 +1757,13 @@ type ChatsTrigger struct {
 	TimeZone     string `json:"time_zone,omitempty"`
 	Folder       string `json:"folder,omitempty"`
 	QuietSeconds int    `json:"quiet_seconds,omitempty"`
-	DailyCap     int    `json:"daily_cap"`
+	// Source, EventType and Matches say which events an event trigger takes.
+	// HookPath is the path of its hook; add the address of the server.
+	Source    string   `json:"source,omitempty"`
+	EventType string   `json:"event_type,omitempty"`
+	Matches   []string `json:"matches,omitempty"`
+	HookPath  string   `json:"hook_path,omitempty"`
+	DailyCap  int      `json:"daily_cap"`
 	// RunLimit is the longest one run may take, as a duration such as 30m;
 	// empty means the administrator's run limit. EffectiveRunLimit is what
 	// applies now: the least of RunLimit and the administrator's limit.
@@ -1679,6 +1805,30 @@ type ChatsTrigger struct {
 	Binding string `json:"binding,omitempty"`
 	// Delivery says where the answer of each run goes.
 	Delivery ChatsTriggerDelivery `json:"delivery"`
+	// Watch is the reminder rule of a watch; absent on any other trigger.
+	Watch *ChatsWatchRule `json:"watch,omitempty"`
+	// Setup are the choices of the start of an add-on event, by setup name.
+	Setup map[string]string `json:"setup,omitempty"`
+	// Conditions are the "Only when…" tests of an event trigger, and Fields
+	// the data its owner says a webhook call sends.
+	Conditions []ChatsCondition `json:"conditions,omitempty"`
+	Fields     []ChatsDataField `json:"fields,omitempty"`
+}
+
+// ChatsCondition is one test of "Only when…" on the object an event delivers:
+// path is a dot path, type the type of the field (text, number, yesno, time,
+// list, record; empty: from the value), op the operator (exists, not_exists,
+// is, is_not, contains, starts_with, matches, eq, ne, gt, ge, lt, le, is_yes,
+// is_no, before, after, within_last, within_next, empty, count). matches is an
+// RE2 pattern of at most 512 bytes.
+type ChatsCondition = fields.Condition
+
+// ChatsDataField is a field a webhook call sends. A missing required field
+// makes the call start nothing.
+type ChatsDataField struct {
+	Path     string `json:"path"`
+	Type     string `json:"type"`
+	Required bool   `json:"required,omitempty"`
 }
 
 // ChatsTriggerDelivery is where the answer of each run of a trigger goes.
@@ -1692,7 +1842,24 @@ type ChatsTriggerDelivery struct {
 	// ConnectionName is the name the owner gave the connection of the channel,
 	// for a trigger that was proposed in Studio and reports there.
 	ConnectionName string `json:"connection_name,omitempty"`
-	InThread       bool   `json:"in_thread,omitempty"`
+	// ChannelRef and ChatRef are the channel ID (target channel) or the chat
+	// (target origin), shortened: never a whole ID.
+	ChannelRef string `json:"channel_ref,omitempty"`
+	ChatRef    string `json:"chat_ref,omitempty"`
+	// ConnectionID, ConnectionKind, ConnectionKindTitle and ConnectionAddon
+	// say which connection the channel or chat belongs to and which service it
+	// is. ConnectionID is empty when the connection is gone.
+	ConnectionID        string `json:"connection_id,omitempty"`
+	ConnectionKind      string `json:"connection_kind,omitempty"`
+	ConnectionKindTitle string `json:"connection_kind_title,omitempty"`
+	ConnectionAddon     string `json:"connection_addon,omitempty"`
+	// State says whether the destination can receive a report now: ok, off
+	// (the connection is switched off), gone (deleted), unavailable (its
+	// add-on does not run or it cannot receive reports), no_channel (the
+	// channel is not listed and approved any more) or blocked (the owner does
+	// not let the connection write there). Empty for the inbox.
+	State    string `json:"state,omitempty"`
+	InThread bool   `json:"in_thread,omitempty"`
 	// Mode is when a run reports: always (the default), on_change (only when
 	// the answer differs from the run before) or on_problem (only when a run
 	// fails).
@@ -1735,6 +1902,9 @@ type ChatsTriggerChange struct {
 	CanUndo     bool             `json:"can_undo"`
 	UndoBlocked string           `json:"undo_blocked,omitempty"`
 	LastRun     *ChatsTriggerRun `json:"last_run,omitempty"`
+	// Reminder is set on a change of a reminder of a watch, which a chat
+	// proposed; before is then the watch.
+	Reminder *ChatsReminderChange `json:"reminder,omitempty"`
 }
 
 // ChatsTriggerPlan is what a run of a trigger does, as the model that proposed
@@ -1773,7 +1943,13 @@ type ChatsTriggerWrite struct {
 	TimeZone     string `json:"time_zone,omitempty"`
 	Folder       string `json:"folder,omitempty"`
 	QuietSeconds int    `json:"quiet_seconds,omitempty"`
-	DailyCap     int    `json:"daily_cap,omitempty"`
+	// Source, EventType and Matches are for an event trigger: the sender name
+	// (required; "webhook" takes any call to the hook), the event type (empty
+	// takes any), and up to 8 "field=value" matches on the JSON payload.
+	Source    string   `json:"source,omitempty"`
+	EventType string   `json:"event_type,omitempty"`
+	Matches   []string `json:"matches,omitempty"`
+	DailyCap  int      `json:"daily_cap,omitempty"`
 	// RunLimit is the longest one run may take, a duration from 1m to 24h such
 	// as 30m. Empty or 0 means the administrator's run limit, which is also
 	// the ceiling: a longer value is accepted and runs cut to it.
@@ -1792,10 +1968,137 @@ type ChatsTriggerWrite struct {
 	// EstimatedTokens is about how many tokens one run uses; 0 keeps the
 	// trigger's value.
 	EstimatedTokens int `json:"estimated_tokens,omitempty"`
+	// Clear names the fields that a replace empties, which an empty value
+	// would keep: reads, writes and widget of the plan, and min_gap_seconds.
+	Clear []string `json:"clear,omitempty" enums:"reads,writes,widget,min_gap_seconds"`
 	// Acts are the action classes that a run with nobody present may use
 	// (act.files, act.addons, act.addons:<id>, act.send, act.spend). Leave it
 	// out to keep the trigger's value; an empty list takes all of them away.
 	Acts []string `json:"acts,omitempty"`
+	// Delivery is where the runs report. Leave it out to keep where the
+	// trigger reports now (the Inbox for a new trigger); {"target": "inbox"}
+	// sends the reports back to the Inbox. It is refused on a proposal.
+	Delivery *ChatsTriggerDeliveryWrite `json:"delivery,omitempty"`
+	// Watch makes an event trigger of an add-on a watch. Left out on an
+	// update, a watch keeps its rule.
+	Watch *ChatsWatchRule `json:"watch,omitempty"`
+	// Conditions (at most 16) and Fields are for an event trigger. Left out
+	// on an update, the trigger keeps them; an empty list removes them.
+	Conditions []ChatsCondition `json:"conditions,omitempty"`
+	Fields     []ChatsDataField `json:"fields,omitempty"`
+	// Setup are the choices of a start of an add-on event, by the setup name
+	// the catalog gives (such as a connection or a folder). Left out on an
+	// update that keeps the event, the trigger keeps them.
+	Setup map[string]string `json:"setup,omitempty"`
+	// Secret is a secret from the sender, 16 to 255 printable characters, for
+	// a new event trigger. Left out, the server makes one. An update ignores
+	// it: use the secret route.
+	Secret string `json:"secret,omitempty"`
+}
+
+// ChatsTriggerDeliveryWrite is where the runs of a trigger report, as the owner
+// sets it. target is inbox, channel (connection and channel name one of your
+// connections and a channel you approved for it, see GET
+// /api/chats/triggers/destinations) or origin (the chat of a messaging app
+// that proposed the trigger; only for such a trigger, which also keeps its
+// connection: leave connection out). channel is the id or the label of the
+// channel. mode is always (the default), on_change or on_problem. The place
+// is checked only when it changes; a connection that is off, not yours, of a
+// service that cannot receive reports, not allowed to write in channels, or a
+// channel you did not approve is refused with 400.
+type ChatsTriggerDeliveryWrite struct {
+	Target     string `json:"target,omitempty" enums:"inbox,channel,origin"`
+	Connection string `json:"connection,omitempty"`
+	Channel    string `json:"channel,omitempty"`
+	Mode       string `json:"mode,omitempty" enums:"always,on_change,on_problem"`
+}
+
+// ChatsTriggerDestinations lists where a trigger can report: your connections,
+// with the channels you approved for each one that can receive a report now.
+// from_chat is set when the trigger asked about was proposed in a chat of a
+// messaging app: it can report to that chat (target origin), to a channel of
+// the same connection (the only one listed), or to the Inbox.
+// connectors_off is set when this server runs no connections: only the Inbox
+// is possible.
+type ChatsTriggerDestinations struct {
+	Connections   []ChatsTriggerDestination `json:"connections"`
+	FromChat      bool                      `json:"from_chat,omitempty"`
+	ConnectorsOff bool                      `json:"connectors_off,omitempty"`
+}
+
+// ChatsTriggerDestination is one of your connections as a place for reports.
+// channels is empty unless the connection can receive a report, you let it
+// write in channels and you approved a channel; reason then says why not:
+// off (you switched it off), addon_off (its add-on does not run), tool_only (a service that agents only
+// use as a tool), talkback_off (it may not write in channels) or no_channel.
+type ChatsTriggerDestination struct {
+	ID                string                           `json:"id"`
+	Kind              string                           `json:"kind"`
+	KindTitle         string                           `json:"kind_title,omitempty"`
+	Addon             string                           `json:"addon,omitempty"`
+	Name              string                           `json:"name"`
+	Enabled           bool                             `json:"enabled"`
+	CanReceiveReports bool                             `json:"can_receive_reports"`
+	TalkbackAllowed   bool                             `json:"talkback_allowed"`
+	Channels          []ChatsTriggerDestinationChannel `json:"channels"`
+	Reason            string                           `json:"reason,omitempty" enums:"off,addon_off,tool_only,talkback_off,no_channel"`
+}
+
+// ChatsTriggerDestinationChannel is a channel you approved. current marks the
+// channel the trigger asked about reports to now.
+type ChatsTriggerDestinationChannel struct {
+	ID      string `json:"id"`
+	Label   string `json:"label,omitempty"`
+	Current bool   `json:"current,omitempty"`
+}
+
+// ChatsTriggerCreated is the response of creating a trigger. Secret is set for
+// an event trigger and shown only here and in the response of a rotate: keep
+// it, because no other call returns it.
+type ChatsTriggerCreated struct {
+	ChatsTrigger
+	Secret string `json:"secret,omitempty"`
+}
+
+// ChatsTriggerSecret is the response of a rotate: the new secret of an event
+// trigger. The old one stops working at once.
+type ChatsTriggerSecret struct {
+	Secret string `json:"secret"`
+}
+
+// ChatsTriggerSecretWrite is the optional body of a rotate: a secret from the
+// sender to use instead of a new one.
+type ChatsTriggerSecretWrite struct {
+	Secret string `json:"secret,omitempty"`
+}
+
+// ChatsAutomation is one entry of the automations list: a trigger, with how it
+// starts (schedule, file, webhook, watch or event), what it does (ask an agent
+// or remind) and its status (on, paused, needs_attention).
+type ChatsAutomation struct {
+	ChatsTrigger
+	Start  string `json:"start" enums:"schedule,file,webhook,watch,event"`
+	Does   string `json:"does" enums:"ask,remind"`
+	Status string `json:"status" enums:"on,paused,needs_attention"`
+}
+
+// ChatsAutomationList is the response of the automations endpoint.
+type ChatsAutomationList struct {
+	Automations []ChatsAutomation `json:"automations"`
+	// ApprovalsOff says that an administrator turned the approvals of the
+	// automations off on this server: steps that would ask run without
+	// asking.
+	ApprovalsOff bool `json:"approvals_off"`
+}
+
+// ChatsTriggerSample is the state of a test request of a webhook: none,
+// waiting (the next call is kept and starts no run) or received, with the call
+// as the one object that conditions read.
+type ChatsTriggerSample struct {
+	State string          `json:"state" enums:"none,waiting,received"`
+	Until *time.Time      `json:"until,omitempty"`
+	At    *time.Time      `json:"at,omitempty"`
+	Data  json.RawMessage `json:"data,omitempty" swaggertype:"object"`
 }
 
 // ChatsTriggerList is the response of the trigger list endpoint.
@@ -2707,6 +3010,8 @@ type ChatsBrowserImport struct {
 
 // ChatsMCPConnector is an MCP server that you defined, for your chats. Its token,
 // headers and environment are never returned: the has_ fields say what is stored.
+// agents_only keeps it out of chats without an agent: only a saved agent that
+// names it uses its tools.
 type ChatsMCPConnector struct {
 	ID         string    `json:"id"`
 	Name       string    `json:"name"`
@@ -2718,23 +3023,31 @@ type ChatsMCPConnector struct {
 	HasHeaders bool      `json:"has_headers"`
 	HasEnv     bool      `json:"has_env"`
 	Enabled    bool      `json:"enabled"`
+	AgentsOnly bool      `json:"agents_only"`
 	Created    time.Time `json:"created"`
 	Updated    time.Time `json:"updated"`
+	// PluginInstall and PluginServer name the plugin install and the MCP
+	// server of a connector that a plugin owns. Such a connector is read
+	// only: a change answers 403. Absent for a connector you made.
+	PluginInstall string `json:"plugin_install,omitempty"`
+	PluginServer  string `json:"plugin_server,omitempty"`
 }
 
 // ChatsMCPConnectorWrite creates or replaces an MCP connector. token, headers and
 // env are write-only: left out they keep the stored value, and an empty value
-// clears it.
+// clears it. enabled and agents_only are replaced by every write: left out, they
+// are false.
 type ChatsMCPConnectorWrite struct {
-	Name      string             `json:"name"`
-	Transport string             `json:"transport"`
-	URL       string             `json:"url,omitempty"`
-	Command   string             `json:"command,omitempty"`
-	Args      []string           `json:"args,omitempty"`
-	Token     *string            `json:"token,omitempty"`
-	Headers   *map[string]string `json:"headers,omitempty"`
-	Env       *map[string]string `json:"env,omitempty"`
-	Enabled   bool               `json:"enabled"`
+	Name       string             `json:"name"`
+	Transport  string             `json:"transport"`
+	URL        string             `json:"url,omitempty"`
+	Command    string             `json:"command,omitempty"`
+	Args       []string           `json:"args,omitempty"`
+	Token      *string            `json:"token,omitempty"`
+	Headers    *map[string]string `json:"headers,omitempty"`
+	Env        *map[string]string `json:"env,omitempty"`
+	Enabled    bool               `json:"enabled"`
+	AgentsOnly bool               `json:"agents_only"`
 }
 
 // ChatsMCPConnectorList is the response of the MCP connector list endpoint.
@@ -2784,6 +3097,8 @@ type ChatsMCPConnectorSwitch struct {
 	Off    bool   `json:"off"`
 	Usable bool   `json:"usable"`
 	Reason string `json:"reason,omitempty"`
+	// PluginInstall is the plugin install that owns the connector.
+	PluginInstall string `json:"plugin_install,omitempty"`
 }
 
 // ChatsBuiltinGroup is a group of built-in tools of a chat, such as the web
@@ -2880,6 +3195,34 @@ type ChatsToolsPanel struct {
 	// Memory says whether memory works in this chat and, when it does not,
 	// which level turned it off and where to turn it on again.
 	Memory ChatsMemoryState `json:"memory"`
+	// ToolCap is present only when the server limits how many add-on tools a
+	// chat is offered and that limit left some out. Absent otherwise.
+	ToolCap *ChatsToolCap `json:"tool_cap,omitempty"`
+}
+
+// ChatsToolCap says that the limit on add-on tools left some tools out of
+// every chat. Switching add-ons off for one chat does not bring them back:
+// stop or disable add-ons you do not use, or ask an administrator.
+type ChatsToolCap struct {
+	// Limit is the most add-on tools one chat is offered.
+	Limit int `json:"limit" example:"64"`
+	// Offered is how many add-on tools are offered.
+	Offered int `json:"offered" example:"64"`
+	// Total is how many your add-ons declare: offered plus cut.
+	Total int `json:"total" example:"80"`
+	// Cut is how many tools were left out.
+	Cut int `json:"cut" example:"16"`
+	// Addons are the add-ons that lost tools, by ID.
+	Addons []ChatsToolCapAddon `json:"addons"`
+}
+
+// ChatsToolCapAddon is one add-on that lost tools to the limit.
+type ChatsToolCapAddon struct {
+	ID string `json:"id" example:"notes"`
+	// Title is what the add-on declares for people, or empty.
+	Title string `json:"title,omitempty" example:"Notes"`
+	// Cut is how many tools of the add-on were left out.
+	Cut int `json:"cut" example:"16"`
 }
 
 // ChatsMemoryState is whether memory works in one chat. The narrowest level
@@ -3165,12 +3508,14 @@ type ChatsWellKnownError struct {
 
 // ChatsEgressRule is one allow or deny rule of a chat's Sandbox network.
 type ChatsEgressRule struct {
-	Host  string    `json:"host"`
-	Port  int       `json:"port"`
-	Allow bool      `json:"allow"`
-	By    string    `json:"by,omitempty"`
-	Admin bool      `json:"admin,omitempty"`
-	At    time.Time `json:"at"`
+	Provider        string    `json:"provider,omitempty"`
+	DestinationDeny bool      `json:"destination_deny,omitempty"`
+	Host            string    `json:"host"`
+	Port            int       `json:"port"`
+	Allow           bool      `json:"allow"`
+	By              string    `json:"by,omitempty"`
+	Admin           bool      `json:"admin,omitempty"`
+	At              time.Time `json:"at"`
 	// AboveLimit says the ceiling no longer admits the host, so the rule
 	// does not apply until an administrator raises it.
 	AboveLimit bool `json:"above_limit,omitempty"`
@@ -3223,9 +3568,10 @@ type ChatsEgress struct {
 	// AllowedHosts is the administrator's always-allowed list (host or
 	// host:port), read only here: it applies when the effective preset is
 	// registries or all.
-	AllowedHosts []string          `json:"allowed_hosts"`
-	Rules        []ChatsEgressRule `json:"rules"`
-	Cards        []ChatsEgressCard `json:"cards"`
+	AllowedHosts        []string          `json:"allowed_hosts"`
+	AllowedDestinations []string          `json:"allowed_destinations,omitempty"`
+	Rules               []ChatsEgressRule `json:"rules"`
+	Cards               []ChatsEgressCard `json:"cards"`
 }
 
 // ChatsEgressNetwork is the network of the add-on that runs the commands, as
@@ -3356,6 +3702,8 @@ type ChatsSandboxProfile struct {
 	Allowed     bool                     `json:"allowed"`
 	State       ChatsSandboxProfileState `json:"state"`
 	HasPrevious bool                     `json:"has_previous,omitempty"`
+	// Custom is true for a profile an administrator added with its own image.
+	Custom bool `json:"custom,omitempty"`
 }
 
 // ChatsSandboxProfileView is the sandbox profile of a chat.
@@ -3400,4 +3748,66 @@ type ChatsSandboxProfilesAdmin struct {
 	Addon    string                `json:"addon,omitempty"`
 	Roles    []string              `json:"roles"`
 	Profiles []ChatsSandboxProfile `json:"profiles"`
+	// CustomSupported is true when the add-on takes custom profiles. They are
+	// the owner host setting sandbox_custom_profiles.
+	CustomSupported bool `json:"custom_supported"`
+}
+
+// ChatsIncognito is the incognito setting of the server as the chat page reads
+// it: Policy is allow or forbid, MaxLevel is memory-off or zero-retention.
+type ChatsIncognito struct {
+	Policy   string `json:"policy"`
+	MaxLevel string `json:"max_level"`
+}
+
+// ChatsReach says where the data of a chat can go.
+type ChatsReach struct {
+	// Level is local (the model runs on this server or its cluster and
+	// nothing on in the chat is known to send data outside), tools (the model
+	// is local, but tools that are on can send data to other services, or it
+	// is not known that they cannot) or remote (the model, or a model the
+	// request can be handed to, is served outside this server, or where it
+	// runs is not known). Remote wins over tools; nothing unknown is local.
+	Level string `json:"level" enums:"local,tools,remote" example:"tools"`
+	// Reasons are the facts behind the level, the ones that decide it first.
+	Reasons []ChatsReachReason `json:"reasons"`
+}
+
+// ChatsReachReason is one fact behind the level of a chat.
+type ChatsReachReason struct {
+	// Code says what the fact is: model_local, model_proxy, model_unknown,
+	// model_external, model_too_deep, model_tools, web, shell_host,
+	// shell_network, shell_rules, shell_unenforced, shell_offline, addon,
+	// mcp_server, mcp_connector, helper_model, client_tools, saved_agents,
+	// admin_tools, unknown_group or no_tools.
+	Code string `json:"code" example:"addon"`
+	// Level is the level this fact alone gives.
+	Level string `json:"level" enums:"local,tools,remote" example:"tools"`
+	// Subject is what the fact is about: a model, an add-on ID, a tool group,
+	// an MCP server or connector.
+	Subject string `json:"subject,omitempty" example:"ssh"`
+	// Title is the display name of an add-on or a connector (Subject is
+	// then its ID).
+	Title string `json:"title,omitempty" example:"SSH"`
+	// Detail is the backend of a model, or the network preset of the
+	// commands.
+	Detail string `json:"detail,omitempty" example:"llama-cpp"`
+	// Via says how a model was reached from the chat's model: alias,
+	// vision_alias, failover, router, router_fallback, router_classifier or
+	// pipeline. Empty for the chat's own model.
+	Via string `json:"via,omitempty"`
+	// Group is the tool group of a helper model: media or collections.
+	Group string `json:"group,omitempty"`
+	// Upstream is the host a proxy backend forwards to. Only administrators
+	// get it.
+	Upstream string `json:"upstream,omitempty" example:"api.example.com"`
+	// Count is the number of connections of an add-on, of hosts the chat
+	// allowed, of models a chain reaches or of remote models.
+	Count int `json:"count,omitempty" example:"1"`
+	// Unknown is true when the destination could not be established and the
+	// level is the cautious one.
+	Unknown bool `json:"unknown,omitempty"`
+	// Change says where the person can change it: model, tools, network,
+	// addon, connectors or settings. Empty when nowhere.
+	Change string `json:"change,omitempty" example:"addon"`
 }

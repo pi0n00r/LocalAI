@@ -38,6 +38,21 @@ export interface LauncherInfo {
   sandboxed: boolean
   /** Set when launcher.json could not be used at start and defaults were loaded. Never holds file content. */
   configNotice?: { status: 'recovered'; reason: string }
+  /** The application ID of an app that has one (the Android app). The desktop sends none. */
+  applicationId?: string
+  /** What this app can do. Missing (an older main process) means the desktop set. */
+  capabilities?: Capabilities
+}
+
+export interface Capabilities {
+  /** The app runs and manages a LocalAI server on this device. */
+  localServer: boolean
+  /** Servers can be added with an invite link. */
+  p2p: boolean
+  /** How the app updates itself. */
+  selfUpdate: 'electron' | 'apk' | 'none'
+  /** The platform can scan a QR code. */
+  qrScan: boolean
 }
 
 // ---- server install -------------------------------------------------------
@@ -141,6 +156,55 @@ export type LoginItemView =
   | { status: 'unavailable'; reason: 'not-appimage' | 'platform' }
   | { status: 'failed'; reason: string }
 
+// ---- registry credentials ---------------------------------------------------
+
+export type RegistryCredentialKind = 'basic' | 'bearer'
+
+/** One rule: which registry it applies to and how to sign in. The secret is not part of it. */
+export interface RegistryCredentialRule {
+  id: string
+  /** Host with an optional port and path, optional http(s):// in front. */
+  match: string
+  kind: RegistryCredentialKind
+  /** Basic only. */
+  username?: string
+}
+
+/** What the renderer sees: the rule and whether a secret is stored. Never the secret. */
+export type RegistryCredentialView = RegistryCredentialRule & { secretSet: boolean }
+
+/** The list the Settings screen shows. `userOverride`: the user set the credentials file themselves, so the rules are not used. */
+export interface RegistryCredentialsView {
+  rules: RegistryCredentialView[]
+  userOverride: boolean
+  restartRequired: boolean
+}
+
+/** What the renderer sends to save a rule. Without `id` it is a new rule; without `secret` an edit keeps the stored one. */
+export interface RegistryCredentialInput {
+  id?: string
+  match: string
+  kind: RegistryCredentialKind
+  username?: string
+  secret?: string
+}
+
+export type RegistryCredentialSaveResult = { ok: true; id: string; restartRequired: boolean } | { ok: false; reason: string }
+
+export interface RegistryCredentialRemoveResult {
+  restartRequired: boolean
+}
+
+/**
+ * Outcome of the Test action. Never carries the secret, a header or an answer
+ * body. `token`: the registry signs in through a separate token service, which
+ * the Test action does not contact, so it cannot tell.
+ */
+export interface RegistryCredentialTestResult {
+  result: 'ok' | 'unauthorized' | 'token' | 'unreachable' | 'tls' | 'other'
+  status?: number
+}
+
 // ---- secrets, network exposure, environment variables -----------------------
 
 /**
@@ -222,9 +286,46 @@ export interface EnvVarsView {
   storage: SecretStorageView
 }
 
-export type EnvVarFailReason = 'name-format' | 'name-length' | 'name-controlled' | 'value-length' | 'too-many'
+export type EnvVarFailReason = 'name-format' | 'name-length' | 'name-controlled' | 'name-has-setting' | 'value-length' | 'too-many'
 
 export type EnvVarResult = { ok: true; view: EnvVarsView } | { ok: false; reason: EnvVarFailReason }
+
+// ---- server settings --------------------------------------------------------
+
+/** Changes by flag: a form value, or null to go back to the server default. */
+export type ServerSettingsChanges = Record<string, string | null>
+
+export interface ServerSettingsView {
+  /** The saved values by flag, startup and runtime. Credentials are not here. */
+  values: Record<string, string>
+  /** The credentials that have a saved value. */
+  secretsSet: string[]
+  /** Options the screen cannot change: the system environment or a user variable sets them. No credential values. */
+  locked: Record<string, { by: 'system' | 'variable'; value?: string }>
+  running: boolean
+  restartRequired: boolean
+  runtimeUnreadable: boolean
+  /** The user turned runtime_settings.json off. */
+  runtimeDisabled: boolean
+  storage: SecretStorageView
+}
+
+export type SaveServerSettingsResult =
+  | { ok: true; view: ServerSettingsView; nextStart: boolean }
+  | { ok: false; reason: 'invalid' | 'locked' | 'needs' | 'server'; flag?: string }
+
+export interface CommandPreview {
+  /** What the launcher runs, credentials masked. */
+  launcher: string
+  /** The same with the runtime settings as flags, for a terminal. */
+  terminal: string
+  /** The runtime settings the server reads from its file, credentials masked. */
+  runtime: Record<string, unknown>
+  /** Names of the user's extra variables. */
+  variables: string[]
+  /** Variables of the system environment that set an option. */
+  system: string[]
+}
 
 // ---- sandbox --------------------------------------------------------------
 
@@ -425,7 +526,7 @@ export interface WebuiViewState {
   remote: RemoteStatusView | null
 }
 
-/** The remote server of the window does not answer (see main/remoteMonitor.ts). */
+/** The remote server of the window does not answer (see core/remoteMonitor.ts). */
 export interface RemoteStatusView {
   kind: 'unreachable'
   /** A short plain reason: "timed out", "refused", "name not found", "network", "not LocalAI", "certificate". */
@@ -471,6 +572,10 @@ export interface ServerRowView {
   status: ServerStatusName
   /** Milliseconds since the epoch of the last check, when there was one. */
   checkedAt?: number
+  /** Set for a server over P2P: the state of its forwarder. */
+  p2p?: TunnelStatusView
+  /** Set for a server over P2P: its peer ID, so an invite of a saved server is recognised. */
+  peer?: string
 }
 
 /** The switch to another server is under way (the calm "Opening X" card). */
@@ -510,6 +615,44 @@ export interface AddServerInput {
   makeDefault?: boolean
   /** "Save without testing" (Settings only). Otherwise the server is saved only after a passing test. */
   skipTest?: boolean
+}
+
+export interface AddServerByInviteInput {
+  /** An invite link: localai://pair?... */
+  link: string
+  /** Default: the name the server gives. */
+  name?: string
+  /** Connect through an open relay that the link names. */
+  allowOpenRelay?: boolean
+  makeDefault?: boolean
+}
+
+export type InviteFailReason =
+  | 'invite-invalid'
+  | 'invite-kind'
+  | 'invite-expired'
+  | 'open-relay'
+  | 'no-binary'
+  | 'pair-failed'
+  | 'needs-relay'
+
+export type AddServerByInviteResult =
+  /**
+   * `routesUpdated`: the invite names a server that is already saved. The
+   * code was not used (`phrase` is empty); the routes of the link replaced
+   * the saved ones. The invite stays pending until its owner cancels it.
+   */
+  | { ok: true; view: ServersView; id: string; phrase: string; opened: boolean; routesUpdated?: boolean }
+  | { ok: false; reason: InviteFailReason | ServerFailReason; detail?: string }
+
+/** The forwarder of a server over P2P. */
+export interface TunnelStatusView {
+  state: 'starting' | 'ready' | 'up' | 'down' | 'stopped' | 'failed'
+  /** direct, hole_punched or relayed. */
+  path?: string
+  error?: string
+  /** A stable error code: `needs_relay` when only a relay can reach the server. */
+  code?: string
 }
 
 export interface UpdateServerInput {
@@ -612,6 +755,7 @@ export interface LauncherApi {
   testServer(input: TestInput): Promise<TestOutcome>
   /** Saves a server; unless `skipTest`, only after a passing test. */
   addServer(input: AddServerInput): Promise<ServerChangeResult>
+  addServerByInvite(input: AddServerByInviteInput): Promise<AddServerByInviteResult>
   updateServer(input: UpdateServerInput): Promise<ServerChangeResult>
   /** Removes a saved server. Removing the default falls back to This computer and starts it. */
   removeServer(id: string): Promise<ServerChangeResult>
@@ -652,9 +796,17 @@ export interface LauncherApi {
   copyApiKey(format?: CopyKeyFormat): Promise<CopyKeyResult>
   /** Names only; values never leave the main process. */
   getEnvVars(): Promise<EnvVarsView>
+  getServerSettings(): Promise<ServerSettingsView>
+  saveServerSettings(changes: ServerSettingsChanges): Promise<SaveServerSettingsResult>
+  previewServerCommand(changes: ServerSettingsChanges): Promise<CommandPreview>
   setEnvVar(name: string, value: string): Promise<EnvVarResult>
   deleteEnvVar(name: string): Promise<EnvVarsView>
   getSecretStorageState(): Promise<SecretStorageView>
+  /** Rules and whether a secret is set; secrets never leave the main process. */
+  getRegistryCredentials(): Promise<RegistryCredentialsView>
+  saveRegistryCredential(input: RegistryCredentialInput): Promise<RegistryCredentialSaveResult>
+  removeRegistryCredential(id: string): Promise<RegistryCredentialRemoveResult>
+  testRegistryCredential(id: string): Promise<RegistryCredentialTestResult>
   /** Tells the main process the first React render happened (smoke test hook). */
   firstRender(shownState: string): void
 }

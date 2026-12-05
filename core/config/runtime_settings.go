@@ -33,6 +33,12 @@ type RuntimeSettings struct {
 	SizeAwareEviction        *bool   `json:"size_aware_eviction,omitempty"`         // Evict largest models first rather than least-recently-used (default: false)
 	LRUEvictionMaxRetries    *int    `json:"lru_eviction_max_retries,omitempty"`    // Maximum number of retries when waiting for busy models to become idle (default: 30)
 	LRUEvictionRetryInterval *string `json:"lru_eviction_retry_interval,omitempty"` // Interval between retries when waiting for busy models (e.g., 1s, 2s) (default: 1s)
+	ModelSwap                *bool   `json:"model_swap,omitempty"`                  // Unload a model to make room for another when the limit or memory is reached (default: true)
+	// DistributedMemoryEviction lets the distributed scheduler unload idle
+	// models on a node to make room for a model whose size estimate comes
+	// from its local weight file (default: false). A worker can override it
+	// for its own node.
+	DistributedMemoryEviction *bool `json:"distributed_memory_eviction,omitempty"`
 
 	// Performance settings
 	Threads                     *int `json:"threads,omitempty"`
@@ -40,6 +46,7 @@ type RuntimeSettings struct {
 	ArtifactDownloadConcurrency *int `json:"artifact_download_concurrency,omitempty"`
 
 	MaxConcurrentBackendOperations *int `json:"max_concurrent_backend_operations,omitempty"`
+	MaxConcurrentModelOperations   *int `json:"max_concurrent_model_operations,omitempty"`
 
 	VRAMBudget           *string `json:"vram_budget,omitempty"` // Cap VRAM for allocation ("80%" or "12GB"; "" = no cap)
 	F16                  *bool   `json:"f16,omitempty"`
@@ -54,10 +61,15 @@ type RuntimeSettings struct {
 	CSRF             *bool   `json:"csrf,omitempty"`
 	CORSAllowOrigins *string `json:"cors_allow_origins,omitempty"`
 
-	// P2P settings
-	P2PToken     *string `json:"p2p_token,omitempty"`
-	P2PNetworkID *string `json:"p2p_network_id,omitempty"`
-	Federated    *bool   `json:"federated,omitempty"`
+	// P2P layer. A change of any of them restarts the P2P host.
+	P2PMode           *string     `json:"p2p_mode,omitempty"`             // off, connect or share (default: off)
+	P2PPublicDHT      *bool       `json:"p2p_public_dht,omitempty"`       // use the public DHT for discovery and hole punching (default: true)
+	P2PBootstrapPeers *[]string   `json:"p2p_bootstrap_peers,omitempty"`  // bootstrap peers, multiaddrs with /p2p/ (default: the public ones)
+	P2PRelays         *[]P2PRelay `json:"p2p_relays,omitempty"`           // relays the server knows: {id, addr, label}
+	P2PRelayPaired    *bool       `json:"p2p_relay_paired,omitempty"`     // relay for paired devices (default: true)
+	P2PRelayMode      *string     `json:"p2p_relay_mode,omitempty"`       // when to relay: auto (while publicly reachable), on or off (default: auto)
+	P2PRelayRateLimit *int64      `json:"p2p_relay_rate_limit,omitempty"` // bytes per second per relayed circuit, 0 for none (default: 0)
+	P2PMDNS           *bool       `json:"p2p_mdns,omitempty"`             // discover peers on the local network (default: true)
 
 	// Gallery settings
 	Galleries                *[]Gallery `json:"galleries,omitempty"`
@@ -65,6 +77,16 @@ type RuntimeSettings struct {
 	AutoloadGalleries        *bool      `json:"autoload_galleries,omitempty"`
 	AutoloadBackendGalleries *bool      `json:"autoload_backend_galleries,omitempty"`
 	VRAMPersistentCache      *bool      `json:"vram_persistent_cache,omitempty"`
+
+	// Disk tier of the llama.cpp prompt cache (see PromptCacheConfig).
+	PromptCacheDisk                *bool   `json:"prompt_cache_disk,omitempty"`                   // keep long prompt caches on disk (default: true)
+	PromptCacheDiskMaxSizeMiB      *int    `json:"prompt_cache_disk_max_size_mib,omitempty"`      // cap of the disk tier, 0 = automatic (default: 0)
+	PromptCacheDiskTTL             *string `json:"prompt_cache_disk_ttl,omitempty"`               // time to live after the last use (default: 168h)
+	PromptCacheDiskUserQuotaMiB    *int    `json:"prompt_cache_disk_user_quota_mib,omitempty"`    // quota of one user, 0 = automatic, -1 = none (default: 0)
+	PromptCacheDiskMinTokens       *int    `json:"prompt_cache_disk_min_tokens,omitempty"`        // shortest prompt written to disk (default: 1024)
+	PromptCacheDiskShared          *bool   `json:"prompt_cache_disk_shared,omitempty"`            // one namespace for every user (default: false)
+	PromptCacheDiskLowFreeMiB      *int    `json:"prompt_cache_disk_low_free_mib,omitempty"`      // pause under this free space, 0 = max(15%, 10 GiB) (default: 0)
+	PromptCacheDiskCriticalFreeMiB *int    `json:"prompt_cache_disk_critical_free_mib,omitempty"` // disable under this free space, 0 = 5% (default: 0)
 
 	// API keys - No omitempty as we need to save empty arrays to clear keys
 	ApiKeys *[]string `json:"api_keys"`
@@ -108,10 +130,15 @@ type RuntimeSettings struct {
 	// The two built-in groups of LocalAI tools of the chats. Read at each turn.
 	ChatsLocalAIClient *bool   `json:"chats_localai_client,omitempty"` // offer the LocalAI client (inference) tools (default: true)
 	ChatsLocalAIAdmin  *bool   `json:"chats_localai_admin,omitempty"`  // offer the LocalAI admin tools to administrators (default: true)
-	ChatsToolSearch    *string `json:"chats_tool_search,omitempty"`    // load the large LocalAI tool groups on demand: auto, on or off (default: auto)
+	ChatsToolSearch    *string `json:"chats_tool_search,omitempty"`    // load the large LocalAI tool groups and the deferred add-on tools on demand: auto, on or off (default: auto)
+	// Incognito conversations of the web UI. Read at each request.
+	Incognito         *string `json:"incognito,omitempty"`           // allow or forbid incognito conversations (default: allow)
+	IncognitoMaxLevel *string `json:"incognito_max_level,omitempty"` // highest incognito level: memory-off or zero-retention (default: zero-retention)
 	// Jobs that an add-on starts for a paired client. Read when a job
 	// runs. By default such a job may only use tools that read.
 	ClientJobsAllowAllTools *bool `json:"client_jobs_allow_all_tools,omitempty"` // let jobs from a paired client use the write and act tools that the task's agent is set up with, no more (default: false)
+	// The approvals of the automations. Read before each step of a run.
+	AutomationsSkipApprovals *bool `json:"automations_skip_approvals,omitempty"` // run the steps whose approval is on without asking; each skip is logged in the run (default: false)
 	// The network of the commands the chats run in the Sandbox. Read at each
 	// check of the host proxy, so a change applies at once (a cached allow
 	// lives at most 30 seconds).
@@ -125,6 +152,9 @@ type RuntimeSettings struct {
 	// The step limit of the tool loop of one chat turn, 1 to 500 (default:
 	// 40). Read at each turn.
 	ChatsMaxIterations *int `json:"chats_max_iterations,omitempty"`
+	// The most add-on tools one chat is offered, 16 to 256 (default: 64).
+	// Read at each discovery, so a change applies at once.
+	ChatsAddonToolLimit *int `json:"chats_addon_tool_limit,omitempty"`
 	// The most turns the server starts by itself for one goal of a chat, 1 to
 	// 200 (default: 20), and the most model requests of one goal's turns, 1 to
 	// 10000 (default: 400). Read when a turn ends.
@@ -155,6 +185,16 @@ type RuntimeSettings struct {
 	// Name each chat's work folder in its prompt, so scripts, logs and drafts
 	// go there and not next to the user's files (default: true). Read at
 	// each turn.
+	// Plugins in the Claude Code plugin format: personal installs of
+	// text-only plugins (default: true), the models of the agent tiers
+	// haiku, sonnet and opus (default: none, the chat's model), the cap of
+	// one hook handler, 1 to 600 seconds (default: 60), and the cap of the
+	// files of one plugin, 1 MiB to 200 MiB (default: 20 MiB).
+	PluginsUserInstalls       *bool              `json:"plugins_user_installs,omitempty"`
+	PluginsModelTiers         *map[string]string `json:"plugins_model_tiers,omitempty"`
+	PluginsHookTimeoutSeconds *int               `json:"plugins_hook_timeout_seconds,omitempty"`
+	PluginsMaxBytes           *int64             `json:"plugins_max_bytes,omitempty"`
+
 	ChatsWorkFolder *bool `json:"chats_work_folder,omitempty"`
 	// Read the text of PDF and Office files in the chats' files so that
 	// search finds them by what they say (default: true), and the most text
@@ -204,6 +244,7 @@ type RuntimeSettings struct {
 	LogoFile           *string `json:"logo_file,omitempty"`
 	LogoHorizontalFile *string `json:"logo_horizontal_file,omitempty"`
 	FaviconFile        *string `json:"favicon_file,omitempty"`
+	DefaultLanguage    *string `json:"default_language,omitempty"`
 
 	// Cloud-proxy MITM listener. MITMCADir is intentionally NOT
 	// exposed at runtime — the CA dir is a startup-only path and

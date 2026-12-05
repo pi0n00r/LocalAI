@@ -26,7 +26,22 @@ const (
 	HostGrantsBlanket     = "blanket"
 	HostGrantsDeny        = "deny"
 	HostGrantsDenyPreview = "deny-preview"
+	// HostGrantsQueue records an approved install for the host's operation
+	// queue. It is a write of the administrator's own browser session, like
+	// HostGrantsInstall, and consumes the preview nonce at once.
+	HostGrantsQueue = "queue"
+	// HostGrantsRunQueued and HostGrantsDropQueued run and drop an install
+	// that HostGrantsQueue recorded. The host's queue calls them, not a
+	// person: they carry no approval of their own and can only act on the
+	// one a browser session recorded, for the same administrator.
+	HostGrantsRunQueued  = "run-queued"
+	HostGrantsDropQueued = "drop-queued"
 )
+
+// UnpinnedDigest is the digest of a preview whose index entry names no digest
+// (a mutable entry reviewed from the index hint). The approval is then bound
+// to the reviewed operations; see addons.HostApproval.
+const UnpinnedDigest = "unpinned"
 
 // CallHostGrants is the capability of an owner that serves the host grants
 // calls. A frontend asks for it before it forwards, so an older owner is
@@ -50,7 +65,7 @@ func (c HostGrantsCall) wireAction() string { return "hostgrants-" + c.Op }
 
 func (c HostGrantsCall) write() bool {
 	switch c.Op {
-	case HostGrantsInstall, HostGrantsEdit, HostGrantsRevoke, HostGrantsBlanket, HostGrantsDeny:
+	case HostGrantsInstall, HostGrantsEdit, HostGrantsRevoke, HostGrantsBlanket, HostGrantsDeny, HostGrantsQueue:
 		return true
 	}
 	return false
@@ -63,7 +78,8 @@ func (c HostGrantsCall) valid() bool {
 	switch c.Op {
 	case HostGrantsRead, HostGrantsPreview, HostGrantsDenyPreview:
 		return c.OperationID == ""
-	case HostGrantsInstall, HostGrantsEdit, HostGrantsRevoke, HostGrantsBlanket, HostGrantsDeny:
+	case HostGrantsInstall, HostGrantsEdit, HostGrantsRevoke, HostGrantsBlanket, HostGrantsDeny,
+		HostGrantsQueue, HostGrantsRunQueued, HostGrantsDropQueued:
 		return c.OperationID != "" && len(c.OperationID) <= 128
 	}
 	return false
@@ -87,15 +103,18 @@ const (
 	HostGrantsInvalidRequest    = "invalid_request"
 	HostGrantsNotFound          = "not_found"
 	HostGrantsConfirmation      = "confirmation_mismatch"
+	HostGrantsUnsigned          = addons.CauseUnsignedNotAcknowledged
 )
 
 // HostGrantsError is a refusal the owner decided. It travels in the reply
 // envelope with status 200, because typedError would map several of these
 // to other statuses than the routes answer.
 type HostGrantsError struct {
-	Type    string `json:"type"`
-	Message string `json:"message"`
-	Status  int    `json:"status"`
+	LockedReason string `json:"lockedReason,omitempty"`
+	Operation    string `json:"operation,omitempty"`
+	Type         string `json:"type"`
+	Message      string `json:"message"`
+	Status       int    `json:"status"`
 }
 
 func (e *HostGrantsError) Error() string { return e.Message }
@@ -191,20 +210,48 @@ type HostApproval struct {
 	Ops      []string
 	Revision uint64
 	Nonce    string
+	// These fields come from the owner's record of the
+	// preview, never from the request: see addons.HostApproval.
+	ReviewedSourceID, ReviewedSourceFingerprint, ReviewedSigner string
+	ReviewedOfficial                                            bool
+	SandboxDefaults                                             bool
+	AcknowledgeUnsigned                                         bool
+	FromIndex                                                   bool
+	Reviewed                                                    []string
+	Unpinned                                                    bool
 }
 
 // ReleaseAccess is what the verified, staged package of a release asks for.
 type ReleaseAccess struct {
+	SourceFingerprint       string
 	AddonID, Title, Version string
 	// Digest is the digest of the staged package.
 	Digest string
 	// Official is true only when the package comes from the built-in official
 	// library and its receipt shows the official signer.
-	Official           bool
+	Official bool
+	// Signer is the identity that signed the package, when its library is not
+	// official and pins one.
+	Signer             string
 	Required, Optional []string
+	// CredentialHosts are the registry hosts the package asks to set
+	// credentials for.
+	CredentialHosts []string
+	// AcknowledgeUnsignedRequired: see addons.HostAccessRelease.
+	AcknowledgeUnsignedRequired bool
+	// Package is the library identity of the staged package.
+	Package string `json:"-"`
+	// Key is its grant key.
+	Key string `json:"-"`
 	// Installed is true when the add-on is installed already, so the release
 	// would be an upgrade.
-	Installed bool
+	Installed       bool
+	InstallDefaults []string
+	// FromIndex says the answer is the index hint, with no download;
+	// Unpinned says the index names no digest. See addons.HostAccessRelease.
+	FromIndex, Unpinned bool
+	// SignedSourceID is the library a signed file names, empty otherwise.
+	SignedSourceID string `json:"-"`
 }
 
 // PendingUpgrade is a candidate release that waits for approval.
@@ -220,6 +267,10 @@ type InstalledAccess struct {
 	State string
 	// Identity is the trusted identity of the installed package.
 	Identity string
+	// Package is its library identity; see hostgrants.Context.Package.
+	Package string
+	// Key is its grant key; see hostgrants.Context.Key.
+	Key string
 	// Generation and OperationID name the installed generation and the
 	// lifecycle operation that completed it. A new UI entry of an add-on
 	// that has none takes them, so the entry counts at once.
@@ -251,6 +302,19 @@ type HostAccessManager interface {
 	SubmitWithApproval(ctx context.Context, actor contract.Actor, cmd addons.LifecycleCommand, approval HostApproval) (addons.OperationStatus, error)
 }
 
+// HostAccessQueue is what the owner service needs from the add-on manager for
+// the installs of the host's operation queue. A manager without it refuses
+// HostGrantsQueue as unavailable.
+type HostAccessQueue interface {
+	// AcceptWithApproval records the install with the approval for a later
+	// run. It changes no add-on.
+	AcceptWithApproval(ctx context.Context, actor contract.Actor, cmd addons.LifecycleCommand, approval HostApproval) (addons.OperationStatus, error)
+	// RunAccepted runs a recorded install; DropAccepted drops one that has not
+	// started.
+	RunAccepted(ctx context.Context, actor contract.Actor, operationID string) (addons.OperationStatus, error)
+	DropAccepted(ctx context.Context, actor contract.Actor, operationID string) (addons.OperationStatus, error)
+}
+
 // Wire shapes. Field names are the API of the routes.
 
 // HostGrantsPreviewRequest is the body of POST /api/addons/host-grants/preview.
@@ -266,6 +330,10 @@ type HostGrantsApprove struct {
 	Ops      []string `json:"ops"`
 	Revision uint64   `json:"revision"`
 	Nonce    string   `json:"nonce"`
+	// AcknowledgeUnsigned confirms trust in an unsigned package that asks
+	// for control of the instance. Without it such a package is refused with
+	// unsigned_not_acknowledged.
+	AcknowledgeUnsigned bool `json:"acknowledgeUnsigned,omitempty"`
 }
 
 // HostGrantsInstallRequest is the body of POST /api/addons/host-grants/install.
@@ -283,6 +351,29 @@ type HostGrantsInstallRequest struct {
 	// the installed one. Only a sourceId of local-file reads it.
 	Downgrade bool              `json:"downgrade,omitempty"`
 	Approve   HostGrantsApprove `json:"approve"`
+}
+
+// HostGrantsQueueRequest is one install of the body of
+// POST /api/addons/host-grants/queue: what HostGrantsInstallRequest carries
+// for an install or an upgrade. It only takes a release from a library, never
+// a local file.
+type HostGrantsQueueRequest struct {
+	OperationID string `json:"operationId"`
+	// Action is install (the default) or upgrade.
+	Action   string `json:"action,omitempty"`
+	SourceID string `json:"sourceId"`
+	AddonID  string `json:"addonId"`
+	Version  string `json:"version"`
+	// ExpectedDigest and CandidateDigest pin an upgrade; both or neither.
+	ExpectedDigest  string            `json:"expectedDigest,omitempty"`
+	CandidateDigest string            `json:"candidateDigest,omitempty"`
+	Approve         HostGrantsApprove `json:"approve"`
+}
+
+// HostGrantsQueuedRequest is the body of HostGrantsRunQueued and
+// HostGrantsDropQueued.
+type HostGrantsQueuedRequest struct {
+	OperationID string `json:"operationId"`
 }
 
 // HostGrantsEditRequest is the body of PUT /api/addons/host-grants/{addonId}.
@@ -346,8 +437,8 @@ type HostOpView struct {
 	At       string `json:"at,omitempty"`
 	By       string `json:"by,omitempty"`
 	Required bool   `json:"required,omitempty"`
-	// Hint is true in a preview when the operation was granted before an
-	// earlier uninstall, so the dialog may tick it. It grants nothing.
+	// Hint preselects a first-install default or a grant held before uninstall.
+	// It grants nothing; the administrator can untick the operation.
 	Hint bool `json:"hint,omitempty"`
 }
 
@@ -429,6 +520,7 @@ type HostGrantsPreviewView struct {
 	Version   string `json:"version"`
 	Installed bool   `json:"installed"`
 	Official  bool   `json:"official"`
+	Signer    string `json:"signer,omitempty"`
 	// Added are the operations this version asks for that the installed
 	// version did not. Empty on an install.
 	Added        []string           `json:"added"`
@@ -442,6 +534,16 @@ type HostGrantsPreviewView struct {
 	LockedReason string             `json:"lockedReason,omitempty"`
 	Blanket      HostBlanketPreview `json:"blanket"`
 	NonceExpiry  string             `json:"nonceExpiresAt"`
+	// FromIndex is true when the requested operations come from the library
+	// index, with no download. The install then holds the add-on, and asks
+	// again, when its verified manifest requests anything not listed here.
+	FromIndex bool `json:"fromIndex,omitempty"`
+	// CredentialHosts are the registry hosts an approval of credentials.set
+	// covers.
+	CredentialHosts []string `json:"credentialHosts,omitempty"`
+	// AcknowledgeUnsignedRequired is true when the approval of this unsigned
+	// package must carry acknowledgeUnsigned.
+	AcknowledgeUnsignedRequired bool `json:"acknowledgeUnsignedRequired,omitempty"`
 }
 
 // HostGrantsAddonResult is the response of an edit.

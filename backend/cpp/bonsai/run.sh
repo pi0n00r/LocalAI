@@ -12,9 +12,10 @@ grep -e "flags" /proc/cpuinfo | head -1
 
 BINARY=bonsai-fallback
 
-# x86/arm64 ship a single bonsai-cpu-all built with ggml CPU_ALL_VARIANTS: ggml's
-# backend registry dlopens the best libggml-cpu-*.so for this host, so no shell-side
-# probing. ROCm ships only bonsai-fallback, so fall back to it when cpu-all is absent.
+# Every image ships a single bonsai-cpu-all: ggml's backend registry dlopens the best
+# libggml-cpu-*.so for this host (the variants sit in lib/ next to the bundled ld.so), so
+# no shell-side probing. bonsai-fallback only exists in packages built before the variants
+# were shared between flavors.
 if [ -e "$CURDIR"/bonsai-cpu-all ]; then
 	BINARY=bonsai-cpu-all
 fi
@@ -23,6 +24,14 @@ if [ -n "$LLAMACPP_GRPC_SERVERS" ]; then
 	if [ -e "$CURDIR"/bonsai-grpc ]; then
 		BINARY=bonsai-grpc
 	fi
+fi
+
+# LLAMACPP_BINARY overrides the choice above: the name of a binary in this
+# directory to run instead. LocalAI workers set it to bonsai-rpc-server to start the
+# RPC server with the same library path, GPU environment and bundled loader
+# as the gRPC server. It must name a file next to this script.
+if [ -n "${LLAMACPP_BINARY:-}" ]; then
+	BINARY="$LLAMACPP_BINARY"
 fi
 
 # Newer ROCm releases split the TensileLibrary data per GPU architecture

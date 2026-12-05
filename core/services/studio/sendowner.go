@@ -92,6 +92,9 @@ func (c *Connectors) checkDestination(ctx context.Context, owner, agentID, conne
 	if !ok {
 		return connectors.Binding{}, connectors.Channel{}, fmt.Errorf("%q is not one of the person's connections%s", connection, c.validConnections(ctx, owner, agentID))
 	}
+	if err := c.destinationAccess(ctx, b); err != nil {
+		return b, connectors.Channel{}, err
+	}
 	switch {
 	case !c.canReceiveReports(ctx, b):
 		return b, connectors.Channel{}, fmt.Errorf("the connection %q (%s) cannot receive messages: it is a service that agents use as a tool%s", b.Name, b.Kind, c.validConnections(ctx, owner, agentID))
@@ -107,13 +110,16 @@ func (c *Connectors) checkDestination(ctx context.Context, owner, agentID, conne
 // ownerSend is one message to a channel of a connection of the owner.
 type ownerSend struct {
 	Owner, Agent, Connection, Channel, Thread, Text string
-	// Kind is SendStudio or SendLoopReport, for the audit.
+	// Kind is SendStudio, SendTriggerRun or SendLoopReport, for the audit.
 	Kind string
 	// Limit is the key of a rate limit to take once the destination passed; empty:
 	// none.
 	Limit string
 	// OnFail is called when a message that waited in the queue is not sent.
 	OnFail func(error)
+	// OnSent, when set, is called with the destination once the message was
+	// sent or queued, so the caller can say where it went.
+	OnSent func(b connectors.Binding, ch connectors.Channel, queued bool)
 }
 
 // errSendRate is the refusal of the per-chat limit.
@@ -146,6 +152,9 @@ func (c *Connectors) sendToOwner(ctx context.Context, o ownerSend) (queued bool,
 		err = errors.New("too many messages wait to be sent; try later")
 	case err != nil:
 		err = fmt.Errorf("the message was not sent: %w", err)
+	}
+	if err == nil && o.OnSent != nil {
+		o.OnSent(b, ch, queued)
 	}
 	return queued, err
 }

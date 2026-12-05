@@ -50,4 +50,25 @@ const (
 	// remotes at startup. It is held for one pass, not for the life of the
 	// frontend.
 	KeyRemotesRefresh int64 = 118
+	// KeyModelUpdateCheck elects the one frontend that checks the galleries
+	// for updates of the installed models and writes the model digest. It is
+	// held for one check.
+	KeyModelUpdateCheck int64 = 119
+	// 120 is reserved: it was the key of the removed change of carrier. Do not
+	// give it to another lock.
+
+	// KeyUpgradeRuns makes one frontend at a time start an upgrade run, so
+	// two frontends never start two runs at once. It is held for one
+	// admission, or for one removal of the finished runs beyond the
+	// retention (tried, never waited for). Each run is then held by its runner on a key of its own,
+	// KeyFromString("upgrade-run:" + id), for as long as it runs it.
+	KeyUpgradeRuns int64 = 121
+	// KeyPluginsRefresh elects the one frontend that refreshes the plugin
+	// marketplaces and then deletes the plugin packages that no install
+	// uses. It is held for one pass.
+	KeyPluginsRefresh int64 = 122
+	// KeyPromptCacheSync elects the one frontend that brings the workers up
+	// to date with the disk prompt cache: the settings, the purges they
+	// missed, and the pruning of the purge log. It is held for one pass.
+	KeyPromptCacheSync int64 = 123
 )

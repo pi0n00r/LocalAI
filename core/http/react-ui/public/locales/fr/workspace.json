@@ -45,7 +45,8 @@
     },
     "ui": {
       "title": "Apparence",
-      "lede": "L'apparence de LocalAI pour vous. Les changements s'affichent immédiatement ; Enregistrer les conserve."
+      "lede": "L'apparence de LocalAI pour vous. Les changements s'affichent immédiatement ; Enregistrer les conserve.",
+      "browserLede": "L'apparence de LocalAI dans ce navigateur. Un changement s'applique aussitôt et reste ici."
     },
     "shortcuts": {
       "title": "Raccourcis",
@@ -241,8 +242,25 @@
         }
       },
       "ui": {
-        "theme": {
+        "palette": {
           "label": "Thème",
+          "help": "Les couleurs de l'interface. Chaque thème a un mode sombre et un mode clair.",
+          "options": {
+            "localai": "LocalAI",
+            "graphite": "Graphite",
+            "paper": "Papier",
+            "black": "Noir",
+            "high-contrast": "Contraste élevé",
+            "terminal": "Terminal",
+            "dusk": "Crépuscule",
+            "neon": "Néon",
+            "nord": "Nord",
+            "dracula": "Dracula",
+            "solarized": "Solarized"
+          }
+        },
+        "theme": {
+          "label": "Mode",
           "help": "Système suit le réglage de votre appareil.",
           "options": {
             "dark": "Sombre",
@@ -300,7 +318,8 @@
         "none": "Aucun",
         "color": "Couleur",
         "gradient": "Dégradé",
-        "image": "Image"
+        "image": "Image",
+        "video": "Vidéo"
       },
       "color": "Couleur d'arrière-plan",
       "from": "De",
@@ -309,6 +328,11 @@
       "imagePath": "Chemin de l'image dans vos fichiers",
       "choose": "Choisir une image",
       "imageBad": "Utilisez le chemin d'un fichier png, jpg, webp, gif ou avif de vos fichiers, sans barre oblique au début et sans ..",
+      "videoPath": "Chemin de la vidéo dans vos fichiers",
+      "chooseVideo": "Choisir une vidéo",
+      "videoBad": "Utilisez le chemin d'un fichier mp4, webm ou mov de vos fichiers, sans barre oblique initiale et sans ..",
+      "posterPath": "Chemin d'une image fixe affichée avant la lecture de la vidéo (facultatif)",
+      "posterHint": "Pictures/poster.jpg (image fixe facultative)",
       "fit": "Ajustement",
       "fits": {
         "cover": "Remplir la page",
@@ -320,6 +344,7 @@
       "clear": "Retirer l'arrière-plan",
       "pickFailed": "Le dossier n'a pas pu être lu.",
       "pickEmpty": "Aucune image ni aucun dossier ici.",
+      "pickEmptyVideo": "Aucune vidéo ni aucun dossier ici.",
       "pickClose": "Fermer"
     },
     "nav": {
@@ -555,7 +580,7 @@
   },
   "discovery": {
     "ex": {
-      "title": "Faites de LocalAI le vôtre",
+      "title": "Faites de {{appName}} le vôtre",
       "lede": "Dites-le dans un chat. L’assistant l’enregistre, et vous pouvez le modifier ou l’annuler.",
       "hide": "Masquer",
       "hiddenToast": "Exemples masqués.",
@@ -657,8 +682,8 @@
       "new": "Notes sur les nouveautés",
       "newHint": "Une courte étiquette « Nouveau » dans la barre latérale la première fois que quelque chose apparaît.",
       "examples": "Exemples sur Home",
-      "examplesShown": "Les cartes « Faites de LocalAI le vôtre » s’affichent sur Home tant qu’il vous reste quelque chose à essayer.",
-      "examplesHidden": "Vous avez masqué les cartes « Faites de LocalAI le vôtre ».",
+      "examplesShown": "Les cartes « Faites de {{appName}} le vôtre » s’affichent sur Home tant qu’il vous reste quelque chose à essayer.",
+      "examplesHidden": "Vous avez masqué les cartes « Faites de {{appName}} le vôtre ».",
       "showExamples": "Afficher de nouveau les exemples",
       "examplesBack": "Les exemples sont de retour sur Home.",
       "dismissed": "Ce que l’assistant a appris",
@@ -676,7 +701,10 @@
     "trashCount_other": "{{count}} éléments dans la Corbeille"
   },
   "trash": {
-    "empty": "La corbeille est vide.",
+    "loadMore": "Charger plus",
+    "previewFailed": "Impossible de charger l’aperçu de la suppression.",
+    "empty": "Aucun élément à restaurer.",
+    "nothingToPurge": "Aucun élément à supprimer définitivement.",
     "restore": "Restaurer",
     "emptyAll": "Vider la corbeille",
     "purge": "Supprimer définitivement",
@@ -695,7 +723,8 @@
     "confirmOne": {
       "title": "Supprimer définitivement ?",
       "message": "{{path}} : cela supprime définitivement {{what}}, avec leurs versions précédentes. Cette action est irréversible."
-    }
+    },
+    "restoring": "Restauration en cours…"
   },
   "shared": {
     "adminTitle": "Dossiers partagés",
@@ -1273,5 +1302,6 @@
   },
   "projectMark": {
     "open": "Ouvrir le projet {{name}}"
-  }
+  },
+  "extracting": "Extraction en cours…"
 }

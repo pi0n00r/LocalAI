@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  initialSelection, toggleItem, selectAllItems, beginRun, summarize, failedIds, runSequential, canStart,
+  beginRun, summarize, failedIds, runSequential, canStart,
 } from '../../src/utils/bulkUpgrade.js'
 
 const items = [
@@ -10,14 +10,6 @@ const items = [
   { id: 'c', name: 'C', from: '1', to: '2', startable: true },
   { id: 'd', name: 'D', from: '1', to: '2', startable: true },
 ]
-
-test('bulk upgrade: only startable items are selected or selectable', () => {
-  assert.deepEqual([...initialSelection(items)], ['a', 'c', 'd'])
-  assert.deepEqual([...toggleItem(new Set(['a']), items, 'b')], ['a'], 'a blocked item never joins')
-  assert.deepEqual([...toggleItem(new Set(['a']), items, 'c')].sort(), ['a', 'c'])
-  assert.deepEqual([...toggleItem(new Set(['a', 'c']), items, 'a')], ['c'])
-  assert.deepEqual([...selectAllItems(items)], ['a', 'c', 'd'])
-})
 
 test('bulk upgrade: a run needs a selection and never starts twice', () => {
   assert.equal(beginRun(null, items, new Set()), null)
@@ -89,3 +81,4 @@ test('bulk upgrade: an item is upgrading, not done, until its runOne resolves', 
   assert.equal(end.status.a.phase, 'done')
   assert.equal(summarize(end).done, 1)
 })
+

@@ -8,6 +8,7 @@
     "subtitle": "Configurer les paramètres d'exécution de LocalAI",
     "saved": "Paramètres enregistrés",
     "saveFailed": "Échec de l'enregistrement : {{message}}",
+    "memoryConflict": "Les réglages de mémoire ont été modifiés ailleurs depuis le chargement de cette page. La page affiche maintenant les valeurs en vigueur. Appliquez à nouveau votre modification.",
     "loadFailed": "Échec du chargement des paramètres : {{message}}",
     "sections": {
       "branding": "Image de marque",
@@ -28,6 +29,8 @@
     },
     "loadFailedTitle": "Impossible de charger les paramètres.",
     "egress": {
+      "controlUnavailable": "La politique du serveur interdit ici l’accès au réseau aux commandes isolées. Un chat ne peut pas lever cette restriction.",
+      "publicAccess": "Avec un accès à Internet, les commandes peuvent envoyer des données vers des sites publics et en télécharger.",
       "title": "Réseau des commandes",
       "intro": "Les commandes exécutées en isolation n’atteignent le réseau que par un proxy qui consulte LocalAI pour chaque connexion. Réglez ci-dessous la limite, le préréglage d’un nouveau chat, les ports, les registres supplémentaires et la durée du journal ; chaque personne choisit le préréglage de chaque chat dans son menu Outils, dans la limite, et autorise un hôte bloqué sur une carte.",
       "serves": "Les commandes s’exécutent isolées dans le module {{name}}",
@@ -101,7 +104,8 @@
       "retry": "Réessayer la même opération",
       "policy": "Politique du propriétaire · révision {{revision}}",
       "apply": "Appliquer le réglage de mise à jour"
-    }
+    },
+    "memoryCluster": "S'applique à chaque nœud worker. Pour une autre valeur sur un nœud, utilisez la page Nœuds."
   },
   "traces": {
     "title": "Traces",
@@ -109,7 +113,206 @@
   },
   "users": {
     "title": "Utilisateurs",
-    "subtitle": "Gérer les utilisateurs enregistrés, les rôles et les invitations"
+    "subtitle": "Les personnes qui peuvent se connecter et ce que chacune peut utiliser.",
+    "invite": "Inviter quelqu'un",
+    "summary": {
+      "label": "Utilisateurs en un coup d'œil",
+      "total": "Utilisateurs",
+      "totalUnit": "au total",
+      "active": "Actifs",
+      "activeUnit": "peuvent se connecter",
+      "waiting": "En attente d'approbation",
+      "waitingUnit": "inscriptions",
+      "admins": "Administrateurs",
+      "adminsUnit": "sur {{count}}"
+    },
+    "filters": {
+      "label": "Filtrer les utilisateurs",
+      "all": "Tous",
+      "pending": "En attente",
+      "admins": "Administrateurs",
+      "disabled": "Désactivés",
+      "inactive": "Inactifs depuis 30 j+"
+    },
+    "popover": {
+      "signIn": "Méthode de connexion",
+      "access": "Accès",
+      "any": "Tous",
+      "custom": "Accès personnalisé"
+    },
+    "search": {
+      "label": "Rechercher par nom ou e-mail",
+      "placeholder": "Rechercher un nom ou un e-mail"
+    },
+    "sort": {
+      "label": "Trier",
+      "name": "Nom",
+      "role": "Rôle",
+      "status": "Statut",
+      "provider": "Connexion",
+      "lastActive": "Dernière activité",
+      "keys": "Clés API"
+    },
+    "refresh": "Actualiser les utilisateurs",
+    "loading": "Chargement des utilisateurs",
+    "region": "Utilisateurs",
+    "caption": "Utilisateurs avec rôle, accès, statut, dernière activité et clés API",
+    "columns": {
+      "user": "Utilisateur",
+      "role": "Rôle",
+      "access": "Accès",
+      "status": "Statut",
+      "lastActive": "Dernière activité",
+      "keys": "Clés",
+      "actions": "Actions"
+    },
+    "role": {
+      "admin": "admin",
+      "user": "utilisateur"
+    },
+    "state": {
+      "active": "Actif",
+      "pending": "En attente",
+      "disabled": "Désactivé"
+    },
+    "access": {
+      "all": "Accès complet",
+      "default": "Accès par défaut",
+      "models_one": "{{count}} modèle seulement",
+      "models_other": "{{count}} modèles seulement",
+      "more_one": "{{count}} fonctionnalité en plus",
+      "more_other": "{{count}} fonctionnalités en plus",
+      "fewer_one": "{{count}} fonctionnalité en moins",
+      "fewer_other": "{{count}} fonctionnalités en moins",
+      "limits_one": "{{count}} limite",
+      "limits_other": "{{count}} limites"
+    },
+    "noName": "(sans nom)",
+    "you": "vous",
+    "created": "Créé le {{date}}",
+    "never": "Jamais",
+    "approve": "Approuver l'utilisateur",
+    "approveShort": "Approuver",
+    "enable": "Activer",
+    "disable": "Désactiver l'utilisateur",
+    "disableFor": "Désactiver {{name}}",
+    "editAccessFor": "Modifier l'accès de {{name}}",
+    "actionsFor": "Actions pour {{name}}",
+    "showing": "{{shown}} sur {{total}} affichés.",
+    "cancel": "Annuler",
+    "undo": "Annuler l'action",
+    "dismiss": "Fermer",
+    "menu": {
+      "editAccess": "Modifier l'accès",
+      "makeAdmin": "Passer admin",
+      "makeUser": "Passer utilisateur",
+      "resetPassword": "Réinitialiser le mot de passe",
+      "delete": "Supprimer…"
+    },
+    "sheet": {
+      "account": "Compte",
+      "activity": "Activité",
+      "apiKeys": "Clés API",
+      "defaultOn": "Activé par défaut pour les utilisateurs",
+      "defaultOnHint": "Enregistré immédiatement. S'applique à chaque utilisateur dont l'accès ne définit pas cette fonction.",
+      "followsDefault": "Cet utilisateur suit la valeur par défaut.",
+      "explicit": "Défini pour cet utilisateur : un changement de la valeur par défaut ne s'applique pas.",
+      "useDefault": "Utiliser la valeur par défaut",
+      "useDefaultFor": "Utiliser la valeur par défaut pour {{feature}}",
+      "close": "Fermer",
+      "savedWarning": "Enregistré, mais tout n’a pas abouti",
+      "adminTitle": "Modules et modèles",
+      "adminNote": "Les administrateurs peuvent utiliser tous les modules et tous les modèles.",
+      "addons": {
+        "title": "Modules",
+        "access": "Accès aux modules",
+        "all": "Tous les modules",
+        "only": "Seulement ceux-ci",
+        "allHint": "Tous les modules installés, y compris ceux installés plus tard.",
+        "onlyHint": "Les nouveaux modules ne sont inclus que si vous les ajoutez.",
+        "empty": "Aucun module sélectionné. {{name}} ne peut utiliser aucun module.",
+        "add": "Ajouter un module",
+        "search": "Rechercher des modules",
+        "noMatch": "Aucun module correspondant",
+        "selected": "Modules sélectionnés",
+        "none": "Aucun module installé.",
+        "off": "Activez {{feature}} dans les fonctionnalités pour choisir lesquels.",
+        "unavailable": "Impossible de lire les modules installés. Votre choix actuel est conservé."
+      },
+      "models": {
+        "title": "Modèles",
+        "access": "Accès aux modèles",
+        "all": "Tous les modèles",
+        "only": "Seulement ceux-ci",
+        "allHint": "Tous les modèles installés, y compris ceux installés plus tard.",
+        "onlyHint": "Les nouveaux modèles ne sont inclus que si vous les ajoutez.",
+        "empty": "Aucun modèle sélectionné. {{name}} ne peut utiliser aucun modèle.",
+        "add": "Ajouter un modèle",
+        "search": "Rechercher des modèles",
+        "noMatch": "Aucun modèle correspondant",
+        "selected": "Modèles sélectionnés",
+        "none": "Aucun modèle installé."
+      },
+      "save": "Enregistrer l’accès",
+      "saving": "Enregistrement…",
+      "partial": "Seule une partie a été enregistrée. Enregistré : {{saved}}.",
+      "step": {
+        "features": "fonctionnalités",
+        "models": "modèles",
+        "addons": "modules",
+        "someLimits": "certaines limites"
+      },
+      "warnedNote": "Enregistrer à nouveau n’arrête pas ce travail.",
+      "savedStillWarned": "Accès enregistré. L’avertissement ci-dessus reste valable."
+    },
+    "empty": {
+      "title": "Aucun utilisateur pour l'instant",
+      "body": "Les personnes apparaissent ici lorsqu'elles s'inscrivent ou acceptent une invitation."
+    },
+    "noMatch": {
+      "title": "Aucun utilisateur correspondant",
+      "body": "Essayez une autre recherche ou un autre filtre.",
+      "clear": "Effacer les filtres"
+    },
+    "error": {
+      "title": "Impossible de charger les utilisateurs.",
+      "stale": "Impossible de joindre le serveur.",
+      "staleNote": "La liste ci-dessous date de {{when}}."
+    },
+    "toast": {
+      "approved": "{{name}} approuvé",
+      "disabled": "{{name}} désactivé",
+      "approveFailed": "Échec de l'approbation : {{message}}",
+      "disableFailed": "Échec de la désactivation : {{message}}",
+      "disabledUndo": "{{name}} désactivé. Annuler le réactive.",
+      "restored": "{{name}} est de nouveau actif",
+      "restoreFailed": "Échec de la restauration : {{message}}",
+      "roleChanged": "{{name}} est maintenant {{role}}",
+      "roleFailed": "Échec de la mise à jour du rôle : {{message}}",
+      "deleted": "Utilisateur supprimé",
+      "deleteFailed": "Échec de la suppression : {{message}}",
+      "passwordReset": "Mot de passe réinitialisé pour {{name}}",
+      "resetFailed": "Échec de la réinitialisation du mot de passe : {{message}}",
+      "defaultOn": "La fonction est maintenant activée par défaut pour les utilisateurs.",
+      "defaultOff": "La fonction est maintenant désactivée par défaut pour les utilisateurs.",
+      "defaultFailed": "Impossible de changer la valeur par défaut : {{message}}"
+    },
+    "reset": {
+      "title": "Réinitialiser le mot de passe",
+      "description": "Définissez un nouveau mot de passe pour {{name}}. Toutes les sessions existantes seront invalidées.",
+      "label": "Nouveau mot de passe",
+      "placeholder": "Nouveau mot de passe (12 caractères min.)",
+      "confirm": "Réinitialiser le mot de passe",
+      "busy": "Réinitialisation…",
+      "anyway": "Utiliser quand même ce mot de passe"
+    },
+    "delete": {
+      "title": "Supprimer l'utilisateur",
+      "description": "Ses sessions et ses clés API seront aussi supprimées. Cette action est irréversible.",
+      "type": "Saisissez <n>{{name}}</n> pour confirmer",
+      "confirm": "Supprimer",
+      "busy": "Suppression…"
+    }
   },
   "usage": {
     "title": "Utilisation",
@@ -137,10 +340,6 @@
       "createKey": "Créer votre première clé d'API",
       "truncatedWarning": "Affichage des 200 principales clés. Appliquez un filtre pour affiner."
     }
-  },
-  "explorer": {
-    "title": "Explorateur",
-    "subtitle": "Parcourir les fichiers et la configuration"
   },
   "settingsTools": {
     "intro": "Les chats ont quelques outils intégrés qu'un module peut remplacer. Quand le module est installé, en marche et activé pour un chat, le chat utilise l'outil du module, sous le même nom.",
@@ -214,5 +413,56 @@
       }
     },
     "addonSettings": "Paramètres de {{name}}"
+  },
+  "invites": {
+    "title": "Inviter quelqu'un",
+    "description": "Créez un lien qui permet à une personne de s'inscrire. Le lien reste valable jusqu'à son expiration.",
+    "close": "Fermer",
+    "lifetime": "Nouveau lien d'invitation valable",
+    "life": {
+      "24": "1 jour",
+      "168": "7 jours",
+      "720": "30 jours"
+    },
+    "generate": "Générer le lien d'invitation",
+    "created": "Lien d'invitation créé",
+    "createFailed": "Échec de la création de l'invitation : {{message}}",
+    "copiedToast": "URL d'invitation copiée dans le presse-papiers",
+    "copyFailed": "Échec de la copie de l'URL",
+    "copyUrl": "Copier l'URL d'invitation",
+    "copy": "Copier",
+    "revoked": "Invitation révoquée",
+    "revokeFailed": "Échec de la révocation de l'invitation : {{message}}",
+    "loading": "Chargement des invitations",
+    "loadFailed": "Impossible de charger les invitations.",
+    "region": "Invitations",
+    "caption": "Liens d'invitation avec leur créateur et leur utilisateur",
+    "empty": {
+      "title": "Aucun lien d'invitation.",
+      "body": "Générez-en un pour permettre à quelqu'un de s'inscrire."
+    },
+    "columns": {
+      "link": "Lien d'invitation",
+      "createdBy": "Créé par",
+      "usedBy": "Utilisé par",
+      "expires": "Expire le",
+      "actions": "Actions"
+    },
+    "state": {
+      "open": "Disponible",
+      "used": "Utilisé",
+      "expired": "Expiré"
+    },
+    "revoke": "Révoquer",
+    "revokeTitle": "Révoquer l'invitation",
+    "revokeDialog": {
+      "title": "Révoquer l'invitation",
+      "description": "Le lien cesse de fonctionner immédiatement. Les personnes déjà inscrites avec ce lien conservent leur compte.",
+      "body": "Révoquer le lien d'invitation qui commence par {{prefix}} ?"
+    }
+  },
+  "apiKeys": {
+    "title": "Clés API",
+    "subtitle": "Vos propres clés pour les programmes qui appellent ce serveur."
   }
 }

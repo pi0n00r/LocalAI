@@ -1,20 +1,18 @@
 import { Fragment, useState, useEffect, useRef } from 'react'
 import { NavLink, useNavigate, useLocation } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
-import BrandName from './BrandName'
 import ThemeToggle from './ThemeToggle'
 import LanguageSwitcher from './LanguageSwitcher'
 import { useAuth } from '../context/AuthContext'
-import { useBranding, DEFAULT_BRANDING } from '../contexts/BrandingContext'
-import { apiUrl } from '../utils/basePath'
 import { preloadRoute } from '../router'
 import { hubs, operateHub, hubEntryPath, hubOwnsPath } from './hub/hubConfig'
 import { topDestinations } from '../utils/destinations'
-import { primaryActive, primaryDestinations, visiblePrimary } from '../utils/navigationModel'
+import { primaryActive, primaryDestinations, visiblePrimary, sidebarGroups, SIDEBAR_BOTTOM_IDS } from '../utils/navigationModel'
 import { useNavigation } from '../context/NavigationContext'
 import { useOperations } from '../hooks/useOperations'
 import { useUpdates } from '../contexts/UpdatesContext'
 import Icon from './Icon'
+import AdminSidebar from './admin/AdminSidebar'
 import './sidebar.css'
 import { NavInboxEntry } from './inbox/InboxTriggers'
 import AppsPinnedLinks from './AppsPinnedLinks'
@@ -29,15 +27,18 @@ import { useNavConfig, useNavLinks } from '../hooks/useNavConfig'
 import { sections as navSections, entryLabel } from '../utils/nav'
 import { useUiString } from './wellknown/Identity'
 import WorkspaceSlot from './slots/WorkspaceSlot'
+import { NavMark, NavLegend } from './viewas/parts'
+import { useViewAs } from '../contexts/ViewAsContext'
+import { followsNav } from '../utils/viewAsRoutes'
 import { readSidebarCollapsed, writeSidebarCollapsed, readSidebarSections, writeSidebarSections } from '../utils/sidebarState'
 
 
-// The sidebar has two layouts. The primary layout shows Home, Files, Agents,
-// MCP connectors, Memory, Models and Add-ons (the entry for the add-ons
-// drawer), then the recent chats with New chat and All chats (SidebarChats).
-// Chats is not an entry: Home is where a chat starts. Pinned apps are listed
-// under Add-ons. Administration (the Operate
-// hub) is pinned at the bottom, above the account controls, not in a section.
+// The sidebar has two layouts. The primary layout shows New chat and Home,
+// then the Workspace and Build groups and the recent chats (SidebarChats), with
+// Models, Notifications and Administration (the Operate hub) pinned at the
+// bottom, above the footer row. Chats is not an entry: Home is where a chat
+// starts. Pinned apps are listed under Add-ons. A nav.json replaces the groups
+// with the user's own order.
 // With the legacy switch on (features.addon_navigation === false) it shows the
 // legacy entries of destinations.js, and Workspace. Operate is a single entry
 // that opens a hub whose tab bar lives in hub/hubConfig.js (shared with
@@ -57,6 +58,8 @@ function NavItem({ item, onClose, collapsed, active, badge, label: ownLabel }) {
   // before the synthetic click on mobile; mouseenter/focus cover desktop and
   // keyboard. The underlying import() is memoised so multiple triggers are free.
   const preload = () => preloadRoute(item.path)
+  // The marker of a page that follows "View as".
+  const { active: viewing } = useViewAs()
   return (
     <NavLink
       to={item.path}
@@ -72,6 +75,7 @@ function NavItem({ item, onClose, collapsed, active, badge, label: ownLabel }) {
     >
       <Icon name={item.icon} className="nav-icon" aria-hidden="true" />
       <span className="nav-label">{label}</span>
+      {viewing && followsNav(item.id) && <NavMark />}
       {badge}
     </NavLink>
   )
@@ -107,7 +111,6 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
   const { operations } = useOperations()
   const updates = useUpdates()
   const { builtin } = useNavigation()
-  const branding = useBranding()
   const navigate = useNavigate()
   const location = useLocation()
   const closeBtnRef = useRef(null)
@@ -199,6 +202,9 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
   }
   // The one-time "New" label of the Pages entry, kept in user.json.
   const pagesNew = useNewLabel('pages', { enabled: hasPages, visiting: location.pathname.startsWith('/app/pages') })
+  // On an Administration page the administrator's sidebar replaces this list.
+  // Ownership ignores the gates so the swap does not wait for /api/features.
+  const adminMode = isAdmin && hubOwnsPath(operateHub, location.pathname)
   const navAuth = { isAdmin, hasFeature, hasBuiltin, features, hasPages }
   const primary = visiblePrimary(primaryDestinations, navAuth)
   // nav.json: the order, names and hidden entries the user chose. With no file
@@ -214,6 +220,15 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
   // One badge, on the always-visible sidebar entry. The Operate tab bar only
   // exists while the user is on an Operate route, so badging a tab instead
   // would let the count disappear entirely.
+  const chatsInSidebar = !legacy && hasFeature('chats') && features.chats !== false
+  const newChatLabel = uiString('nav.newChat', t('newChat'))
+  const collapseLabel = collapsed ? t('expandSidebar') : t('collapseSidebar')
+  const collapseButton = (
+    <button type="button" className="sidebar-collapse-btn" onClick={toggleCollapse} title={collapseLabel} aria-label={collapseLabel}>
+      <Icon name={`chevron-${collapsed ? 'right' : 'left'}`} />
+    </button>
+  )
+
   const failedOps = operations.filter((op) => op.error).length
   const activeOps = operations.length
 
@@ -248,6 +263,24 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
     <span className="nav-badge">{activeOps}</span>
   ) : null
 
+  // One entry of the primary layout, as the default order and nav.json draw it.
+  const renderTop = (item, label) => (
+    <Fragment key={item.path}>
+      <NavItem
+        item={item} onClose={onClose} collapsed={collapsed}
+        label={entryLabel(item.path === '/app' ? 'home' : item.id, label, key => uiString(key, ''))}
+        active={legacy || item.path === '/app' ? undefined : item.pagesEntry ? pagesActive(location.pathname) : primaryActive(item, location.pathname)}
+        badge={item.pagesEntry && pagesNew && !collapsed ? <span className="nav-new" data-testid="nav-pages-new">{t('new')}</span> : undefined}
+      />
+      {/* The Apps group: the pinned apps in pin order, under the Apps entry. */}
+      {!legacy && item.addonsEntry && features.addons !== false && !collapsed && <AppsPinnedLinks onClose={onClose} />}
+      {/* Pinned pages, in pin order, under the Pages entry. */}
+      {item.pagesEntry && !collapsed && <PagesPinnedLinks pages={pages} onClose={onClose} />}
+    </Fragment>
+  )
+  // Without a nav.json, Models sits with Notifications and Administration.
+  const bottomEntries = legacy || navSectionList ? [] : topEntries.filter(i => SIDEBAR_BOTTOM_IDS.includes(i.id))
+
   return (
     <>
       {isOpen && <div className="sidebar-overlay" onClick={onClose} />}
@@ -257,21 +290,12 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
         className={`sidebar ${isOpen ? 'open' : ''} ${collapsed ? 'collapsed' : ''}`}
         aria-label={t('primaryNavigation')}
       >
-        {/* Logo */}
+        {adminMode ? (
+          <AdminSidebar auth={auth} collapsed={collapsed} onClose={onClose} closeBtnRef={closeBtnRef} collapseButton={collapseButton} />
+        ) : (
+          <>
         <div className="sidebar-header">
-          <a href="./" className="sidebar-logo-link">
-            {branding.logoHorizontalUrl === DEFAULT_BRANDING.logoHorizontalUrl ? (
-              <>
-                <img src={apiUrl(branding.logoUrl)} alt="" className="sidebar-logo-img sidebar-logo-img--tile" />
-                <span className="sidebar-wordmark"><BrandName /></span>
-              </>
-            ) : (
-              <img src={apiUrl(branding.logoHorizontalUrl)} alt={branding.instanceName} className="sidebar-logo-img" />
-            )}
-          </a>
-          <a href="./" className="sidebar-logo-icon" title={branding.instanceName}>
-            <img src={apiUrl(branding.logoUrl)} alt={branding.instanceName} className="sidebar-logo-icon-img" data-brand-default={branding.logoUrl === DEFAULT_BRANDING.logoUrl ? '' : undefined} />
-          </a>
+          {collapseButton}
           <button
             ref={closeBtnRef}
             className="sidebar-close-btn"
@@ -284,28 +308,39 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
 
         {/* Navigation */}
         <nav className="sidebar-nav">
+          {chatsInSidebar && (
+            <button
+              type="button" className="nav-item nav-item--link nav-new-chat" data-testid="sidebar-new-chat"
+              title={collapsed ? newChatLabel : undefined}
+              onClick={() => { navigate('/app'); onClose?.() }}
+            >
+              <Icon name="plus" className="nav-icon" aria-hidden="true" />
+              <span className="nav-label">{newChatLabel}</span>
+            </button>
+          )}
           {/* Top-level items */}
-          {/* One entry of the primary layout, as the default order and nav.json draw it. */}
           {(() => {
-            const renderTop = (item, label) => (
-              <Fragment key={item.path}>
-                <NavItem
-                  item={item} onClose={onClose} collapsed={collapsed}
-                  label={entryLabel(item.path === '/app' ? 'home' : item.id, label, key => uiString(key, ''))}
-                  active={legacy || item.path === '/app' ? undefined : item.pagesEntry ? pagesActive(location.pathname) : primaryActive(item, location.pathname)}
-                  badge={item.pagesEntry && pagesNew && !collapsed ? <span className="nav-new" data-testid="nav-pages-new">{t('new')}</span> : undefined}
-                />
-                {/* The Apps group: the pinned apps in pin order, under the Apps entry. */}
-                {!legacy && item.addonsEntry && features.addons !== false && !collapsed && <AppsPinnedLinks onClose={onClose} />}
-                {/* Pinned pages, in pin order, under the Pages entry. */}
-                {item.pagesEntry && !collapsed && <PagesPinnedLinks pages={pages} onClose={onClose} />}
-              </Fragment>
-            )
+            if (legacy) {
+              return <div className="sidebar-section">{visibleTopItems.map(item => renderTop(item))}</div>
+            }
             if (!navSectionList) {
+              const grouped = new Set([...sidebarGroups.flatMap(g => g.ids), ...SIDEBAR_BOTTOM_IDS])
               return (
-                <div className="sidebar-section">
-                  {(legacy ? visibleTopItems : topEntries).map(item => renderTop(item))}
-                </div>
+                <>
+                  <div className="sidebar-section">
+                    {topEntries.filter(i => !grouped.has(i.id)).map(item => renderTop(item))}
+                  </div>
+                  {sidebarGroups.map(group => {
+                    const entries = group.ids.map(id => topEntries.find(i => i.id === id)).filter(Boolean)
+                    if (entries.length === 0) return null
+                    return (
+                      <div key={group.id} className="sidebar-section" role="group" aria-label={t(group.labelKey)}>
+                        <div className="sidebar-section-title" aria-hidden="true">{t(group.labelKey)}</div>
+                        {entries.map(item => renderTop(item))}
+                      </div>
+                    )
+                  })}
+                </>
               )
             }
             const byId = new Map(topEntries.map(i => [i.id, i]))
@@ -327,10 +362,11 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
             ))
           })()}
 
-          {/* Recent chats, New chat and All chats. */}
-          {!legacy && hasFeature('chats') && features.chats !== false && (
+          {/* Recent chats and All chats. */}
+          {chatsInSidebar && (
             <SidebarChats onClose={onClose} collapsed={collapsed} />
           )}
+          {!collapsed && <NavLegend />}
 
           {/* Collapsible sections */}
           {(legacy ? sections : sections.filter(s => s.hubs)).map(section => {
@@ -370,6 +406,12 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
 
         </nav>
 
+        {bottomEntries.length > 0 && (
+          <nav className="sidebar-nav sidebar-nav--pinned sidebar-nav--bottom" aria-label={t('items.models')}>
+            {bottomEntries.map(item => renderTop(item))}
+          </nav>
+        )}
+
         {/* Notifications: pinned above Administration. It shows for an
             administrator and for anyone who has items (InboxContext). */}
         <NavInboxEntry collapsed={collapsed} onOpen={onClose} />
@@ -387,9 +429,12 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
           </nav>
         )}
 
+          </>
+        )}
+
         {/* The sidebarFooter slot of ui.json: page tiles and tool buttons.
             A collapsed sidebar has no room for them. */}
-        {!collapsed && <WorkspaceSlot name="sidebarFooter" />}
+        {!collapsed && !adminMode && <WorkspaceSlot name="sidebarFooter" />}
 
         {/* Footer */}
         <div className="sidebar-footer">
@@ -432,13 +477,6 @@ export default function Sidebar({ isOpen, onClose, features: featuresProp }) {
           )}
           <LanguageSwitcher />
           <ThemeToggle />
-          <button
-            className="sidebar-collapse-btn"
-            onClick={toggleCollapse}
-            title={collapsed ? t('expandSidebar') : t('collapseSidebar')}
-          >
-            <Icon name={`chevron-${collapsed ? 'right' : 'left'}`} />
-          </button>
         </div>
       </aside>
     </>

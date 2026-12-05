@@ -35,6 +35,10 @@ func UseConnectorTransportForTests(t studio.ConnectorTransport) (restore func())
 	return func() { connectorTransportForTests, connectorTransportWired = prev, false }
 }
 
+// bindingCapsMigrationForTests, when set, runs at the start of the binding
+// permissions migration, before it touches the store.
+var bindingCapsMigrationForTests func(context.Context)
+
 // connectorOptionsForTests changes the options of the connector manager of
 // applications built after UseConnectorOptionsForTests.
 var connectorOptionsForTests func(*studio.ConnectorOptions)
@@ -56,7 +60,7 @@ func UseConnectorOptionsForTests(f func(*studio.ConnectorOptions)) (restore func
 type connectorTransport struct{ a *Application }
 
 func (t connectorTransport) Kinds(ctx context.Context) ([]studio.ConnectorKind, error) {
-	g := t.a.addonGateway
+	g := t.a.addonDiscovery()
 	if g == nil {
 		if cfg := t.a.ApplicationConfig(); cfg != nil && !cfg.Addons.Enabled {
 			return []studio.ConnectorKind{}, nil
@@ -169,7 +173,12 @@ func (a *Application) startStudioConnectors(svc *studio.Service) {
 	// A token is checked with the platform when it is saved, so a typo is
 	// refused at once instead of switching the binding off later.
 	opts := studio.ConnectorOptions{Store: a.studioConnStore, Transport: tr, Poll: contract.MaxPollSeconds, VerifyToken: studio.VerifyTokenWithMe(tr), FileCeiling: a.studioConnectorFilesCeiling,
-		OAuthDescriptor: a.addonOAuthDescriptor, Shares: connectionShares{a}}
+		OAuthDescriptor: a.addonOAuthDescriptor, Shares: connectionShares{a}, Access: a.studioAddonAccess()}
+	if store, err := a.AddonDelegationsStore(); err == nil {
+		opts.AddonActions = store
+	} else {
+		xlog.Warn("Connectors: the actions of add-on messages are unavailable", "error", err)
+	}
 	if a.Distributed() != nil && a.authDB != nil {
 		opts.Lead = a.studioLeader(advisorylock.KeyChatsConnectors, "Connectors")
 	}
@@ -195,7 +204,13 @@ func (a *Application) startStudioConnectors(svc *studio.Service) {
 	if a.applicationConfig.SkipBindingCapsMigration {
 		xlog.Info("Connectors: the grant of the usual permissions to old bindings is skipped (LOCALAI_SKIP_BINDING_CAPS_MIGRATION)")
 	} else {
-		go a.migrateBindingCaps(a.backgroundContext(), tr)
+		ctx, cancel := context.WithCancel(a.backgroundContext())
+		done := make(chan struct{})
+		a.bindingCapsStop, a.bindingCapsDone = cancel, done
+		go func() {
+			defer close(done)
+			a.migrateBindingCaps(ctx, tr)
+		}()
 	}
 	if a.ownsAddonsOnly() {
 		// The manager stays: frontends get the stored bot credentials from it
@@ -238,6 +253,12 @@ const (
 // permissions, so it waits for them. With none (add-ons off, or none installed)
 // it does nothing and tries again at the next start.
 func (a *Application) migrateBindingCaps(ctx context.Context, tr studio.ConnectorTransport) {
+	if bindingCapsMigrationForTests != nil {
+		bindingCapsMigrationForTests(ctx)
+	}
+	if ctx.Err() != nil {
+		return // the application is shutting down: the next start runs it
+	}
 	// loops.wait needs no kind, so it goes first and does not wait for add-ons.
 	if _, err := studio.MigrateLoopsWait(ctx, a.studioConnStore, time.Now(), nil); err != nil {
 		xlog.Warn("Connectors: could not add loops.wait to old bindings; it is tried again at the next start", "error", err)

@@ -16,6 +16,8 @@ LocalAI supports fine-tuning LLMs directly through the API and Web UI. Fine-tuni
 |---------|--------|-------------|-----------------|---------------|
 | **trl** | LLM fine-tuning | No (CPU or GPU) | SFT, DPO, GRPO, RLOO, Reward, KTO, ORPO | LoRA, Full |
 
+The trl backend is built for CPU, NVIDIA (CUDA 12 and 13), Apple Silicon (Metal) and AMD (ROCm 10.1). LocalAI picks the build that matches the host. The ROCm build uses AMD's PyTorch for ROCm 10.1 and has been tested on gfx1151 (Strix Halo); 4-bit loading (`load_in_4bit`) needs bitsandbytes, which the ROCm build does not include.
+
 ## Availability
 
 The fine-tuning API and the training backends are part of LocalAI. The Fine-Tune page and the chat tools are in the `fine-tuning` add-on (see [Fine-tuning is an add-on](#fine-tuning-is-an-add-on)). With `--addons-enabled=false` every path under `/api/fine-tuning` answers `503`. When authentication is enabled, fine-tuning is a per-user feature (default OFF). Admins can enable it for specific users via the user management API.
@@ -118,7 +120,7 @@ curl -X POST http://localhost:8080/api/fine-tuning/jobs/{job_id}/export \
 | `max_seq_length` | Maximum sequence length | `512` |
 | `packing` | Enable sequence packing | `false` |
 | `trust_remote_code` | Trust remote code in model | `false` |
-| `load_in_4bit` | Enable 4-bit quantization (GPU only) | `false` |
+| `load_in_4bit` | Enable 4-bit quantization (CUDA GPU only; the ROCm build has no bitsandbytes, so a job with it fails there) | `false` |
 
 #### DPO-specific (training_method=dpo)
 
@@ -223,7 +225,7 @@ A user needs the fine-tuning permission. Without it, the page says the account c
 
 ### Fine-tuning is an add-on
 
-The Fine-Tune page is the `fine-tuning` add-on. It does not ship with LocalAI. An administrator installs it from **Find add-ons** with **Install and turn on**. Once it is on, it opens from My add-ons at `/app/addons/fine-tuning/jobs` and can be shown in the sidebar. 
+The Fine-Tune page is the `fine-tuning` add-on. It does not ship with LocalAI. An administrator installs it from **Find add-ons** with **Install**, then turns it on in My add-ons. Once it is on, it opens from My add-ons at `/app/addons/fine-tuning/jobs` and can be shown in the sidebar.
 
 Open the canonical add-on page from My add-ons. Historical standalone links are not registered.
 

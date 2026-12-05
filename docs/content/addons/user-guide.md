@@ -18,6 +18,7 @@ An add-on runs as the operating system user that runs LocalAI. Nothing confines 
 | Task | Who |
 |---|---|
 | Install, update, remove, change the library | An administrator. With authentication off, you are the administrator. |
+| Install a plugin that runs no code for yourself | A user who has the `plugins` feature (on by default), while personal installs are allowed. See [Plugins](#plugins). |
 | Use an installed add-on | A user who has the `addons` feature. It is off by default for new users on a server with accounts. The user then switches it on in a chat (see below). |
 | Connect your own account to a service, such as a mailbox | Each user, for their own account. An administrator approves the service client first. |
 
@@ -25,8 +26,9 @@ An add-on runs as the operating system user that runs LocalAI. Nothing confines 
 
 1. Sign in as an administrator and open **Add-ons**.
 2. Choose **Find add-ons**. The list is the library for this operating system and architecture. Which add-ons you see depends on your build (see [The library, sources and channels](#the-library-sources-and-channels)).
-3. Pick an add-on and choose **Install and turn on**.
-4. The dialog lists what the add-on may do on the host. Confirm it there.
+3. Pick an add-on and choose **Install**. To install several, tick **Add to queue** on each card, then choose **Review and queue**.
+4. The dialog lists what the add-on may do on the host. Accept it there. The add-on goes to the install queue, which downloads and installs it in the background and shows its progress.
+5. When the install ends, turn the add-on on in **My add-ons**. The install never turns it on.
 
 The install checks the package digest and the signature against the policy of the library before anything runs. The add-on then shows in **My add-ons**. Use **Show in sidebar** to pin it.
 
@@ -41,11 +43,13 @@ LocalAI registers one library, `official`, on the first start. Which index it re
 - A release build reads the index attached to that release. Its add-ons are fixed versions, built and signed with that release.
 - Any other build, such as a source build or a development build, reads the index on the master branch. Those add-ons are in the `development` channel, and they change over time.
 
-The **Sources** tab shows all libraries. An administrator can add another library, turn one off or remove it. When two libraries list the same add-on, a library that you added wins over a default. Two that you added conflict, and LocalAI refuses to install that add-on until you resolve it.
+The **Sources** tab shows all libraries. An administrator can add another library, turn one off or remove it. When two libraries list the same add-on, a library that you added wins over a default. Two that you added conflict, and LocalAI refuses to install that add-on until you resolve it. A library that a signed file added serves only the add-ons installed from its files; to browse it, remove it and add it again.
+
+A library that cannot be read does not hide the others. **Find add-ons** lists the add-ons of every library that loaded and shows a notice with the name and the reason of each library that failed. The **Sources** tab shows the same reason on the row of that library, and the time of its last good refresh. Fix the address or the credential, then choose **Refresh** on the row. The add-ons of a library that failed are not listed until it loads again.
 
 ## Install from a file
 
-Choose **Install from file** and pick a zip. Nothing signs a local file, so LocalAI cannot tell who made it. The dialog shows the checksum, the version and the permissions the add-on asks for, and the note "Local file, unsigned". You can check a file first with `local-ai addons inspect <file>`.
+Choose **Install from file** and pick a file. For a [signed bundle]({{% relref "/addons/install-and-update#install-a-signed-file" %}}), LocalAI checks the signature and the dialog shows the signer and the library address. Nothing signs an add-on zip, so LocalAI cannot tell who made it. The dialog shows the checksum, the version and the permissions the add-on asks for, and the note "Local file, unsigned". You can check a file first with `local-ai addons inspect <file>`. An unsigned file that asks for control of the instance or its download credentials also needs a separate tick, [described here]({{% relref "/addons/install-and-update#unsigned-files-that-ask-for-control" %}}).
 
 ## Use an add-on in a chat
 
@@ -55,9 +59,35 @@ An installed add-on isn't on in every chat. Switch it on in the **Tools** menu o
 
 Open the details of an add-on to see what it can do, its settings and its connections. An add-on that talks to a service, such as Gmail or Telegram, needs a connection. Each catalogue page says what its connection holds. For a service that uses an OAuth login, an administrator saves the client ID and secret once, and registers the redirect address with the service. Then each person signs in with their own account. The host keeps the tokens. The add-on never stores them.
 
+Some add-ons ask to act for you when you are not using them, for example to send you a message on one of your connections and read your answer, or to run a model for you. The details of such an add-on show **Your choices for this add-on**. Choose the connection and the model it may use, then **Save**. It sees only their names. Its model calls count against your usage and quota.
+
+An add-on can also ask to run one of your saved agents. Choose the agent, then tick the tools its runs may use: only those run, and a tool you add to the agent later stays off until you tick it. Tools that only read start ticked; a tool marked as one that may write or act stays off until you tick it. If a tool you allowed changes, or the agent is allowed to do more than when you chose, the section says so and the runs keep only what you confirmed until you save again. If the agent changes while the page is open, **Save** stores nothing and asks you to review the tools again. The chats of these runs show under **Add-on** in the chats that you did not start, with the name of the add-on and a link to its details. The agent runs as you, with its own model and instructions, and treats what the add-on sends as data, not as your instructions. Its runs show in the agent's run history, where you can stop them. If you delete the agent, the add-on's runs are refused. **Stop** takes everything back at once. An add-on that asks for nothing does not show the section.
+
+## First-run setup by an add-on
+
+An add-on can hold the setup page of a server, for example to ask for a key.
+The install dialog lists the access it needs for that. Until the add-on says the
+setup is done, an administrator who opens the home page lands on its page
+instead of the first-run screen, and so does the administrator who has just
+approved its install or upgrade and has stayed on that page. This happens once for each browser session of a
+tab. Choose **Skip for now** to leave it until that session ends. If the add-on does not run, the home page says so and
+everything else works as usual. See
+[Setup page]({{% relref "/addons/contract-reference/host-operations#setup-page" %}}).
+
 ## Update and remove
 
 When a newer version is in the library, the row shows **Update**. An upgrade starts the new version, and if it does not become ready, the old one starts again. To remove an add-on, open the menu of its row and choose **Remove**. Removing an add-on keeps its data.
+
+## Plugins
+
+The **Plugins** tab of the Add-ons page lists plugins in the Claude Code plugin format: skills, slash commands and connections to remote MCP servers that a plugin bundles. They are not add-ons and run nothing on the server.
+
+1. Open **Add-ons**, then **Plugins**. **Browse** shows the plugins of the marketplaces your administrator added; the curated `localai` marketplace is there by default.
+2. Choose **Install** on a plugin. LocalAI fetches it and shows a review: "Community plugin, not signed", the commit, what it adds, and the hosts it connects to. Confirm to install it for yourself. A plugin that runs code is installed by an administrator, for everyone.
+3. The install runs in the background. The tab tells you when it shows under **Installed**, and your notifications say how it ended.
+4. In a chat, the plugin's skills are in the **Skills** menu under **Plugin: `<name>`**, its commands are in the `/` menu as `/<name>:<command>`, and its connectors have one switch in the **Tools** menu. Switch a plugin off for one chat there.
+
+A plugin installed for everyone starts off for you: turn it on under **Installed**. When an update adds code, the plugin stays off until you choose **Turn on again**. See [Plugins]({{% relref "/features/plugins" %}}) for the details.
 
 ## Troubleshooting
 
@@ -66,6 +96,7 @@ When a newer version is in the library, the row shows **Update**. An upgrade sta
 | A strip at the top says an add-on failed to start | Choose **Set up** or open **Details**. The reason is there. Other add-ons keep running. |
 | "This add-on needs a newer LocalAI" | The add-on needs a feature that your version does not have. Update LocalAI. |
 | Install from file is refused with `locked_by_deployment` | Sign-in is off or the grants are locked. Turn on sign-in, or set `--addon-host-ui-grants-without-auth` knowingly. |
+| A notice says a library could not be read | The reason is on its row in the **Sources** tab. Check the address and the credential, then choose **Refresh**. The other libraries keep working. |
 | No add-ons in the list | Check that the official library is on, that `--addons-enabled` is not false, and that the server can reach the network. |
 
 For the full specification, see the [contract reference]({{% relref "/addons/contract-reference" %}}).
