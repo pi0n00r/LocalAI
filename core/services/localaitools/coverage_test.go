@@ -37,18 +37,24 @@ var toolToHTTPRoute = map[string]string{
 	ToolListKnownBackends:         "GET /backends/known",
 	ToolListBackendLibraryUpdates: "GET /backends/library/updates",
 	ToolBackendUpdates:            "GET /backends/updates (action list), POST /backends/updates/check (action check)",
+	ToolModelUpdates:              "GET /api/models/updates (action list), POST /api/models/updates/check (action check)",
+	ToolUpgradeRunStatus:          "GET /api/updates/runs/:id (id), GET /api/updates/runs (no id)",
 	ToolSystemInfo:                "GET /version + GET /system (composed)",
 	ToolListNodes:                 "GET /api/nodes",
 	ToolListScheduling:            "GET /api/nodes/scheduling",
 	ToolGetScheduling:             "GET /api/nodes/scheduling/:model",
 	ToolVRAMEstimate:              "POST /api/models/vram-estimate",
+	ToolParseEngineCommand:        "POST /api/engines/:engine/parse-command",
+	ToolPreviewEngineCommand:      "POST /api/engines/:engine/command-preview",
 	ToolGetBranding:               "GET /api/branding",
 	ToolGetUsageStats:             "GET /api/usage (or /api/usage/all when all=true)",
 	ToolGetPIIEvents:              "GET /api/pii/events",
 	ToolGetMiddlewareStatus:       "GET /api/middleware/status",
 	ToolGetRouterDecisions:        "GET /api/router/decisions",
 	ToolGetRouterCorpusStats:      "GET /api/router/:name/corpus/stats",
+	ToolGetPromptCache:            "GET /api/prompt-cache",
 	ToolListAliases:               "GET /api/aliases",
+	ToolListUserAddons:            "GET /api/auth/admin/users + GET /api/auth/admin/features",
 	ToolListSharedFolders:         "GET /api/chats/admin/shared-folders",
 	ToolListSharedFolderEvents:    "GET /api/chats/admin/shared-folders/events",
 	ToolListChatTools:             "GET /api/chats/admin/tools",
@@ -56,9 +62,23 @@ var toolToHTTPRoute = map[string]string{
 	ToolGetChatEgress:             "GET /api/chats/admin/egress",
 	ToolListEgressEvents:          "GET /api/chats/admin/egress/events",
 	ToolListFailoverChains:        "GET /api/failover",
+	ToolGetCarrierWeights:         "GET /api/cluster/settings (carrier_weights)",
+	ToolGetP2PStatus:              "GET /api/p2p/status",
+	ToolListP2PDevices:            "GET /api/p2p/devices",
+	ToolListP2PInvites:            "GET /api/p2p/invites",
+	ToolListP2PRelays:             "GET /api/p2p/relays",
+	ToolListFederation:            "GET /api/federation",
+	ToolListP2PSplitWorkers:       "GET /api/p2p/split-workers",
+	ToolGetP2PRelayLimits:         "GET /api/p2p/relays/:id/limits",
+	ToolGetP2PUserPairing:         "GET /api/p2p/user-pairing",
+	ToolPlugins: "GET /api/plugins/marketplaces (list_marketplaces), POST /api/plugins/marketplaces (add_marketplace), POST /api/plugins/marketplaces/:id/refresh (refresh_marketplace), " +
+		"GET /api/plugins/catalog (browse), GET /api/plugins/installs (list_installed, check_updates without id), " +
+		"POST /api/plugins/inspect + POST /api/plugins/installs (install, a plugin that runs no code), POST /api/plugins/installs/:id/update/preview (check_updates with id), " +
+		"PUT /api/plugins/installs/:id/me (enable, disable), DELETE /api/plugins/installs/:id (remove)",
 
 	// Mutating tools.
 	ToolInstallModel:             "POST /models/apply",
+	ToolSetUserAddons:            "PUT /api/auth/admin/users/:id/addons",
 	ToolImportModelURI:           "POST /models/import-uri",
 	ToolDeleteModel:              "POST /models/delete/:name",
 	ToolEditModelConfig:          "PATCH /api/models/config-json/:name",
@@ -68,12 +88,16 @@ var toolToHTTPRoute = map[string]string{
 	ToolInstallBackend:           "POST /backends/apply",
 	ToolInstallLibraryBackend:    "POST /backends/library/install",
 	ToolUpgradeBackend:           "POST /backends/upgrade/:name",
+	ToolUpgradeModel:             "POST /api/models/upgrade/:name (upgrade, config_only), POST /api/models/:name/upgrade/retry (retry), POST /api/models/:name/remove-old (remove_old), PUT /api/models/:name/hold (hold, unhold), POST /api/models/:name/adopt (adopt)",
+	ToolUpgradeRunStart:          "POST /api/updates/runs",
+	ToolUpgradeRunCancel:         "POST /api/updates/runs/:id/cancel (no key), POST /api/updates/runs/:id/items/:key/cancel (key)",
 	ToolToggleModelState:         "PUT /models/toggle-state/:name/:action",
 	ToolToggleModelPinned:        "PUT /models/toggle-pinned/:name/:action",
 	ToolSetBranding:              "POST /api/settings (instance_name, instance_tagline)",
 	ToolSetAlias:                 "PATCH /api/models/config-json/:name (swap) or POST /models/import (create)",
 	ToolSeedRouterCorpus:         "POST /api/router/:name/corpus",
 	ToolClearRouterCorpus:        "DELETE /api/router/:name/corpus",
+	ToolClearPromptCache:         "POST /api/prompt-cache/clear",
 	ToolCreateSharedFolder:       "POST /api/chats/admin/shared-folders",
 	ToolRenameSharedFolder:       "PATCH /api/chats/admin/shared-folders/:id",
 	ToolDeleteSharedFolder:       "DELETE /api/chats/admin/shared-folders/:id",
@@ -81,10 +105,22 @@ var toolToHTTPRoute = map[string]string{
 	ToolSetSharedFolderMember:    "PUT /api/chats/admin/shared-folders/:id/members/:principal",
 	ToolRemoveSharedFolderMember: "DELETE /api/chats/admin/shared-folders/:id/members/:principal",
 	ToolSetNodeVRAMBudget:        "PUT /api/nodes/:id/vram-budget",
+	ToolSetNodeLimits:            "PUT /api/nodes/:id/limits (values), DELETE /api/nodes/:id/limits (reset)",
+	ToolSetModelMemoryPolicy:     "POST /api/settings (max_active_backends, model_swap, size_aware_eviction, force_eviction_when_busy, lru_eviction_*, watchdog_idle_*, memory_reclaimer_*, vram_budget)",
 	ToolSetScheduling:            "POST /api/nodes/scheduling",
 	ToolDeleteScheduling:         "DELETE /api/nodes/scheduling/:model",
 	ToolPinFailoverTarget:        "POST /api/failover/:chain/pin",
 	ToolUnpinFailoverTarget:      "DELETE /api/failover/:chain/pin",
+	ToolRevokeP2PDevice:          "DELETE /api/p2p/devices/:id",
+	ToolCancelP2PInvite:          "DELETE /api/p2p/invites/:id",
+	ToolManageFederationGroup:    "POST /api/federation/groups (action create), PATCH /api/federation/groups/:name (action update), DELETE /api/federation/groups/:name (action delete), POST /api/federation/groups/:name/drain (actions drain, undrain)",
+	ToolSetP2PSplitSlowPath:      "PATCH /api/p2p/split-workers/:id",
+	ToolSetP2PSplitNode:          "PATCH /api/p2p/split-workers/:id (node_id)",
+	ToolSetNodeSplitServer:       "PUT /api/nodes/:id/split-server",
+	ToolDrainNode:                "POST /api/nodes/:id/drain (action drain), POST /api/nodes/:id/resume (action resume)",
+	ToolSetP2PRelayLimits:        "PUT /api/p2p/relays/:id/limits",
+	ToolSetP2PUserPairing:        "PUT /api/p2p/user-pairing",
+	ToolSetCarrierWeights:        "PUT /api/cluster/settings (carrier_weights)",
 	// chats_egress_allow_private is deliberately not a tool (uiOnly): see
 	// adminRoutesWithoutTool.
 	ToolSetChatEgressCeiling: "POST /api/settings (chats_egress_ceiling)",
@@ -116,18 +152,44 @@ func init() {
 // must not be wrapped by a tool too (the spec below checks it); to add a tool
 // for one, move it to toolToHTTPRoute.
 var adminRoutesWithoutTool = map[string]string{
+	// Upgrade runs: the assistant starts, reads and cancels runs of backends
+	// and models. The preview is the Updates page's list (backend_updates and
+	// model_updates give the same facts), and retry and dismiss are clicks on
+	// a finished run there; add-on items need the browser session anyway.
+	"POST /api/updates/runs/preview":   "backend_updates and model_updates give the assistant the same list",
+	"POST /api/updates/runs/:id/retry": "a retry may include add-on items, which need the administrator's own browser session",
+	"DELETE /api/updates/runs/:id":     "hiding a finished run is a click on the Updates page",
 	// Remotes hold the address and API key of another server. The
 	// key is write-only and credential handling for a remote does
 	// not belong in the always-sent assistant tool budget: a person manages
 	// them on the Remotes page or over REST.
 	"POST /api/remotes/test":        "credential handling for a remote does not belong in the always-sent assistant tool budget",
-	"POST /api/remotes":             "credential handling for a remote does not belong in the always-sent assistant tool budget",
+	"POST /api/remotes":             "credential handling for a remote (an API key or a one-time invite link) does not belong in the always-sent assistant tool budget",
 	"GET /api/remotes":              "credential handling for a remote does not belong in the always-sent assistant tool budget",
 	"GET /api/remotes/:id":          "credential handling for a remote does not belong in the always-sent assistant tool budget",
 	"PATCH /api/remotes/:id":        "credential handling for a remote does not belong in the always-sent assistant tool budget",
 	"DELETE /api/remotes/:id":       "credential handling for a remote does not belong in the always-sent assistant tool budget",
 	"POST /api/remotes/:id/refresh": "credential handling for a remote does not belong in the always-sent assistant tool budget",
 	"POST /api/remotes/:id/adopt":   "credential handling for a remote does not belong in the always-sent assistant tool budget",
+	// A join token is a credential shown once: a person mints it on the Nodes
+	// page and passes it on, like a P2P invite. It must not pass through a chat.
+	"POST /api/cluster/join-tokens":       "the token is a credential shown once: a person mints it and passes it on",
+	"GET /api/cluster/join-tokens":        "the list of join tokens is read on the Nodes page; minting stays a person's act",
+	"DELETE /api/cluster/join-tokens/:id": "revoking a join token is done on the Nodes page next to the list",
+	// P2P: an invite link and a relay claim code are credentials that must
+	// not pass through a chat; a new identity unpairs every device; the
+	// relay admin and the mode are set on the Swarm, P2P page.
+	"POST /api/p2p/invites":              "the link is a credential shown once: a person mints it and passes it on",
+	"PATCH /api/p2p/devices/:id":         "a label edited in the device list",
+	"POST /api/p2p/relays":               "adding a relay may carry its claim code, a credential",
+	"DELETE /api/p2p/relays/:id":         "relay admin on the Swarm, P2P page",
+	"POST /api/p2p/relays/:id/check":     "a diagnostic button: it checks one relay and changes nothing",
+	"POST /api/p2p/relays/:id/sync":      "relay admin on the Swarm, P2P page; the server syncs relays by itself",
+	"POST /api/p2p/relays/:id/claim":     "takes the relay's claim code, a credential that must not pass through a chat",
+	"POST /api/p2p/identity/regenerate":  "unpairs every device and remote at once: a person's act, with a typed confirmation",
+	"POST /api/settings (p2p_mode)":      "turns on accepting paired devices: a person's choice on the Swarm, P2P page",
+	"POST /api/settings (p2p_relays...)": "the P2P discovery and relay settings: set on the Swarm, P2P page",
+	"GET /api/federation/groups/:name":   "list_federation returns every group with the same fields",
 	// The administrator's oversight of other users' saved agents, triggers
 	// and connectors. Each acts on another person's private automation
 	// (disable or delete it). It stays a deliberate click on the
@@ -139,6 +201,10 @@ var adminRoutesWithoutTool = map[string]string{
 	"GET /api/chats/admin/triggers/:id/runs":       "the runs of another user's trigger: read on the admin page only",
 	"POST /api/chats/admin/triggers/:id/disable":   "stops another user's trigger: a person's act on the admin page",
 	"DELETE /api/chats/admin/triggers/:id":         "deletes another user's trigger: a person's act on the admin page",
+	"GET /api/chats/admin/workflows":               "oversight of other users' workflows: a person's act on the admin page",
+	"GET /api/chats/admin/workflows/:id/runs":      "the runs of another user's workflow: read on the admin page only",
+	"POST /api/chats/admin/workflows/:id/disable":  "stops another user's workflow: a person's act on the admin page",
+	"DELETE /api/chats/admin/workflows/:id":        "deletes another user's workflow: a person's act on the admin page",
 	"GET /api/chats/admin/connectors":              "oversight of other users' connectors: a person's act on the admin page",
 	"POST /api/chats/admin/connectors/:id/disable": "stops another user's connector: a person's act on the admin page",
 	"DELETE /api/chats/admin/connectors/:id":       "deletes another user's connector: a person's act on the admin page",
@@ -153,6 +219,20 @@ var adminRoutesWithoutTool = map[string]string{
 	// needs to read or change it.
 	"GET /api/models/search/sources": "the sources and the enabled set of the person: read in the search panel; search_models uses the enabled set",
 	"PUT /api/models/search/sources": "the enabled set is a personal choice made in the search panel, not something a model changes",
+	// Plugins: the install of a plugin that runs code and a rollback need
+	// the administrator's own browser session (the request carries
+	// X-LocalAI-Confirm), as the add-on host grants do. An update is a review
+	// of the files that change: the assistant reads the preview with
+	// check_updates and points to the Plugins tab, where a person reads the
+	// file list and the diffs. An update whose code changed also needs the
+	// browser session.
+	"POST /api/plugins/installs (a plugin that runs code)": "needs the administrator's browser session",
+	"POST /api/plugins/installs/:id/update":                "an update is the review of the files that change, done on the Plugins tab; an update whose code changed also needs the administrator's browser session",
+	"POST /api/plugins/installs/:id/rollback":              "needs the administrator's browser session",
+	"PUT /api/plugins/marketplaces/:id":                    "changing the ref or the switch of a marketplace is done on the Plugins tab; remove and add cover the assistant's needs",
+	"DELETE /api/plugins/marketplaces/:id":                 "removing a marketplace is a person's act on the Plugins tab, next to the installs that came from it",
+	"PUT /api/plugins/installs/:id/me (reenable)":          "turning on an install that gained code accepts that code in the person's chats: a person's act on the Plugins tab",
+	"PUT /api/plugins/installs/:id/me (config)":            "plugin settings are a form on the Plugins tab",
 	// A diagnostic button of Settings > Tools, not a setting to manage.
 	"POST /api/chats/admin/web/test": "a diagnostic button: it runs one search and changes nothing",
 	// Settings of the chats that change what commands may do on this machine
@@ -176,6 +256,7 @@ var adminRoutesWithoutTool = map[string]string{
 	// Settings of every user's chats. A chat about the instance has no need
 	// to change them, and the first one is a limit a model must not raise
 	// for itself. A person sets them in Settings.
+	"POST /api/settings (chats_addon_tool_limit)":     "the most add-on tools every chat is offered, which costs model context: a model must not raise its own limit; set in Settings > Tools",
 	"POST /api/settings (chats_max_iterations)":       "the step limit of every chat turn: a model must not raise its own limit; set in Settings > Tools",
 	"POST /api/settings (chats_loop_*)":               "the limits of the loops and waits of every chat (interval, runs, counts, daily runs and daily script checks): a model must not raise the limits of its own loops; set in Settings > Tools",
 	"POST /api/settings (chats_work_folder)":          "where every chat keeps its helper files: set in Settings > Tools",
@@ -184,10 +265,12 @@ var adminRoutesWithoutTool = map[string]string{
 	"POST /api/settings (chats_extract_max_bytes)":    "a limit of the Files page Extract action that protects the server: a model must not raise it; set in Settings > Tools",
 	"POST /api/settings (chats_extract_max_entries)":  "a limit of the Files page Extract action that protects the server: a model must not raise it; set in Settings > Tools",
 	"POST /api/settings (chats_extract_7z_rar)":       "turns on parsers of untrusted 7z and RAR files inside the server: a person's choice in Settings > Tools",
+	"POST /api/settings (automations_skip_approvals)": "turns off the approvals that guard what automations send and delete: a model must not turn off its own check; set in Settings > Tools",
 	"POST /api/settings (chats_saved_agents)":         "lets every chat start the user's saved agents: set in Settings > Tools",
 	"POST /api/settings (chats_suggestions)":          "the default of each user's own choice of assistant offers: set in Settings > Agents",
 	"POST /api/settings (chats_vision_model)":         "the helper model of describe_image: set in Settings > Agents, with the model picker",
 	"POST /api/settings (chats_transcription_model)":  "the helper model of transcribe_audio: set in Settings > Agents, with the model picker",
+	"GET /api/nodes/:id/limits":                       "the effective limits of a node: set_node_limits returns them after a change; read on the Nodes page",
 }
 
 // allKnownTools is the union of expectedFullCatalog (defined in

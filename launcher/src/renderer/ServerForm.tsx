@@ -7,6 +7,7 @@ import { Button, Icon } from '@localai/ui-kit'
 import type { ServerRowView, TestResultView } from '../shared/types'
 import { useBridge } from './bridge'
 import { Dialog } from './Dialog'
+import { InviteForm } from './InviteForm'
 import { S } from './strings'
 import { addressHint, addressUsable, suggestName, testCard } from './serversUi'
 
@@ -23,7 +24,20 @@ export interface ServerFormProps {
   onCancel: () => void
   /** The sheet's Remove… button (edit only). */
   onRemove?: () => void
+  /** The app can pair over P2P: offers "Have an invite link?". Default true. */
+  p2p?: boolean
+  /** Open on the invite form with this link filled in (a link from outside). */
+  initialInvite?: string
+  /** Scans an invite QR code (see InviteForm). */
+  onScan?: () => Promise<string | undefined>
+  /** A fixed clock for the invite countdown (tests). */
+  now?: number
+  /** The app has no local server (the Android app): a certificate card explains private CAs. Default false. */
+  client?: boolean
 }
+
+/** The certificate problems that a private CA installed on the phone fixes. */
+const CA_FIXES = new Set(['self-signed', 'untrusted'])
 
 const hostOf = (text: string) => {
   try {
@@ -43,6 +57,7 @@ export function ServerForm(p: ServerFormProps) {
   const [error, setError] = useState<string>()
   const [details, setDetails] = useState(false)
   const [confirmDiscard, setConfirmDiscard] = useState(false)
+  const [byInvite, setByInvite] = useState(p.initialInvite !== undefined)
   const token = useRef(0)
 
   const hint = addressHint(address, p.servers, p.editing?.id)
@@ -108,6 +123,7 @@ export function ServerForm(p: ServerFormProps) {
         <input
           id={addrId}
           className="dk-input dk-input--mono"
+          inputMode="url"
           value={address}
           placeholder={S.servers.addressPlaceholder}
           spellCheck={false}
@@ -201,6 +217,15 @@ export function ServerForm(p: ServerFormProps) {
             <strong>{card.title}</strong>
             <p className="lnr-result__p">{card.body}</p>
             {card.next && <p className="lnr-result__p"><strong>{S.testResult.next}</strong> {card.next}</p>}
+            {/* Only the Android bridge has the CA help, and the hint names the Android settings. */}
+            {p.client && b.openCertificateHelp && phase.result.status === 'tls' && CA_FIXES.has(phase.result.reason) && (
+              <p className="lnr-result__p" data-testid="ca-hint">
+                {S.androidSettings.caHint}{' '}
+                <button type="button" className="lnr-link" onClick={() => void b.openCertificateHelp?.().catch(() => undefined)}>
+                  {S.androidSettings.caHelp}
+                </button>
+              </p>
+            )}
             {phase.result.status === 'ok' && <p className="lnr-result__p dk-muted">{S.testResult.testedNow}</p>}
             <div className="lnr-row lnr-row--tight lnr-result__actions">
               {card.actions.includes('edit') && (
@@ -217,6 +242,41 @@ export function ServerForm(p: ServerFormProps) {
       )}
     </>
   )
+
+  const inviteSwitch = !p.editing && p.p2p !== false && (
+    <button type="button" className="lnr-link" onClick={() => setByInvite(true)} data-testid="use-invite">{S.invite.useInvite}</button>
+  )
+  const invite = (
+    <InviteForm
+      makeDefault={p.makeDefault}
+      initialLink={p.initialInvite}
+      onScan={p.onScan}
+      now={p.now}
+      servers={p.servers}
+      onDone={p.onDone}
+      onCancel={p.onCancel}
+      onUseAddress={() => setByInvite(false)}
+    />
+  )
+
+  if (byInvite && p.variant === 'page') {
+    return (
+      <div className="lnr-form lnr-form--page">
+        <button type="button" className="lnr-backlink" onClick={p.onCancel}>
+          <Icon name="arrow-left" /> <span>{S.servers.back}</span>
+        </button>
+        <h1 className="lnr-h">{S.invite.title}</h1>
+        <section className="dk-card lnr-card lnr-form__card" aria-label={S.invite.title}>{invite}</section>
+      </div>
+    )
+  }
+  if (byInvite) {
+    return (
+      <Dialog title={S.invite.title} titleId={`${ids}-invite`} onClose={p.onCancel} className="lnr-dialog--form" testId="invite-sheet">
+        {invite}
+      </Dialog>
+    )
+  }
 
   const primaryLabel = p.variant === 'page' ? S.servers.connect : S.servers.save
   const actions = (
@@ -238,6 +298,7 @@ export function ServerForm(p: ServerFormProps) {
         <h1 className="lnr-h">{S.servers.connectTitle}</h1>
         <p className="lnr-sub">{S.servers.connectSub}</p>
         <section className="dk-card lnr-card lnr-form__card" aria-label={S.servers.connectTitle}>{fields}</section>
+        {inviteSwitch}
         <div className="lnr-row lnr-form__foot">
           <p className="lnr-form__lock lnr-grow"><Icon name="lock" /> <span>{S.servers.noSecret}</span></p>
           {actions}
@@ -251,6 +312,7 @@ export function ServerForm(p: ServerFormProps) {
     <>
       <Dialog title={p.editing ? S.servers.editTitle : S.servers.addTitle} titleId={titleId} onClose={close} initialFocus={`#${nameId}`} className="lnr-dialog--form" testId="server-sheet">
         <div className="lnr-form">{fields}</div>
+        {inviteSwitch}
         {p.editing?.isDefault && (
           <p className="lnr-form__default"><span className="lnr-badge lnr-badge--accent">{S.servers.isDefault}</span> <span>{S.servers.defaultNote}</span></p>
         )}

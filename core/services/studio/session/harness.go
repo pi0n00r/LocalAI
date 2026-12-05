@@ -94,4 +94,15 @@ type Tool struct {
 	// can tell that the built-in serves in its place. The harness does not
 	// read it.
 	StandInFor []string
+	// Deferrable is set on a tool of an add-on that the add-on marked deferred:
+	// the chat may serve it through the tool search (see
+	// studio.deferrableAddonTools). The harness does not read it.
+	Deferrable bool
+	// Source names who serves the tool when a name alone does not say it:
+	// "mcp:<model>:<servers>:<config digest>" for the MCP servers of a model,
+	// "connector:<id>/<tool>" for a connector. Empty for the tools of the host
+	// and of add-ons, whose name or Provider says it. A run of an add-on
+	// keeps a tool only while its source is the one the person allowed. The
+	// harness does not read it.
+	Source string
 }

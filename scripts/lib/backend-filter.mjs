@@ -90,6 +90,11 @@ export function inferBackendPath(item) {
     // via a thin wrapper Makefile. Changes to either dir should retrigger it.
     return `backend/cpp/bonsai/`;
   }
+  if (item.dockerfile.endsWith("olala")) {
+    // olala is a llama.cpp fork that reuses backend/cpp/llama-cpp sources
+    // via a thin wrapper Makefile. Changes to either dir should retrigger it.
+    return `backend/cpp/olala/`;
+  }
   if (item.dockerfile.endsWith("privacy-filter")) {
     return `backend/cpp/privacy-filter/`;
   }
@@ -181,7 +186,7 @@ export function backendChanged(backend, pathPrefix, changedFiles) {
 
   // Fork backends reuse backend/cpp/llama-cpp sources via thin wrappers;
   // changes to either directory must retrigger their pipelines.
-  return (backend === "turboquant" || backend === "bonsai") &&
+  return (backend === "turboquant" || backend === "bonsai" || backend === "olala") &&
     changedFiles.some(file => file.startsWith("backend/cpp/llama-cpp/"));
 }
 
@@ -479,6 +484,18 @@ export const SHARED_BUILD_INPUTS = [
     darwin: never,
   },
   {
+    // NCCL for llama.cpp's tensor split. backend/Dockerfile.llama-cpp
+    // bind-mounts the installer and backend/cpp/llama-cpp/package.sh runs the
+    // check; no other image uses either. Without this rule the check script
+    // would fall to the scripts/build/ catch-all and rebuild every backend.
+    matches: file =>
+      file === ".docker/install-nccl.sh" ||
+      file === "scripts/build/check-nccl-bundle.sh",
+    linux: item => dockerfilePath(item) === "backend/Dockerfile.llama-cpp",
+    darwin: never,
+    windows: never,
+  },
+  {
     matches: file => file === "scripts/build/python-darwin.sh",
     linux: never,
     darwin: isDarwinPython,
@@ -681,5 +698,8 @@ export function filterMatrix({
     if (backendChanged(backend, pathPrefix, changedFiles)) changedBackends.add(backend);
   }
 
-  return { filtered, filteredDarwin, filteredWindows, changedBackends };
+  // The CPU gRPC recipes are test inputs, not backend image inputs.
+  const testLlamaCppGrpc = changedBackends.has("llama-cpp") ||
+    changedFiles.includes("tests/e2e-backends/llama-cpp-grpc.mk");
+  return { filtered, filteredDarwin, filteredWindows, changedBackends, testLlamaCppGrpc };
 }

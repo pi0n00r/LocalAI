@@ -14,7 +14,9 @@ import (
 	"github.com/mudler/xlog"
 
 	"github.com/mudler/LocalAI/core/http/auth"
+	"github.com/mudler/LocalAI/core/http/sse"
 	"github.com/mudler/LocalAI/core/schema"
+	"github.com/mudler/LocalAI/core/services/addons/gateway"
 	studiosvc "github.com/mudler/LocalAI/core/services/studio"
 	"github.com/mudler/LocalAI/core/services/studio/agents"
 	"github.com/mudler/LocalAI/core/services/studio/files"
@@ -56,6 +58,14 @@ type Handlers struct {
 	previews *previewCache
 	// oauth wires the OAuth routes of the connections to the add-on owner.
 	oauth OAuthConfig
+	// userExists says whether a user id names a known user (see WithUserLookup).
+	userExists func(ctx context.Context, id string) (bool, error)
+	// hooks limits the calls of the public trigger hook.
+	hooks hookLimiter
+	// clock is the time of the trigger hook; nil is the wall clock.
+	clock func() time.Time
+	// incognito reads the incognito setting (see WithIncognito).
+	incognito func() schema.ChatsIncognito
 }
 
 // New returns the handlers. A nil models skips the model check.
@@ -70,6 +80,26 @@ func New(svc *studiosvc.Service, models ModelChecker) *Handlers {
 		h.trust = pages.NewTrust(h.pages, store)
 	}
 	return h
+}
+
+// WithUserLookup tells the handlers how to check that a user id names a known
+// user. An administrator who acts on behalf of another user (?user_id=) needs it;
+// without it every such user is unknown.
+func WithUserLookup(exists func(ctx context.Context, id string) (bool, error)) HandlerOption {
+	return func(h *Handlers) { h.userExists = exists }
+}
+
+// WithIncognito tells the list endpoint the server's incognito setting, read
+// at each request: the policy (allow or forbid) and the highest level. Without
+// it the list says nothing and the page offers no incognito chat.
+func WithIncognito(setting func() schema.ChatsIncognito) HandlerOption {
+	return func(h *Handlers) { h.incognito = setting }
+}
+
+// WithClock sets the clock that the trigger hook reads, for a spec that moves
+// time. Without it the hook uses the wall clock.
+func WithClock(now func() time.Time) HandlerOption {
+	return func(h *Handlers) { h.clock = now }
 }
 
 // maxAttachBytes caps one message with its attachments. It applies when the
@@ -121,14 +151,16 @@ var chatRules = []errRule{
 	fixed(http.StatusConflict, "agent_folder_missing", "The folder of this agent is missing. Choose a folder in the agent's settings.", studiosvc.ErrAgentFolderMissing),
 	fixed(http.StatusConflict, "project_folders_changed", studiosvc.ProjectFoldersChangedText, studiosvc.ErrProjectFoldersChanged),
 	fixed(http.StatusConflict, "agent_moved", studiosvc.AgentMovedText, studiosvc.ErrAgentMoved),
+	fixed(http.StatusConflict, "agent_in_use", "Automations use this agent. Remove it from them first, or confirm the delete.", studiosvc.ErrAgentInUse),
 	verbatim(http.StatusConflict, "agent_move_blocked", "studio: ", studiosvc.ErrMoveBlocked),
 	fixed(http.StatusConflict, "project_unavailable", studiosvc.ProjectUnavailableText, studiosvc.ErrProjectUnavailable),
 	verbatim(http.StatusBadRequest, typeInvalid, "studio: ", studiosvc.ErrNothingToRegenerate, studiosvc.ErrNotUserMessage,
 		studiosvc.ErrInvalidSettings, studiosvc.ErrBadImport, session.ErrInvalid),
-	verbatim(http.StatusBadRequest, typeInvalid, "", studiosvc.ErrBadSkillName, studiosvc.ErrBadAddonID, studiosvc.ErrBadConnection, studiosvc.ErrBadMCPSwitch, studiosvc.ErrBadBuiltinGroup),
+	verbatim(http.StatusBadRequest, typeInvalid, "", studiosvc.ErrBadSkillName, studiosvc.ErrBadAddonID, studiosvc.ErrBadConnection, studiosvc.ErrBadMCPSwitch, studiosvc.ErrBadBuiltinGroup, studiosvc.ErrBadPluginSwitch),
 	verbatim(http.StatusConflict, typeFilesOff, "", files.ErrUnavailable),
 	fixed(http.StatusRequestEntityTooLarge, typeInvalid, "an attachment is too large", workspace.ErrTooLarge),
 	fixed(http.StatusConflict, typeConflict, "a sub-agent conversation takes no messages from you", studiosvc.ErrSubAgentReadOnly),
+	verbatim(http.StatusConflict, "incognito", "studio: ", studiosvc.ErrIncognito),
 	verbatim(http.StatusBadRequest, typeInvalid, "", studiosvc.ErrNoModel),
 	sentinelText(http.StatusBadRequest, typeInvalid, studiosvc.ErrBadCommand),
 	verbatim(http.StatusConflict, typeConflict, "studio: ", studiosvc.ErrCommandBusy),
@@ -141,7 +173,6 @@ var chatRules = []errRule{
 	fixed(http.StatusConflict, typeConflict, "you already have an agent with this name", agents.ErrNameTaken),
 	verbatim(http.StatusBadRequest, typeInvalid, agents.ErrInvalid.Error()+": ", agents.ErrInvalid),
 	sentinelText(http.StatusBadRequest, typeInvalid, studiosvc.ErrAgentFolder),
-	verbatim(http.StatusConflict, typeNotifyOff, "", studiosvc.ErrNotificationsOff),
 	fixed(http.StatusForbidden, typeAuthz, "the LocalAI assistant needs an administrator", studiosvc.ErrAssistantForbidden),
 	fixed(http.StatusServiceUnavailable, "assistant_off", "the LocalAI assistant is switched off on this server", studiosvc.ErrAssistantOff),
 	fixed(http.StatusBadRequest, typeInvalid, "an assistant chat cannot name a saved agent", studiosvc.ErrAssistantAgent),
@@ -153,6 +184,8 @@ var chatRules = []errRule{
 	fixed(http.StatusConflict, "already_answered", "the card was answered already with the other answer", studiosvc.ErrHostExecAnswered),
 	fixed(http.StatusBadRequest, "egress_above_ceiling", "the preset is above the limit an administrator set", studiosvc.ErrEgressAboveCeiling),
 	fixed(http.StatusBadRequest, typeInvalid, "the preset must be off, registries or all", studiosvc.ErrEgressPreset),
+	fixed(http.StatusBadRequest, typeInvalid, "not a granted destination", studiosvc.ErrDestinationNotGranted),
+	fixed(http.StatusConflict, typeInvalid, "remove a chat network rule before adding another", studiosvc.ErrEgressRulesFull),
 	fixed(http.StatusNotFound, typeNotFound, "no such network rule", studiosvc.ErrEgressNoRule),
 	fixed(http.StatusNotFound, typeNotFound, "no such network card", studiosvc.ErrEgressNoCard),
 	fixed(http.StatusBadRequest, typeInvalid, "the answer must be once, chat or deny", studiosvc.ErrEgressBadDecision),
@@ -165,6 +198,9 @@ var chatRules = []errRule{
 	verbatim(http.StatusBadRequest, typeInvalid, "studio: ", session.ErrInvalidDock),
 	verbatim(http.StatusConflict, typeConflict, "", studiosvc.ErrDockNotAllowed),
 	fixed(http.StatusNotFound, typeNotFound, "project not found", projects.ErrNotFound),
+	// A check that cannot answer now, such as the add-on access of the owner
+	// of a chosen connection: the choice is not bad, it is not readable.
+	fixed(http.StatusServiceUnavailable, typeServerError, "this cannot be checked now; try again later", gateway.ErrUnavailable),
 }
 
 // failFor maps a service error to a response.
@@ -197,11 +233,20 @@ func conversation(rec session.ChatRecord, info store.TurnInfo) schema.ChatsConve
 		ID: rec.ID, Title: rec.Title, Model: rec.Model, Kind: rec.Kind, ParentID: rec.ParentID,
 		AgentID: rec.AgentID, Origin: rec.Origin, OriginID: rec.OriginID, Assistant: rec.Assistant,
 		ProjectID: rec.ProjectID, PulledProjects: rec.PulledProjects, Collections: rec.Collections,
-		Created: rec.Created, Updated: rec.Updated, Running: info.Running, LastTurn: string(info.Last),
+		PluginsOff: rec.PluginsOff, Created: rec.Created, Updated: rec.Updated, Running: info.Running, LastTurn: string(info.Last),
 		WillResume: info.WillResume, ResumeAttempts: info.ResumeAttempts,
 		Settings: settingsJSON(rec.Settings),
 		Dock:     dockJSON(rec.Dock),
 	}
+}
+
+// incognitoOf is the level of an incognito chat as the API writes it, empty
+// for any other chat.
+func (h *Handlers) incognitoOf(id string) string {
+	if l := h.svc.ChatPrivacy(id); l.Incognito() {
+		return l.String()
+	}
+	return ""
 }
 
 // harnessJSON is the window check of a chat as the API reports it.
@@ -217,6 +262,8 @@ func (h *Handlers) describe(c echo.Context, user string, rec session.ChatRecord)
 	}
 	conv := conversation(rec, info)
 	conv.Goal = h.goalJSON(rec.Goal)
+	conv.Incognito = h.incognitoOf(rec.ID)
+	conv.OriginAddon = h.svc.AddonOf(c.Request().Context(), user, rec)
 	if rec.Origin == session.OriginConnector {
 		if conns := h.svc.Connectors(); conns != nil {
 			if p, ok := conns.InfoOf(c.Request().Context(), rec.OriginID, rec.ID); ok {
@@ -280,7 +327,7 @@ func (h *Handlers) Create(c echo.Context) error {
 	user := userID(c)
 	in := studiosvc.CreateInput{Title: req.Title, Model: req.Model, AgentID: req.AgentID, Assistant: req.Assistant, ProjectID: req.ProjectID, Collections: req.Collections}
 	if sw := req.Switches; sw != nil {
-		in.Switches = studiosvc.Switches{AddonsOff: sw.AddonsOff, McpOff: sw.McpOff, BuiltinsOff: sw.BuiltinsOff, BuiltinsOn: sw.BuiltinsOn, SkillsOff: sw.SkillsOff, Connections: sw.Connections}
+		in.Switches = studiosvc.Switches{AddonsOff: sw.AddonsOff, McpOff: sw.McpOff, BuiltinsOff: sw.BuiltinsOff, BuiltinsOn: sw.BuiltinsOn, SkillsOff: sw.SkillsOff, PluginsOff: sw.PluginsOff, Connections: sw.Connections}
 	}
 	rec, err := h.svc.Create(c.Request().Context(), user, in)
 	if err != nil {
@@ -299,7 +346,7 @@ func (h *Handlers) Create(c echo.Context) error {
 // @Tags chats
 // @Param limit query int false "most conversations to return (default 50, at most 200)"
 // @Param kind query string false "with chat, sub-agent runs are left out and the limit counts chats"
-// @Param origin query string false "only chats of one origin, with sub-agent runs left out and the limit counting the chats kept: person (a person started it), automated (anything else) or one origin kind (trigger, connector, job, page). Without it, all chats"
+// @Param origin query string false "only chats of one origin, with sub-agent runs left out and the limit counting the chats kept: person (a person started it), automated (anything else) or one origin kind (trigger, connector, job, page, addon). Without it, all chats"
 // @Success 200 {object} schema.ChatsConversationList "Conversations, including sub-agent runs unless kind=chat"
 // @Router /api/chats [get]
 func (h *Handlers) List(c echo.Context) error {
@@ -320,6 +367,10 @@ func (h *Handlers) List(c echo.Context) error {
 		return failFor(c, err)
 	}
 	out := schema.ChatsConversationList{Conversations: make([]schema.ChatsConversation, 0, len(recs)), Persistent: h.svc.Persistent(), Files: h.svc.Files().Available(), FilesReason: h.svc.Files().Unavailable(), ImageModel: h.svc.ImageModel()}
+	if h.incognito != nil {
+		set := h.incognito()
+		out.Incognito = &set
+	}
 	for _, rec := range recs {
 		conv, err := h.describe(c, user, rec)
 		if err != nil {
@@ -349,6 +400,8 @@ func (h *Handlers) Get(c echo.Context) error {
 	}
 	conv := conversation(rec, info)
 	conv.Goal = h.goalJSON(rec.Goal)
+	conv.Incognito = h.incognitoOf(rec.ID)
+	conv.OriginAddon = h.svc.AddonOf(c.Request().Context(), user, rec)
 	conv.Harness = harnessJSON(h.svc.Harness(c.Request().Context(), user, rec))
 	pend, err := h.svc.Pending(c.Request().Context(), user, id)
 	if err != nil {
@@ -483,7 +536,7 @@ func messageList(principal string, entries []session.Entry) schema.ChatsMessageL
 		}
 		if e.Role == session.RoleFailure {
 			f := session.ParseFailure(e)
-			m.Failure = &schema.ChatsFailure{Code: f.Code, Model: f.Model, RetryAfter: f.RetryAfter, Detail: f.Detail}
+			m.Failure = &schema.ChatsFailure{Code: f.Code, Model: f.Model, RetryAfter: f.RetryAfter, Detail: f.Detail, Backend: f.Backend}
 		}
 		out.Messages = append(out.Messages, m)
 	}
@@ -553,6 +606,12 @@ func (h *Handlers) Send(c echo.Context) error {
 		cmd = studiosvc.Command{Skill: req.Skill, Agent: req.Agent}
 	}
 	cmd.Skill, cmd.Agent = strings.TrimSpace(cmd.Skill), strings.TrimSpace(cmd.Agent)
+	// The text of a message sent with a skill or a plugin command is what
+	// the person typed after its name: its arguments, before any MCP context
+	// joins the text.
+	if cmd.Skill != "" {
+		cmd.Args = text
+	}
 	if text == "" && len(up) == 0 && len(refs) == 0 && cmd.Skill == "" {
 		return fail(c, http.StatusBadRequest, "invalid_request_error", "text is required")
 	}
@@ -657,22 +716,37 @@ func (h *Handlers) Events(c echo.Context) error {
 	}
 	defer cancel()
 
-	return streamSSEWithIDs(c, events, heartbeat, func(ev session.Event) (string, string, any) {
+	return sse.Stream(c, events, heartbeat, func(ev session.Event) (string, string, any) {
 		return ev.ID, string(ev.Kind), eventJSON(ev)
 	})
 }
 
 func eventJSON(ev session.Event) schema.ChatsEvent {
-	out := schema.ChatsEvent{Kind: string(ev.Kind), Turn: ev.Turn, Text: ev.Text, IDs: ev.IDs, Before: ev.Before, After: ev.After, Steps: ev.Steps,
-		Code: ev.Code, Model: ev.Model, Retry: ev.Retry, Detail: ev.Detail}
+	out := schema.ChatsEvent{RunID: ev.RunID, CallID: ev.CallID, Node: ev.Node, NodeName: ev.NodeName, Success: ev.Success,
+		Kind: string(ev.Kind), Turn: ev.Turn, Text: ev.Text, IDs: ev.IDs, Before: ev.Before, After: ev.After, Steps: ev.Steps,
+		Code: ev.Code, Model: ev.Model, Retry: ev.Retry, Detail: ev.Detail, Backend: ev.Backend}
 	if u := ev.Usage; u != nil {
 		out.Usage = &schema.ChatsUsage{
 			Used: u.Used, Limit: u.Limit, Completion: u.Completion, TokensPerSecond: u.TokensPerSecond,
-			Model: u.Model, Node: u.Node, PromptMs: u.PromptMillis,
+			Model: u.Model, Node: u.Node, NodeName: u.NodeName, PromptMs: u.PromptMillis,
 		}
 	}
 	if ev.Tool != nil {
 		out.Tool = &schema.ChatsToolEvent{Name: ev.Tool.Name, Summary: ev.Tool.Summary, OK: ev.Tool.OK, Output: ev.Tool.Output, Seq: ev.Tool.Seq}
+		switch ev.Kind {
+		case session.KindToolStart, session.KindToolProgress, session.KindToolEnd:
+			if len(ev.IDs) == 1 {
+				out.Tool.CallID = ev.IDs[0]
+			}
+			out.IDs = nil // tool callers consume call_id, not a second copy in ids
+		}
+		if ev.Kind == session.KindToolProgress {
+			var progress *schema.ChatsToolProgress
+			if p := ev.Tool.Progress; p != nil {
+				progress = &schema.ChatsToolProgress{Message: p.Message, Percent: p.Percent}
+			}
+			out.Tool.Progress = &progress
+		}
 		if ev.Tool.Card != nil {
 			out.Tool.App = appJSON(ev.Tool.Card.App, false)
 			out.Tool.Card = toolCardJSON(ev.Tool.Card)

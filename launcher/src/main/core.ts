@@ -27,10 +27,17 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import type {
+  AddServerByInviteInput,
+  AddServerByInviteResult,
   AddServerInput,
   CopyKeyFormat,
   EnvVarResult,
   EnvVarsView,
+  RegistryCredentialInput,
+  RegistryCredentialRemoveResult,
+  RegistryCredentialSaveResult,
+  RegistryCredentialTestResult,
+  RegistryCredentialsView,
   NetworkChangeResult,
   NetworkPlanView,
   NetworkView,
@@ -43,6 +50,10 @@ import type {
   InstallOptions,
   InstallStateView,
   LauncherSettings,
+  CommandPreview,
+  SaveServerSettingsResult,
+  ServerSettingsChanges,
+  ServerSettingsView,
   LogLineView,
   LogQueryInput,
   SandboxPlanKind,
@@ -52,13 +63,10 @@ import type {
   ServerChangeResult,
   ServerRowView,
   ServersView,
-  ServerStatusName,
   SetChannelResult,
-  SwitchingView,
   SwitchResult,
   TestInput,
   TestOutcome,
-  TestResultView,
   UpdateServerInput,
   ServerSnapshot,
   ShellInsets,
@@ -72,6 +80,7 @@ import type { EventContract } from '../shared/ipc'
 import { dataPath, defaultConfigPath, type LauncherConfig } from './config'
 import { API_KEY_VARS, envNameProblem, MAX_ENV_VALUE, MAX_ENV_VARS } from '../shared/envVars'
 import { snippet } from '../shared/connectSnippets'
+import { metricFetch, type TrayTarget } from './trayTarget'
 import { apiKeyHint, generateApiKey, RevealLimiter } from './apiKey'
 import { exposedAddress, isExposedAddress, lanAddresses, loopbackAddress, splitAddress } from './network'
 import {
@@ -108,7 +117,10 @@ import { initialNotice, reduceNotice, type NoticeEvent, type NoticeState, type S
 import type { SandboxProbe } from './sandboxProbe'
 import { InvalidAttachPattern, validateAttachPattern, type SandboxPlan } from './sandboxProfile'
 import { prepareRemove, prepareSetup, runPlan, type Runner, type SetupResult } from './sandboxSetup'
-import { buildServerLaunch, needsRestart, type ServerLaunch } from './serverLaunch'
+import { buildServerLaunch, isCredentialsFileName, needsRestart, runtimeSettingsDisabled, userCredentialsFile, type RegistryCredentialsLaunch, type ServerLaunch } from './serverLaunch'
+import { CREDENTIALS_FILE_NAME, prepareRegistryCredentials } from './credentialsFile'
+import { RegistryCredentials } from './registryCredentials'
+import { probeRegistry } from './registryProbe'
 import {
   execServerVersion,
   isActive,
@@ -117,43 +129,42 @@ import {
   type ReleaseSource,
   type SupervisorHandle,
 } from './serverInstall'
+import { mergeRuntimeSettings, postRuntimeSettings, readRuntimeSettings, runtimeSettingsFile, type RuntimePatch, PendingRuntime } from './runtimeSettings'
+import { commandPreview, savedSettingSecrets, saveServerSettings, serverSettingsView, type ServerSettingsHost } from './serverSettings'
+import { serverSettingValues } from './configStore'
+import { settingForEnv } from '../core/serverSettings'
 import { applySettings, checkDataFolder, toSettings, type FolderProbe } from './settings'
 import { ServerSupervisor, type SupervisorOptions } from './supervisor'
 import { releasePageUrl, type PlatformTarget } from './updateProvider'
 import { chatUrl } from './models'
-import { resolveLink, type NotifyTarget } from './notifications'
+import { resolveLink, type NotifyTarget } from '../core/notifications'
 import type { LoginItemResult } from './loginItem'
-import { WebuiModel, type WebuiEffect, type WebuiEvent, type WebuiInputs } from './webuiState'
-import { RemoteMonitor, REMOTE_RETRY_MS } from './remoteMonitor'
+import { WebuiModel, type WebuiEffect, type WebuiEvent, type WebuiInputs } from '../core/webuiState'
+import { RemoteServers, type P2PTunnels } from '../core/remoteServers'
+import { freePort, pair, runCommand, TunnelSupervisor, type P2PRoutes, type P2PTarget, type RunCommand, type SpawnFn, type TunnelStatus } from './p2pRemote'
 import {
-  addRemote,
   defaultTarget,
   devChannelConfirmed,
   keepLocalRunning,
   LOCAL_TARGET,
   migrateRemoteUrl,
   newRemoteId,
-  removeRemote,
   remotes,
   updateChannel,
-  updateRemote,
-  withDefaultTarget,
   withDevChannelConfirmed,
   withKeepLocalRunning,
   withUpdateChannel,
-  type RemoteServer,
   type UpdateChannel,
-} from './serversConfig'
-import { isInsecureRemote, testServer as runTest, type TestResult } from './testConnection'
+} from '../core/serversConfig'
+import { testServer as runTest, type TestResult } from './testConnection'
 import {
   httpOrigin,
   recall,
   remember,
   resetPermissions,
-  validateRemoteOrigin,
   type PermissionChoice,
   type PermissionStore,
-} from './webuiPolicy'
+} from '../core/webuiPolicy'
 
 export type Emit = <C extends keyof EventContract>(channel: C, payload: EventContract[C]) => void
 
@@ -196,11 +207,18 @@ export interface CoreDeps {
   /** Where release pages live. Default: the LocalAI repository. */
   releaseRepo?: { owner: string; repo: string }
   /** The update channel changed: true for release candidates. The launcher's own updater follows release candidates only. */
-  onIncludePrereleases?: (on: boolean) => void
+  /** The channel changed. The launcher's own updater follows it (release candidates, or the development feed). */
+  onUpdateChannel?: (channel: UpdateChannel) => void
   /** Test hook: replaces the real server check. */
   testServer?: (origin: string, o: { signal?: AbortSignal }) => Promise<TestResult>
   /** Test hook: the wait between tries while the remote default does not answer. */
   remoteRetryMs?: number
+  /** Test hook: runs `local-ai p2p pair`. */
+  runCommand?: RunCommand
+  /** Test hook: spawns `local-ai p2p forward`. */
+  spawnTunnel?: SpawnFn
+  /** Test hook: picks the loopback port of a server over P2P. */
+  freePort?: () => Promise<number>
   /** Turns "Launch at login" on or off (loginItem.ts). Without it the setting is only saved. */
   loginItem?: (enabled: boolean) => LoginItemResult
   /** Electron's safeStorage. Missing means no secure storage: secrets stay in memory unless the user opts in. */
@@ -221,8 +239,8 @@ export interface CoreDeps {
   webuiCredential?: (origin: string, key: string | undefined) => Promise<void>
   /** Called when the servers to watch for notifications may have changed (see notificationTargets). */
   notificationTargetsChanged?: () => void
-  /** A `fetch` that signs in to a remote server with the cookies of its WebUI session. */
-  remoteFetch?: (origin: string) => typeof fetch
+  /** A `fetch` that sends requests to one server with the cookies of its WebUI session. */
+  webuiSessionFetch?: (origin: string) => typeof fetch
   /** Random bytes for keys and plan ids. Default: the OS CSPRNG. */
   randomBytes?: (n: number) => Buffer
   /** Milliseconds since the epoch, for the reveal limit and plan expiry. */
@@ -308,23 +326,24 @@ export class LauncherCore {
   private secrets!: SecretStore
   /** Values to scrub from server output: every secret given to a server in this session. */
   private redactValues = new Set<string>()
+  private registryCredentials!: RegistryCredentials
+  /** The generated credentials file and secret variables of the last refresh. */
+  private registryLaunch?: RegistryCredentialsLaunch
   private plans = new Map<string, number>()
   private revealLimiter = new RevealLimiter()
-  private monitor!: RemoteMonitor
-  private checks = new Map<string, { status: ServerStatusName; at: number; version?: string }>()
-  private switching: SwitchingView | null = null
-  private switchAbort: AbortController | undefined
-  private switchPrevious: string | undefined
+  /** The saved servers, switching and the watch on a remote default (core/remoteServers.ts). */
+  private servers!: RemoteServers
   private localVersion: string | undefined
   private startAfterInstall = false
-  private openTests = new Set<AbortController>()
+  /** One forwarder per saved server over P2P, by server id. */
+  private tunnels = new Map<string, TunnelSupervisor>()
 
   constructor(private readonly d: CoreDeps) {}
 
   // ---- start ------------------------------------------------------------------
 
   async init(): Promise<void> {
-    const launcherLog = (m: string) => (this.hub ? this.hub.write('launcher', m) : this.early.push(m))
+    const launcherLog = (m: string) => this.launcherLog(m)
 
     this.d.trace?.('init-start')
     // 1. config
@@ -354,6 +373,8 @@ export class LauncherCore {
     this.d.trace?.('secrets-opened')
     await this.migrateSecrets(launcherLog)
     this.d.trace?.('secrets-migrated')
+    this.registryCredentials = new RegistryCredentials(this.store, this.secrets)
+    await this.refreshRegistryCredentials()
     config = this.store.get()
     // The server never listens on the network without a key. Without a keyring
     // the key lives only for a session while the address is saved, and an old
@@ -409,11 +430,17 @@ export class LauncherCore {
     // 6. installer
     const paths = this.installPaths()
     const core = this // the getter below must read the current supervisor, which a settings change replaces
+    // The installer restarts the server after an update or a rollback. That start
+    // goes through prepareStart too, so it never uses a launch whose credentials
+    // file was removed or rewritten while the server ran.
     const handle: SupervisorHandle = {
       get state() {
         return core.supervisor.state
       },
-      start: () => this.supervisor.start(),
+      start: async () => {
+        await this.prepareStart()
+        await this.supervisor.start()
+      },
       stop: () => this.supervisor.stop(),
     }
     this.installer = new ServerInstaller({
@@ -454,19 +481,26 @@ export class LauncherCore {
     void this.installer.installedVersion().then((v) => (this.localVersion = v)).catch(() => undefined)
 
     this.d.trace?.('step-default-server')
-    // 8. the default server: a remote opens at once, and the local server is not touched
-    this.monitor = new RemoteMonitor({
-      probe: (origin) => this.checkOrigin(origin),
-      onStatus: (st) => {
-        const id = defaultTarget(this.store.get())
-        const r = remotes(this.store.get()).find((x) => x.id === id)
-        if (r) this.checks.set(r.id, st ? { status: 'unreachable', at: st.at } : { status: this.checks.get(r.id)?.status === 'needs-signin' ? 'needs-signin' : 'connected', at: this.nowMs(), version: this.checks.get(r.id)?.version })
-        this.webuiDispatch({ type: 'remote-status', status: st })
-        this.emitServers()
-      },
+    // 8. the forwarders of the servers over P2P, so their origins answer, then
+    // the default server: a remote opens at once, and the local server is not touched
+    this.servers = new RemoteServers({
+      store: this.store,
       now: () => this.nowMs(),
-      retryMs: this.d.remoteRetryMs ?? REMOTE_RETRY_MS,
+      randomBytes: (n) => this.random(n),
+      checkOrigin: (origin, signal) => this.checkOrigin(origin, signal),
+      p2p: this.desktopTunnels(),
+      deviceName: () => os.hostname() || 'LocalAI Launcher',
+      webuiDispatch: (e) => this.webuiDispatch(e),
+      webuiViewOrigin: () => this.webuiViewOrigin(),
+      emitServers: (view) => this.publishServers(view),
+      log: (m, level) => this.hub?.write('launcher', m, level),
+      localRow: (c) => this.localRow(c),
+      firstRun: (c) => defaultTarget(c) === LOCAL_TARGET && !this.binaryInstalled() && remotes(c).length === 0 && c.show_welcome,
+      onLocalDefault: () => this.openLocal(),
+      onSwitchFinished: () => this.afterSwitch(),
+      remoteRetryMs: this.d.remoteRetryMs,
     })
+    this.servers.startTunnels()
     if (remotes(config).some((r) => r.id === defaultTarget(config))) launcherLog('servers: a remote server is the default; the local server is not used')
   }
 
@@ -476,9 +510,7 @@ export class LauncherCore {
    * is no window yet, and the model would then think the view is up.
    */
   openDefaultRemote(): void {
-    const c = this.store.get()
-    const r = remotes(c).find((x) => x.id === defaultTarget(c))
-    if (r) this.openRemote(r)
+    this.servers.openDefaultRemote()
   }
 
   // ---- servers -------------------------------------------------------------------
@@ -488,307 +520,174 @@ export class LauncherCore {
     return defaultTarget(c) === LOCAL_TARGET || keepLocalRunning(c)
   }
 
-  private hostOf(r: RemoteServer): string {
-    try {
-      return new URL(r.url).host
-    } catch {
-      return r.url
-    }
-  }
-
   private checkOrigin(origin: string, signal?: AbortSignal): Promise<TestResult> {
     return (this.d.testServer ?? ((o, x) => runTest(o, x)))(origin, { signal })
   }
 
-  private statusOfResult(r: TestResultView): ServerStatusName {
-    return r.status === 'ok' ? 'connected' : r.status === 'needs-signin' ? 'needs-signin' : r.status === 'unreachable' ? 'unreachable' : r.status === 'cancelled' ? 'not-tested' : 'problem'
-  }
-
-  private record(id: string, r: TestResultView): void {
-    if (r.status === 'cancelled') return
-    const prev = this.checks.get(id)
-    this.checks.set(id, { status: this.statusOfResult(r), at: this.nowMs(), version: r.status === 'ok' ? r.version : r.status === 'needs-signin' ? prev?.version : undefined })
+  /** The "This computer" row of the server list. */
+  private localRow(c: LauncherConfig): ServerRowView {
+    const def = defaultTarget(c)
+    const sup = this.supervisor.state
+    return {
+      id: LOCAL_TARGET,
+      kind: 'local',
+      name: 'This computer',
+      host: c.address,
+      version: this.localVersion,
+      isDefault: def === LOCAL_TARGET,
+      isCurrent: def === LOCAL_TARGET,
+      insecure: false,
+      status: sup === 'ready' ? 'running' : sup === 'starting' ? 'checking' : 'not-running',
+    }
   }
 
   serversView(): ServersView {
-    const c = this.store.get()
-    const def = defaultTarget(c)
-    const sup = this.supervisor.state
-    const rows: ServerRowView[] = [
-      {
-        id: LOCAL_TARGET,
-        kind: 'local',
-        name: 'This computer',
-        host: c.address,
-        version: this.localVersion,
-        isDefault: def === LOCAL_TARGET,
-        isCurrent: def === LOCAL_TARGET,
-        insecure: false,
-        status: sup === 'ready' ? 'running' : sup === 'starting' ? 'checking' : 'not-running',
-      },
-      ...remotes(c).map((r): ServerRowView => {
-        const k = this.checks.get(r.id)
-        const current = def === r.id
-        return {
-          id: r.id,
-          kind: 'remote',
-          name: r.name,
-          host: this.hostOf(r),
-          origin: r.url,
-          version: k?.version,
-          isDefault: current,
-          isCurrent: current,
-          insecure: isInsecureRemote(r.url),
-          status: k?.status ?? (current ? 'connected' : 'not-tested'),
-          checkedAt: k?.at,
-        }
-      }),
-    ]
-    return {
-      rows,
-      defaultId: def,
-      keepLocal: keepLocalRunning(c),
-      firstRun: def === LOCAL_TARGET && !this.binaryInstalled() && remotes(c).length === 0 && c.show_welcome,
-      switching: this.switching,
+    return this.servers.serversView()
+  }
+
+  /** Main-process only: the selected target and transport must come from the same server. */
+  trayTarget(): TrayTarget {
+    const row = this.serversView().rows.find(r => r.isCurrent)!
+    const local = row.kind === 'local'
+    const origin = local ? this.localOrigin() : row.origin!
+    const target = { key: JSON.stringify([row.id, origin]), label: row.name, origin, remote: !local }
+    let state: string
+    if (local) {
+      const processState = this.supervisor.state
+      state = processState === 'stopped' && !this.binaryInstalled() ? 'Not installed'
+        : processState[0].toUpperCase() + processState.slice(1)
+    } else if (row.p2p && row.p2p.state !== 'ready' && row.p2p.state !== 'up') {
+      state = row.p2p.state === 'starting' ? 'Starting' : 'Unavailable'
+    } else {
+      // Discovery identifies a server but does not establish readiness. Probe on each
+      // snapshot, even if a previous connection check failed and it has since recovered.
+      state = 'Checking'
     }
+    if (state !== 'Ready' && state !== 'Checking') return { ...target, state }
+    const sessionFetch = this.d.webuiSessionFetch?.(origin)
+    return { ...target, state, fetcher: sessionFetch && metricFetch(origin, sessionFetch) }
   }
 
   private emitServers(): void {
-    this.d.emit('launcher:servers:event', this.serversView())
+    this.publishServers(this.serversView())
+  }
+
+  private publishServers(view: ServersView): void {
+    this.d.emit('launcher:servers:event', view)
     this.d.notificationTargetsChanged?.()
   }
 
-  /** Shows a saved server in the window and watches it. */
-  private openRemote(r: RemoteServer): void {
-    this.webuiDispatch({ type: 'connect', origin: r.url, host: this.hostOf(r) })
-    void this.monitor.start(r.url)
+  testServer(input: TestInput): Promise<TestOutcome> {
+    return this.servers.testServer(input)
   }
 
-  async testServer(input: TestInput): Promise<TestOutcome> {
-    let origin: string
-    let host: string
-    let id: string | undefined
-    if ('id' in input) {
-      const r = remotes(this.store.get()).find((x) => x.id === input.id)
-      if (!r) return { ok: false, reason: 'not-found' }
-      origin = r.url
-      host = this.hostOf(r)
-      id = r.id
-    } else {
-      const v = validateRemoteOrigin(input.address)
-      if (!v.ok) return { ok: false, reason: v.reason }
-      origin = v.origin
-      host = v.host
-      id = remotes(this.store.get()).find((x) => x.url === origin)?.id
+  addServer(input: AddServerInput): Promise<ServerChangeResult> {
+    return this.servers.addServer(input)
+  }
+
+  updateServer(input: UpdateServerInput): Promise<ServerChangeResult> {
+    return this.servers.updateServer(input)
+  }
+
+  addServerByInvite(input: AddServerByInviteInput): Promise<AddServerByInviteResult> {
+    return this.servers.addServerByInvite(input)
+  }
+
+  removeServer(id: string): Promise<ServerChangeResult> {
+    return this.servers.removeServer(id)
+  }
+
+  setDefaultServer(target: string): Promise<SwitchResult> {
+    return this.servers.setDefaultServer(target)
+  }
+
+  cancelSwitch(): Promise<void> {
+    return this.servers.cancelSwitch()
+  }
+
+  retryRemote(): Promise<void> {
+    return this.servers.retryRemote()
+  }
+
+  /** The identity of this computer on P2P. Servers admit its peer ID once paired. */
+  private p2pIdentity(): string {
+    return path.join(this.d.home, '.localai', 'launcher-p2p', 'identity.key')
+  }
+
+  /** The forwarders of servers over P2P, as `local-ai p2p` commands of the installed binary. */
+  private desktopTunnels(): P2PTunnels {
+    return {
+      available: () => this.binaryInstalled(),
+      pair: async (input) => {
+        const identity = this.p2pIdentity()
+        await fs.promises.mkdir(path.dirname(identity), { recursive: true, mode: 0o700 })
+        return pair(this.d.runCommand ?? runCommand, this.serverBinary(), { ...input, identity })
+      },
+      allocatePort: () => (this.d.freePort ?? freePort)(),
+      start: (id, name, target) => this.startTunnel(id, name, target),
+      stop: (id) => this.stopTunnel(id),
+      status: (id) => this.tunnels.get(id)?.status,
+      whenReady: (id, timeoutMs) => {
+        const t = this.tunnels.get(id)
+        return t ? this.tunnelReady(t, timeoutMs) : Promise.resolve(false)
+      },
     }
-    if (id) {
-      this.checks.set(id, { status: 'checking', at: this.nowMs(), version: this.checks.get(id)?.version })
+  }
+
+  private startTunnel(id: string, name: string, target: P2PTarget): void {
+    this.stopTunnel(id)
+    const t = new TunnelSupervisor(this.serverBinary(), this.p2pIdentity(), target, this.d.spawnTunnel)
+    t.on('status', (st: TunnelStatus) => {
+      this.hub?.write('launcher', `servers: P2P tunnel of ${name}: ${st.state}${st.path ? ` (${st.path})` : ''}${st.error ? `: ${st.error}` : ''}`, st.state === 'failed' ? 'warn' : 'info')
       this.emitServers()
-    }
-    const ac = new AbortController()
-    this.openTests.add(ac)
-    let result: TestResultView
-    try {
-      result = (await this.checkOrigin(origin, ac.signal)) as TestResultView
-    } finally {
-      this.openTests.delete(ac)
-    }
-    if (id) {
-      if (result.status === 'cancelled') this.checks.delete(id)
-      else this.record(id, result)
-      this.emitServers()
-    }
-    this.hub.write('launcher', `servers: test ${result.status}`)
-    return { ok: true, origin, host, insecure: isInsecureRemote(origin), result }
-  }
-
-  async addServer(input: AddServerInput): Promise<ServerChangeResult> {
-    const idGen = () => newRemoteId((n) => this.random(n))
-    const pre = addRemote(this.store.get(), input, idGen)
-    if (!pre.ok) return { ok: false, reason: pre.reason, existingId: pre.existingId }
-    let test: TestResultView | undefined
-    if (!input.skipTest) {
-      const t = await this.testServer({ address: input.address })
-      if (!t.ok) return { ok: false, reason: t.reason }
-      test = t.result
-      if (!(t.result.status === 'ok' || t.result.status === 'needs-signin')) return { ok: false, reason: 'test-failed', test }
-    }
-    let added: RemoteServer | undefined
-    let failure: ServerChangeResult | undefined
-    await this.store.update((c) => {
-      const r = addRemote(c, input, idGen)
-      if (!r.ok) {
-        failure = { ok: false, reason: r.reason, existingId: r.existingId }
-        return c
-      }
-      added = r.remote
-      return r.config
     })
-    if (failure || !added) return failure ?? { ok: false, reason: 'limit' }
-    if (test) this.record(added.id, test)
-    this.hub.write('launcher', 'servers: server saved')
-    if (input.makeDefault) {
-      const r = await this.switchTo(added.id, true)
-      if (!r.ok) return { ok: false, reason: r.reason === 'busy' ? 'busy' : 'test-failed', test: r.test }
-      return { ok: true, view: r.view, id: added.id, test }
-    }
-    this.emitServers()
-    return { ok: true, view: this.serversView(), id: added.id, test }
-  }
-
-  async updateServer(input: UpdateServerInput): Promise<ServerChangeResult> {
-    const before = remotes(this.store.get()).find((r) => r.id === input.id)
-    if (!before) return { ok: false, reason: 'not-found' }
-    const pre = updateRemote(this.store.get(), input.id, { name: input.name, address: input.address })
-    if (!pre.ok) return { ok: false, reason: pre.reason, existingId: pre.existingId }
-    let test: TestResultView | undefined
-    const moved = pre.remote.url !== before.url
-    if (moved && !input.skipTest) {
-      const t = await this.testServer({ address: input.address ?? pre.remote.url })
-      if (!t.ok) return { ok: false, reason: t.reason }
-      test = t.result
-      if (!(t.result.status === 'ok' || t.result.status === 'needs-signin')) return { ok: false, reason: 'test-failed', test }
-    }
-    let failure: ServerChangeResult | undefined
-    let after: RemoteServer | undefined
-    await this.store.update((c) => {
-      const r = updateRemote(c, input.id, { name: input.name, address: input.address })
-      if (!r.ok) {
-        failure = { ok: false, reason: r.reason, existingId: r.existingId }
-        return c
-      }
-      after = r.remote
-      return r.config
+    t.on('routes', (r: P2PRoutes) => {
+      void this.servers.updateP2PRoutes(id, r).catch((e: unknown) => this.hub?.write('launcher', `servers: could not save the routes of ${name}: ${String(e)}`, 'warn'))
     })
-    if (failure || !after) return failure ?? { ok: false, reason: 'not-found' }
-    if (moved) {
-      this.checks.delete(after.id)
-      if (test) this.record(after.id, test)
-      // The window shows this server: open it again at the new address.
-      if (defaultTarget(this.store.get()) === after.id) this.openRemote(after)
-    }
-    this.hub.write('launcher', 'servers: server changed')
-    this.emitServers()
-    return { ok: true, view: this.serversView(), id: after.id, test }
+    this.tunnels.set(id, t)
+    t.start()
   }
 
-  async removeServer(id: string): Promise<ServerChangeResult> {
-    const c = this.store.get()
-    if (!remotes(c).some((r) => r.id === id)) return { ok: false, reason: 'not-found' }
-    const wasDefault = defaultTarget(c) === id
-    await this.store.update((x) => removeRemote(x, id))
-    this.checks.delete(id)
-    this.hub.write('launcher', 'servers: server removed')
-    if (wasDefault) await this.openLocal()
-    this.emitServers()
-    return { ok: true, view: this.serversView() }
+  /** Resolves true once the forwarder listens, false after timeoutMs or a failure. */
+  private tunnelReady(t: TunnelSupervisor, timeoutMs: number): Promise<boolean> {
+    const done = (st: TunnelStatus) => st.state === 'ready' || st.state === 'up' || st.state === 'down'
+    if (done(t.status)) return Promise.resolve(true)
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => finish(false), timeoutMs)
+      const on = (st: TunnelStatus) => {
+        if (done(st)) finish(true)
+        else if (st.state === 'failed' || st.state === 'stopped') finish(false)
+      }
+      const finish = (ok: boolean) => {
+        clearTimeout(timer)
+        t.off('status', on)
+        resolve(ok)
+      }
+      t.on('status', on)
+    })
   }
 
-  /** This computer is the default now: show it, and start it when it is installed. */
+  private stopTunnel(id: string): void {
+    const t = this.tunnels.get(id)
+    if (!t) return
+    t.removeAllListeners()
+    t.stop()
+    this.tunnels.delete(id)
+  }
+
+  /** This computer is the default now (RemoteServers already showed it): start it when it is installed. */
   private async openLocal(): Promise<void> {
-    this.monitor.stop()
-    this.webuiDispatch({ type: 'back-to-local' })
-    if (this.launchStale) this.buildSupervisor(this.store.get())
+    await this.prepareStart()
     await this.startServer()
   }
 
-  async setDefaultServer(target: string): Promise<SwitchResult> {
-    const r = await this.switchTo(target, false)
-    return r
-  }
-
-  /**
-   * Makes `target` the default and opens it. A remote must answer first;
-   * until the page has loaded the old page stays and the user can cancel.
-   * The local server is stopped after the switch, unless it is kept on.
-   */
-  private async switchTo(target: string, alreadyTested: boolean): Promise<SwitchResult> {
-    if (this.switching) return { ok: false, reason: 'busy' }
-    const c = this.store.get()
-    if (target === defaultTarget(c)) {
-      if (target !== LOCAL_TARGET) this.openRemoteById(target)
-      else await this.openLocal()
-      return { ok: true, view: this.serversView() }
-    }
-    if (target === LOCAL_TARGET) {
-      const wasRemote = defaultTarget(c)
-      await this.store.update((x) => withDefaultTarget(x, LOCAL_TARGET))
-      this.hub.write('launcher', 'servers: This computer is the default')
-      await this.openLocal()
-      void wasRemote
-      this.emitServers()
-      return { ok: true, view: this.serversView() }
-    }
-    const r = remotes(c).find((x) => x.id === target)
-    if (!r) return { ok: false, reason: 'not-found' }
-    this.switchPrevious = defaultTarget(c)
-    this.switching = { targetId: r.id, name: r.name, host: this.hostOf(r), step: 'reaching', startedAt: this.nowMs() }
-    const ac = new AbortController()
-    this.switchAbort = ac
-    this.emitServers()
-    if (!alreadyTested) {
-      const result = (await this.checkOrigin(r.url, ac.signal)) as TestResultView
-      if (ac.signal.aborted || result.status === 'cancelled') {
-        this.endSwitch()
-        return { ok: false, reason: 'cancelled' }
-      }
-      this.record(r.id, result)
-      if (!(result.status === 'ok' || result.status === 'needs-signin')) {
-        this.endSwitch()
-        return { ok: false, reason: 'test-failed', test: result }
-      }
-    }
-    this.switching = { ...this.switching, step: 'loading' }
-    await this.store.update((x) => withDefaultTarget(x, r.id))
-    this.hub.write('launcher', 'servers: a remote server is the default')
-    this.openRemote(r)
-    this.emitServers()
-    // No page will load (the browser setting): the switch is complete now.
-    if (this.webuiViewOrigin() !== r.url) await this.finishSwitch()
-    return { ok: true, view: this.serversView() }
-  }
-
-  private openRemoteById(id: string): void {
-    const r = remotes(this.store.get()).find((x) => x.id === id)
-    if (r) this.openRemote(r)
-  }
-
-  private endSwitch(): void {
-    this.switching = null
-    this.switchAbort = undefined
-    this.switchPrevious = undefined
-    this.emitServers()
-  }
-
-  /** The new page is on show: now the local server can stop, unless the user keeps it. */
-  private async finishSwitch(): Promise<void> {
-    if (!this.switching) return
-    this.endSwitch()
+  /** A switch to a remote is over: now the local server can stop, unless the user keeps it. */
+  private async afterSwitch(): Promise<void> {
     const c = this.store.get()
     if (!this.localManaged(c) && this.serverRunning()) {
       this.hub.write('launcher', 'servers: stopping the local server, a remote server is the default')
       await this.stopServer()
     }
-  }
-
-  async cancelSwitch(): Promise<void> {
-    const sw = this.switching
-    if (!sw) return
-    if (sw.step === 'reaching') {
-      this.switchAbort?.abort()
-      return
-    }
-    // The page is loading: go back to the server that was the default.
-    const prev = this.switchPrevious ?? LOCAL_TARGET
-    this.endSwitch()
-    await this.store.update((x) => withDefaultTarget(x, prev))
-    if (prev === LOCAL_TARGET) await this.openLocal()
-    else this.openRemoteById(prev)
-    this.emitServers()
-  }
-
-  async retryRemote(): Promise<void> {
-    await this.monitor.retryNow()
   }
 
   async setKeepLocalRunning(on: boolean): Promise<ServersView> {
@@ -852,12 +751,96 @@ export class LauncherCore {
     return fs.existsSync(this.serverBinary())
   }
 
+  /**
+   * Writes the credentials file for the registry rules and keeps the secret
+   * variables for the next server launch. Returns true when the result differs
+   * from the last one. A failure to write leaves the server without registry
+   * credentials; it is logged with the error code only.
+   *
+   * The server reads the file once, at its start, so removing the file while
+   * a server runs does not affect it. A missing file named by the variable is
+   * a startup error. The launch of a running server can therefore name a file
+   * that is gone; every start goes through prepareStart, which refreshes the
+   * file and rebuilds such a launch first.
+   */
+  private async refreshRegistryCredentials(): Promise<boolean> {
+    const dir = path.dirname(this.d.configPath ?? defaultConfigPath(this.d.home, this.layout()))
+    const override = userCredentialsFile(this.d.env, this.userEnv()) !== undefined
+    let next: RegistryCredentialsLaunch | undefined
+    try {
+      const p = await prepareRegistryCredentials(dir, this.registryCredentials, override)
+      next = p.file ? { file: p.file, env: p.env } : undefined
+    } catch (e) {
+      this.launcherLog(`registry credentials: could not write ${CREDENTIALS_FILE_NAME} (${(e as NodeJS.ErrnoException).code ?? 'error'})`, 'warn')
+    }
+    const changed = JSON.stringify(next ?? null) !== JSON.stringify(this.registryLaunch ?? null)
+    this.registryLaunch = next
+    return changed
+  }
+
+  /** The launcher log, or the early buffer before the log hub exists. */
+  private launcherLog(m: string, level: 'info' | 'warn' = 'info'): void {
+    if (this.hub) this.hub.write('launcher', m, level)
+    else this.early.push(m)
+  }
+
+  /**
+   * Call after a registry rule or its secret changed. Stopped server: the
+   * launch is rebuilt now. Running server: the launch is marked stale and the
+   * next start uses the new file. Returns true when a restart is needed.
+   */
+  async registryCredentialsChanged(): Promise<boolean> {
+    if (!(await this.refreshRegistryCredentials())) return this.restartRequired()
+    if (this.serverRunning()) {
+      this.launchStale = true
+      return true
+    }
+    this.buildSupervisor(this.store.get())
+    this.d.emit('launcher:server:event', this.snapshot())
+    return false
+  }
+
+  /** The rules and their secrets, for the Settings handlers. */
+  registryCredentialRules(): RegistryCredentials {
+    return this.registryCredentials
+  }
+
+  /** The rules for the Settings screen: no secrets, only whether one is set. */
+  registryCredentialsView(): RegistryCredentialsView {
+    return {
+      rules: this.registryCredentials.list(),
+      userOverride: userCredentialsFile(this.d.env, this.userEnv()) !== undefined,
+      restartRequired: this.restartRequired(),
+    }
+  }
+
+  async saveRegistryCredential(input: RegistryCredentialInput): Promise<RegistryCredentialSaveResult> {
+    const r = await this.registryCredentials.save(input)
+    if (!r.ok) return r
+    this.launcherLog('registry credential saved')
+    return { ok: true, id: r.id, restartRequired: await this.registryCredentialsChanged() }
+  }
+
+  async removeRegistryCredential(id: string): Promise<RegistryCredentialRemoveResult> {
+    await this.registryCredentials.remove(id)
+    this.launcherLog('registry credential removed')
+    return { restartRequired: await this.registryCredentialsChanged() }
+  }
+
+  /** Asks the registry of one rule whether its credential is accepted. The secret is read here and goes nowhere else. */
+  async testRegistryCredential(id: string): Promise<RegistryCredentialTestResult> {
+    const rule = this.registryCredentials.list().find((r) => r.id === id)
+    if (!rule) return { result: 'other' }
+    return probeRegistry(rule, await this.registryCredentials.secretFor(id))
+  }
+
   private buildSupervisor(config: LauncherConfig): void {
     this.supervisor?.removeAllListeners()
     const apiKey = this.secrets.get(API_KEY_SECRET)
     const env = this.userEnv()
-    for (const v of [apiKey, ...Object.values(env)]) if (v && v.length >= REDACT_MIN_LENGTH) this.redactValues.add(v)
-    this.launch = buildServerLaunch(config, dataPath(config, this.d.home, this.layout()), this.d.env, this.d.endpointOverride, { env, apiKey }, updateChannel(config))
+    const settings = savedSettingSecrets(this.secrets)
+    for (const v of [apiKey, ...Object.values(env), ...Object.values(settings), ...Object.values(this.registryLaunch?.env ?? {})]) if (v && v.length >= REDACT_MIN_LENGTH) this.redactValues.add(v)
+    this.launch = buildServerLaunch(config, dataPath(config, this.d.home, this.layout()), this.d.env, this.d.endpointOverride, { env, apiKey, settings }, updateChannel(config), this.registryLaunch, serverSettingValues(config))
     this.supervisor = new ServerSupervisor({
       command: this.serverBinary(),
       args: this.launch.args,
@@ -867,6 +850,7 @@ export class LauncherCore {
       ...this.d.supervisorTuning,
     })
     this.supervisor.on('state', () => {
+      if (this.supervisor.state === 'ready') void this.sendPendingRuntime()
       this.webuiInputs({ server: this.supervisor.state })
       const s = this.supervisor.snapshot()
       if (s.state !== 'starting') this.serverLines.flush((l) => this.hub.write('server', this.redact(l)))
@@ -948,7 +932,8 @@ export class LauncherCore {
   /**
    * The server's launch values changed (API key, address, environment).
    * Stopped: rebuild now. Running: the next start uses them. Returns true
-   * when a restart is needed.
+   * when a restart is needed. The registry credentials are not part of this:
+   * startServer refreshes them before every start.
    */
   private launchChanged(): boolean {
     if (this.serverRunning()) {
@@ -1000,12 +985,95 @@ export class LauncherCore {
     }
   }
 
+  // ---- runtime settings -------------------------------------------------------
+
+  /** Changes that could not be sent while the server was starting; sent when it is ready, or saved before the next start. */
+  private pendingStore?: PendingRuntime
+
+  private get pendingRuntime(): PendingRuntime {
+    return (this.pendingStore ??= new PendingRuntime(path.join(this.layout().launcherDir, 'runtime-pending.json')))
+  }
+
+  private async sendPendingRuntime(): Promise<void> {
+    // A removal cannot be posted: it waits for the file, before the next start.
+    const send = Object.fromEntries(Object.entries(this.pendingRuntime.get()).filter(([, v]) => v !== undefined))
+    if (Object.keys(send).length === 0) return
+    try {
+      await postRuntimeSettings(this.endpoint, this.secrets.get(API_KEY_SECRET), send, this.d.fetch)
+      await this.pendingRuntime.done(send)
+    } catch {
+      this.launcherLog('settings: the server did not take the waiting changes; they apply at the next start', 'warn')
+    }
+  }
+
+  runtimeFile(): string {
+    return runtimeSettingsFile(dataPath(this.store.get(), this.d.home, this.layout()))
+  }
+
+  /**
+   * Saves runtime settings where the server reads them: through its API while
+   * it runs, in runtime_settings.json while it is stopped (runtimeSettings.ts).
+   * Returns 'next-start' when the change waits for the next start.
+   */
+  async applyRuntimeSettings(patch: RuntimePatch): Promise<'applied' | 'saved' | 'next-start'> {
+    if (this.supervisor.state === 'ready') {
+      await postRuntimeSettings(this.endpoint, this.secrets.get(API_KEY_SECRET), patch, this.d.fetch)
+      // The posted values replace anything that waited for these keys.
+      await this.pendingRuntime.add(patch)
+      await this.pendingRuntime.done(patch)
+      return 'applied'
+    }
+    if (this.serverRunning()) {
+      await this.pendingRuntime.add(patch)
+      this.launchStale = true
+      return 'next-start'
+    }
+    await mergeRuntimeSettings(this.runtimeFile(), patch)
+    return 'saved'
+  }
+
+  /**
+   * Writes what waited for a stopped server. On the development channel it also
+   * saves the preference for development backends, once: a value that is
+   * already there, from the web app for instance, is the user's choice.
+   */
+  private async syncRuntimeBeforeStart(): Promise<void> {
+    if (this.serverRunning()) return
+    try {
+      const waiting = this.pendingRuntime.get()
+      const patch: RuntimePatch = { ...waiting }
+      if (
+        updateChannel(this.store.get()) === 'dev' &&
+        !runtimeSettingsDisabled(this.d.env, this.userEnv()) &&
+        !('prefer_development_backends' in patch) &&
+        !('prefer_development_backends' in readRuntimeSettings(this.runtimeFile()))
+      ) {
+        patch.prefer_development_backends = true
+      }
+      if (Object.keys(patch).length > 0) await mergeRuntimeSettings(this.runtimeFile(), patch)
+      await this.pendingRuntime.done(waiting)
+    } catch {
+      this.launcherLog('settings: could not write runtime_settings.json', 'warn')
+    }
+  }
+
+  /**
+   * Run before every start of the supervisor, and the only way to one: the
+   * rules may have changed since the launch was built, and a stale launch may
+   * name a credentials file that was removed.
+   */
+  private async prepareStart(): Promise<void> {
+    await this.syncRuntimeBeforeStart()
+    if (await this.refreshRegistryCredentials()) this.launchStale = true
+    if (this.launchStale) this.buildSupervisor(this.store.get())
+  }
+
   /** Starts the server and returns once it is starting; readiness comes as events. */
   async startServer(): Promise<void> {
     if (!this.localManaged()) return
     if (!this.binaryInstalled() || this.installActive()) return
     if (this.serverRunning()) return
-    if (this.launchStale) this.buildSupervisor(this.store.get())
+    await this.prepareStart()
     void this.supervisor.start()
   }
 
@@ -1069,10 +1137,13 @@ export class LauncherCore {
     if (channel === 'dev' && !confirmed && (!devChannelConfirmed(c) || cur === 'stable')) return { ok: false, reason: 'confirm-required' }
     await this.store.update((x) => (channel === 'dev' ? withDevChannelConfirmed(withUpdateChannel(x, channel)) : withUpdateChannel(x, channel)))
     this.hub.write('launcher', `update channel: ${channel}`)
-    // The launcher's own updater follows release candidates only; Development does not change it.
-    this.d.onIncludePrereleases?.(channel === 'rc')
+    // The launcher's own updater follows the channel too: release candidates, or the development feed.
+    this.d.onUpdateChannel?.(channel)
     // The server environment differs on Development: the next start uses it.
-    if ((cur === 'dev') !== (channel === 'dev')) this.launchChanged()
+    if ((cur === 'dev') !== (channel === 'dev')) {
+      await this.applyRuntimeSettings({ prefer_development_backends: channel === 'dev' }).catch(() => this.launcherLog('settings: could not save the development backend preference', 'warn'))
+      this.launchChanged()
+    }
     return { ok: true, info: await this.updateInfo() }
   }
 
@@ -1097,6 +1168,11 @@ export class LauncherCore {
 
   channelIsRc(): boolean {
     return updateChannel(this.store.get()) === 'rc'
+  }
+
+  /** The update channel of This computer, as saved. */
+  channelName(): UpdateChannel {
+    return updateChannel(this.store.get())
   }
 
   async setAutoCheck(on: boolean): Promise<UpdateInfoView> {
@@ -1238,6 +1314,7 @@ export class LauncherCore {
         this.launchStale = true
         restartRequired = true
       } else {
+        await this.refreshRegistryCredentials()
         this.buildSupervisor(after)
         this.d.emit('launcher:server:event', this.snapshot())
       }
@@ -1288,6 +1365,46 @@ export class LauncherCore {
     if (!this.store.get().start_on_boot || !this.d.loginItem) return
     const r = this.d.loginItem(true)
     if (r.status !== 'ok') this.hub.write('launcher', `launch at login: could not refresh the login item (${r.reason})`, 'warn')
+  }
+
+  // ---- server settings ----------------------------------------------------------
+
+  private settingsHost(): ServerSettingsHost {
+    return {
+      store: this.store,
+      secrets: this.secrets,
+      processEnv: this.d.env,
+      userEnv: () => this.userEnv(),
+      runtimeFile: () => this.runtimeFile(),
+      pendingRuntime: () => this.pendingRuntime.get(),
+      applyRuntime: (p) => this.applyRuntimeSettings(p),
+      deferRuntime: (p) => {
+        void this.pendingRuntime.add(p)
+        if (this.serverRunning()) this.launchStale = true
+      },
+      running: () => this.serverRunning(),
+      restartRequired: () => this.restartRequired(),
+      launchChanged: () => void this.launchChanged(),
+      buildLaunch: (values, settings) => {
+        const config = this.store.get()
+        return buildServerLaunch(config, dataPath(config, this.d.home, this.layout()), this.d.env, this.d.endpointOverride, { env: this.userEnv(), apiKey: this.secrets.get(API_KEY_SECRET), settings }, updateChannel(config), this.registryLaunch, values)
+      },
+    }
+  }
+
+  serverSettingsView(): ServerSettingsView {
+    return serverSettingsView(this.settingsHost())
+  }
+
+  async saveServerSettings(changes: ServerSettingsChanges): Promise<SaveServerSettingsResult> {
+    const r = await saveServerSettings(this.settingsHost(), changes)
+    // Names only: a value may be a credential.
+    this.hub.write('launcher', `server settings ${r.ok ? 'saved' : `refused (${r.reason})`}: ${Object.keys(changes).join(', ')}`, r.ok ? 'info' : 'warn')
+    return r
+  }
+
+  serverCommandPreview(changes: ServerSettingsChanges): CommandPreview {
+    return commandPreview(this.settingsHost(), changes)
   }
 
   // ---- network exposure and the API key ----------------------------------------
@@ -1407,7 +1524,10 @@ export class LauncherCore {
     return {
       vars: this.secrets.list(ENV_PREFIX).map((n) => {
         const name = n.slice(ENV_PREFIX.length)
-        return { name, ignored: envNameProblem(name, this.envIgnoreCase()) !== undefined, sessionOnly: this.secrets.isSessionOnly(n) }
+        // A LOCALAI_CREDENTIALS_FILE set by an older version is controlled, but it is
+        // passed on (see userCredentialsFile) and turns the registry rules off.
+        const passed = isCredentialsFileName(name, this.d.platform ?? process.platform)
+        return { name, ignored: !passed && envNameProblem(name, this.envIgnoreCase()) !== undefined, sessionOnly: this.secrets.isSessionOnly(n) }
       }),
       restartRequired: this.restartRequired(),
       storage: this.secrets.state(),
@@ -1423,6 +1543,9 @@ export class LauncherCore {
     const problem = envNameProblem(name, this.envIgnoreCase())
     if (problem) return { ok: false, reason: problem === 'format' ? 'name-format' : problem === 'length' ? 'name-length' : 'name-controlled' }
     if (value.length > MAX_ENV_VALUE) return { ok: false, reason: 'value-length' }
+    // A new variable for an option that has a setting would fight it. One saved
+    // by an earlier version keeps working and can be replaced.
+    if (!this.secrets.has(envSecret(name)) && settingForEnv(name, this.envIgnoreCase())) return { ok: false, reason: 'name-has-setting' }
     if (!this.secrets.has(envSecret(name)) && this.secrets.list(ENV_PREFIX).length >= MAX_ENV_VARS) return { ok: false, reason: 'too-many' }
     await this.secrets.set(envSecret(name), value)
     // An old plain-text value of the same name must not come back at the next start.
@@ -1609,7 +1732,7 @@ export class LauncherCore {
       for (const f of fx) this.hub.write('launcher', `webui: ${f.kind}${f.kind === 'show' ? ` ${f.origin === this.localOrigin() ? 'local' : 'remote'}` : ''}`)
       this.d.webuiEffects?.(fx)
     }
-    if (this.switching?.step === 'loading' && (e.type === 'view-loaded' || e.type === 'view-load-failed')) void this.finishSwitch()
+    this.servers?.afterWebuiEvent(e)
     const s = this.webui.state()
     const json = JSON.stringify(s)
     if (json !== this.lastWebuiJson) {
@@ -1653,12 +1776,12 @@ export class LauncherCore {
 
   /** Opens a saved server (it becomes the default), or the default again when there is no id. */
   async connectRemote(id?: string): Promise<SwitchResult> {
-    return this.switchTo(id ?? defaultTarget(this.store.get()), false)
+    return this.servers.setDefaultServer(id ?? defaultTarget(this.store.get()))
   }
 
   /** "Back to this computer": This computer becomes the default and starts. */
   async backToLocal(): Promise<WebuiViewState> {
-    await this.switchTo(LOCAL_TARGET, false)
+    await this.servers.setDefaultServer(LOCAL_TARGET)
     return this.webuiState()
   }
 
@@ -1713,7 +1836,7 @@ export class LauncherCore {
         },
       })
     }
-    for (const r of list) targets.push({ id: r.id, name: r.name, origin: r.url, ...(this.d.remoteFetch ? { fetch: this.d.remoteFetch(r.url) } : {}) })
+    for (const r of list) targets.push({ id: r.id, name: r.name, origin: r.url, ...(this.d.webuiSessionFetch ? { fetch: this.d.webuiSessionFetch(r.url) } : {}) })
     return { enabled: desktopNotifications(c), targets, all: 1 + list.length }
   }
 
@@ -1748,8 +1871,7 @@ export class LauncherCore {
   // ---- stop ---------------------------------------------------------------------
 
   async shutdown(): Promise<void> {
-    this.monitor?.stop()
-    for (const ac of this.openTests) ac.abort()
+    this.servers?.stopAll()
     this.installer?.cancel()
     try {
       await this.supervisor?.stop()

@@ -32,7 +32,6 @@ const PAGES = [
   ['/app/scheduling', 'Placement rules'],
   ['/app/failover', 'Failover'],
   ['/app/nodes/add', 'Add a node'],
-  ['/app/p2p', 'P2P'],
 ]
 
 test.describe('Page render smoke', () => {
@@ -42,7 +41,7 @@ test.describe('Page render smoke', () => {
       // .page-title for the normal header; .empty-state-title for pages that
       // render a gated/empty state; .ac-title for Account, which shows its
       // settings tabs with or without accounts.
-      await expect(page.locator('.page-title, .view-bar__title, .empty-state-title, .dk-empty-title, .op-status__title, .op-runtime h1, .sw-page h1, .tf-title, .st-title, .ac-title').first()).toBeVisible({ timeout: 15_000 })
+      await expect(page.locator('.page-title, .view-bar__title, .empty-state-title, .dk-empty-title, .ui-empty__title, .op-status__title, .op-runtime h1, .sw-page h1, .tf-title, .st-title, .ac-title').first()).toBeVisible({ timeout: 15_000 })
       await expect(page).toHaveURL(new RegExp(path.replace(/\//g, '\\/') + '$'))
     })
   }
@@ -53,9 +52,9 @@ test.describe('Page render smoke', () => {
 const ADDON_PAGES = [
   ['/app/addons/talk/talk', 'Talk', '.talk-page'],
   ['/app/addons/studio/studio', 'Studio', '[data-testid="studio-overview"]'],
-  ['/app/addons/studio/studio/threed', 'Studio 3D', '.ws-title'],
+  ['/app/addons/studio/studio/threed', 'Studio 3D', '.studio-ws-title'],
   ['/app/addons/talk/talk', 'Talk (old address)', '.talk-page'],
-  ['/app/addons/studio/studio/threed', 'Studio 3D (old address)', '.ws-title'],
+  ['/app/addons/studio/studio/threed', 'Studio 3D (old address)', '.studio-ws-title'],
 ]
 
 test.describe('Add-on page render smoke', () => {

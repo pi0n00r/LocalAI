@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { ADMIN, MEMBER, app, installedAddon, release, sessionFor, mockAddons } from './addons-fixtures.js'
+import { ADMIN, MEMBER, app, installedAddon, release, sessionFor, mockAddons, stubInstallQueue } from './addons-fixtures.js'
 import { buildAddonBundles, installStudioAddons, packagedApp } from './studio-addon.js'
 import { mockSettings } from './settings-fixtures.js'
 import { FACE_MODEL, clipFile, faces, match, mockIdentity, people, photoFile } from './identity-fixtures.js'
@@ -185,7 +185,7 @@ test.describe('Add-on navigation', () => {
 
   // An add-on that declares a settings.sections contribution: its settings
   // live on the Settings tab of its details, and the Settings page links there.
-  const withSettings = (over = {}) => app({ id: 'sandbox', name: 'sandbox', title: 'Sandbox', description: 'Run commands.', mainPage: '/app/addons/sandbox/sandbox', ui: { slots: [{ id: 'settings', slot: 'settings.sections', component: 'SandboxSettings' }] }, ...over })
+  const withSettings = (over = {}) => app({ id: 'sandbox', name: 'sandbox', title: 'Sandbox', description: 'Run commands.', mainPage: '/app/addons/sandbox/sandbox', ui: { requestedControls: ['network-policy'], slots: [{ id: 'settings', slot: 'settings.sections', component: 'SandboxSettings' }] }, ...over })
 
   test('an administrator gets a Settings tab in the details of an add-on with settings, with the host controls it has', async ({ page }) => {
     const controlled = withSettings({ shadows: ['bash'], ui: { entry: `/api/addons/sandbox/assets/${'a'.repeat(64)}/ui.js`, sdk: { min: 2, max: 2 }, controls: ['network-policy'] } })
@@ -199,7 +199,8 @@ test.describe('Add-on navigation', () => {
     await expect(page).toHaveURL(/detail=sandbox&view=settings$/)
     await expect(pane.getByTestId('addon-detail-tab-settings')).toHaveAttribute('aria-selected', 'true')
     const block = pane.getByTestId('host-control-network-policy')
-    await expect(block).toBeVisible()
+    await expect(block.getByText('With public internet access, commands can send data to public sites as well as download from them.')).toBeVisible()
+    await expect(pane.getByTestId('network-policy-readonly')).toHaveCount(0)
     await expect(block.locator('[data-field="chats_egress_ceiling"] select')).toHaveValue('registries')
     // The audit retention stays on the Settings page: it is not owner policy.
     await expect(block.locator('[data-field="chats_egress_audit_days"]')).toHaveCount(0)
@@ -212,6 +213,18 @@ test.describe('Add-on navigation', () => {
     await expect(page.getByTestId('addon-detail')).toBeVisible()
     await expect(page.getByTestId('addon-detail-tab-settings')).toHaveCount(0)
     await expect(page.getByTestId('preview-facts')).toBeVisible()
+  })
+
+  test('Sandbox settings explain the network restriction without offering an editor', async ({ page }) => {
+    await setup(page, { pins: [], studio: false, user: ADMIN, apps: [withSettings()], installed: [installedAddon({ id: 'sandbox', title: 'Sandbox' })] })
+    await page.goto('/app/addons?detail=sandbox&view=settings')
+    const pane = page.getByTestId('addon-settings')
+    const notice = pane.getByTestId('network-policy-readonly')
+    await expect(notice).toBeVisible()
+    await expect(notice).toContainText('Host policy does not allow network access for isolated commands')
+    await expect(notice).toContainText('A chat cannot override this restriction')
+    await expect(pane.getByTestId('host-control-network-policy')).toHaveCount(0)
+    await expect(pane.locator('[data-field="chats_egress_ceiling"]')).toHaveCount(0)
   })
 
   test('a member gets no Settings tab, even from its address', async ({ page }) => {
@@ -292,14 +305,19 @@ test.describe('Add-on navigation', () => {
     await expect(page.getByTestId('addons-first-run')).toHaveCount(0)
   })
 
-  test('Install and turn on asks once, installs, then turns the add-on on', async ({ page }) => {
+  test('Install asks once and queues the add-on without turning it on', async ({ page }) => {
     const state = await setup(page, { user: ADMIN, studio: false, pins: [], releases: [release('notes', { name: 'Notes' })] })
+    const sent = await stubInstallQueue(page, state.mocked())
     await page.goto('/app/addons')
     await page.getByRole('button', { name: 'Install Notes' }).click()
     const dialog = page.getByRole('alertdialog').or(page.getByRole('dialog'))
-    await expect(dialog).toContainText('Install and turn on Notes?')
-    await dialog.getByRole('button', { name: 'Install and turn on' }).click()
-    await expect.poll(() => state.dispatchLog().filter(d => ['install', 'enable'].includes(d.action)).map(d => d.action)).toEqual(['install', 'enable'])
+    await expect(dialog).toContainText('Install Notes?')
+    await dialog.getByRole('button', { name: 'Add to queue' }).click()
+    await expect.poll(() => sent.length).toBe(1)
+    expect(sent[0].confirm).toBe('queue')
+    expect(sent[0].body.items.map(i => i.addonId)).toEqual(['notes'])
+    // Enabling stays a separate click: nothing turned it on.
+    expect(state.dispatchLog().filter(d => ['install', 'enable'].includes(d.action))).toEqual([])
   })
 
   test('a search with no result says no add-on matches, not that none are installed', async ({ page }) => {
@@ -372,7 +390,7 @@ test.describe('Add-on navigation', () => {
   test('a built-in tile draws its icon centred in the icon box', async ({ page }) => {
     await setup(page, { builtin: [{ id: 'guide', kind: 'page', titleKey: 'items.chat', icon: 'palette', mainPath: '/app/chat' }], studio: false })
     await page.goto('/app/addons')
-    const box = page.locator('.ad-icon').first()
+    const box = page.locator('.ao-icon').first()
     await expect(box.locator('svg[data-icon="palette"]')).toBeVisible()
     const offsets = await box.evaluate(el => {
       const outer = el.getBoundingClientRect()
@@ -457,7 +475,7 @@ test.describe('Add-on navigation', () => {
     await page.goto('/app/addons')
     const tile = page.locator('[data-testid="addon-tile"][data-app="notes"]')
     await expect(tile).toHaveAttribute('data-state', 'stopped')
-    await tile.locator('.ad-tile__open').click()
+    await tile.locator('.ao-tile__open').click()
     await expect(page).toHaveURL(/\/app\/addons\?detail=notes$/)
     await expect(page.getByTestId('addon-detail')).toBeVisible()
   })

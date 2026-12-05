@@ -31,7 +31,7 @@ export const GROUPS = [
   { id: 'debug', label: 'Debugging and traces', hint: 'Verbose logs, request traces, backend output', icon: 'bug' },
   { id: 'agents', label: 'Chats and collections', hint: 'Chat media models, collections, stored responses', icon: 'robot' },
   { id: 'tools', label: 'Tools', hint: 'Built-in chat tools, commands on this machine, add-ons that replace them', icon: 'wrench' },
-  { id: 'swarm', label: 'Swarm and sharing', hint: 'Peer-to-peer network, scheduling checks', icon: 'network' },
+  { id: 'swarm', label: 'Swarm and sharing', hint: 'Scheduling checks of distributed mode', icon: 'network' },
   { id: 'look', label: 'Look and feel', hint: 'Instance name, tagline, logos', icon: 'palette' },
 ]
 
@@ -45,7 +45,6 @@ export const OLD_SECTIONS = {
   performance: 'Performance',
   tracing: 'Tracing',
   api: 'API & CORS',
-  p2p: 'P2P Network',
   galleries: 'Galleries',
   apikeys: 'API Keys',
   chats: 'Chats',
@@ -56,6 +55,7 @@ export const OLD_SECTIONS = {
 
 const AGENT_RESTART = { apply: 'restart' }
 const WATCHDOG_LIVE = { apply: 'live', note: 'The watchdog restarts with the new values.' }
+const PROMPT_CACHE_LIVE = { apply: 'live', note: 'The janitor uses it at its next sweep; a model gets it when it next loads.' }
 
 // One row per real setting. `kind` picks the control:
 //   bool, text, int, duration, percent, select, model, json, lines, hosts, token,
@@ -100,10 +100,47 @@ export const FIELDS = [
     min: 50, max: 100, fallback: 0.8, default: 0.95, ...WATCHDOG_LIVE, needs: 'memory_reclaimer_enabled' },
   { key: 'max_active_backends', group: 'memory', was: 'backends', kind: 'int', label: 'Models kept loaded',
     desc: 'Maximum models to keep loaded at once. 0 means no limit, 1 keeps a single model.',
+    extra: (settings) => (settings.memory_scope === 'cluster' ? 'In distributed mode this is the limit of each worker node.' : null),
     placeholder: '0', default: 0, min: 0, ...WATCHDOG_LIVE },
+  { key: 'model_swap', group: 'memory', was: 'backends', kind: 'bool', label: 'Swap models when memory is full',
+    desc: 'When a node has no room for a model, unload the least recently used idle model to make room. When off, the request waits, then gets a 503 with Retry-After.',
+    default: true, apply: 'live' },
+  { key: 'distributed_memory_eviction', group: 'memory', kind: 'bool', label: 'Unload idle models to make room for new ones', tag: 'Cluster',
+    desc: 'When a node is full, LocalAI unloads models that are idle to make room for the one that was asked for. A model that is in use is never unloaded. The next request for an unloaded model loads it again, which takes a moment. The order and the limits follow your Models kept loaded settings in this section. A node can allow or forbid this for itself.',
+    extra: (settings) => (settings.memory_scope === 'cluster' ? null : 'Applies only in distributed mode.'),
+    default: false, apply: 'live' },
   { key: 'vram_budget', group: 'memory', was: 'performance', kind: 'text', label: 'GPU memory budget',
     desc: 'Cap the VRAM used for model allocation on this node. A percentage (80%) or an amount (12GB). Empty uses all detected VRAM.',
+    extra: (settings) => (settings.memory_scope === 'cluster' ? 'In distributed mode the budget applies on each worker node that sets none of its own.' : null),
     placeholder: 'e.g. 80% or 12GB', default: '', apply: 'live' },
+
+  // Disk tier of the llama.cpp prompt cache (core/config/prompt_cache.go,
+  // defaults from the prompt-cache flags in core/cli/run.go). The status and
+  // the Clear button are PromptCacheStatus, drawn in this group.
+  { key: 'prompt_cache_disk', group: 'memory', block: 'promptCache', kind: 'bool', label: 'Keep long prompts on disk',
+    desc: 'Keep the prompt cache of long llama.cpp prompts on disk, so a model reload does not compute them again. Each user has a separate cache. The files hold prompt text: treat them like stored chats.',
+    default: true, ...PROMPT_CACHE_LIVE },
+  { key: 'prompt_cache_disk_ttl', group: 'memory', block: 'promptCache', kind: 'duration', label: 'Keep entries for',
+    desc: 'How long an entry is kept after its last use, for example 168h (7 days).',
+    placeholder: '168h', default: '168h', ...PROMPT_CACHE_LIVE, needs: 'prompt_cache_disk' },
+  { key: 'prompt_cache_disk_shared', group: 'memory', block: 'promptCache', kind: 'bool', label: 'Share the cache between users',
+    desc: 'All users read and write one cache. Turn on only when every user may see the prompts of the others.',
+    default: false, ...PROMPT_CACHE_LIVE, needs: 'prompt_cache_disk' },
+  { key: 'prompt_cache_disk_max_size_mib', group: 'memory', block: 'promptCache', advanced: true, kind: 'int', label: 'Size cap (MiB)',
+    desc: 'Most disk the cache of this node may use. 0 is automatic: the smaller of 20 GiB and a tenth of the free disk at start.',
+    placeholder: '0', default: 0, min: 0, ...PROMPT_CACHE_LIVE },
+  { key: 'prompt_cache_disk_user_quota_mib', group: 'memory', block: 'promptCache', advanced: true, kind: 'int', label: 'Quota per user (MiB)',
+    desc: 'Most disk one user may use. 0 is automatic: an equal share of the cap when there is more than one user. -1 is no quota.',
+    placeholder: '0', default: 0, min: -1, ...PROMPT_CACHE_LIVE },
+  { key: 'prompt_cache_disk_min_tokens', group: 'memory', block: 'promptCache', advanced: true, kind: 'int', label: 'Shortest prompt kept (tokens)',
+    desc: 'A shorter prompt is never written to disk: it is faster to compute it again.',
+    placeholder: '1024', default: 1024, min: 1, ...PROMPT_CACHE_LIVE },
+  { key: 'prompt_cache_disk_low_free_mib', group: 'memory', block: 'promptCache', advanced: true, kind: 'int', label: 'Low free space (MiB)',
+    desc: 'Under this free disk the cache stops writing and deletes its oldest entries. 0 is automatic: the larger of 15% of the disk and 10 GiB.',
+    placeholder: '0', default: 0, min: 0, ...PROMPT_CACHE_LIVE },
+  { key: 'prompt_cache_disk_critical_free_mib', group: 'memory', block: 'promptCache', advanced: true, kind: 'int', label: 'Critical free space (MiB)',
+    desc: 'Under this free disk the cache turns off until the free space is above the low mark again. 0 is automatic: 5% of the disk.',
+    placeholder: '0', default: 0, min: 0, ...PROMPT_CACHE_LIVE },
 
   // ---- Speed and defaults --------------------------------------------------
   { key: 'threads', group: 'speed', was: 'performance', kind: 'int', label: 'Default threads',
@@ -113,7 +150,9 @@ export const FIELDS = [
   { key: 'artifact_download_concurrency', group: 'speed', was: 'performance', kind: 'int', label: 'Artifact Download Concurrency',
     desc: 'Maximum artifact files downloaded at once. 1 downloads one after the other.', default: 1, min: 1 },
   { key: 'max_concurrent_backend_operations', group: 'backends', was: 'backends', kind: 'int', label: 'Concurrent backend operations',
-    desc: 'Backend installs, updates and deletes that run at once. 1 runs them one after the other. Operations on the same backend never overlap.', default: 1, min: 1 },
+    desc: 'How many backend installs, upgrades and deletes run at once. The default is 2; 1 runs them one after the other. Operations on the same backend never overlap.', default: 2, min: 1 },
+  { key: 'max_concurrent_model_operations', group: 'backends', was: 'backends', kind: 'int', label: 'Concurrent model operations',
+    desc: 'How many model installs, upgrades and deletes run at once. The default is 2; 1 runs them one after the other. Operations on the same model never overlap.', default: 2, min: 1 },
   { key: 'f16', group: 'speed', was: 'performance', kind: 'bool', label: 'F16 precision',
     desc: 'Use 16-bit floating point for reduced memory use.', default: false },
 
@@ -151,8 +190,14 @@ export const FIELDS = [
   { key: 'csrf', group: 'access', was: 'api', kind: 'bool', label: 'CSRF protection', inverted: true,
     desc: 'Block forged cross-site browser requests. Requests that carry an API key are exempt.', default: true },
   { key: 'api_keys', group: 'access', was: 'apikeys', kind: 'lines', label: 'Shared API keys', sensitive: true, apply: 'live',
-    desc: 'Keys that any client may use, one per line or separated by commas. Keys set in the environment stay and cannot be removed here. Per-user keys live under Users and keys.',
+    desc: 'Keys that any client may use, one per line or separated by commas. Keys set in the environment stay and cannot be removed here. Per-user keys live under Access, API keys.',
     placeholder: 'sk-key-1\nsk-key-2' },
+  { key: 'incognito', group: 'access', was: 'chats', kind: 'select', options: ['allow', 'forbid'], label: 'Incognito chats',
+    desc: 'Let people start incognito chats in the web UI. allow: the chat page shows the incognito switch. forbid: the switch is hidden and the server refuses incognito requests. API keys never get incognito.',
+    default: 'allow', fallback: 'allow', emptyIsDefault: true, apply: 'live' },
+  { key: 'incognito_max_level', group: 'access', was: 'chats', kind: 'select', options: ['memory-off', 'zero-retention'], label: 'Highest incognito level',
+    desc: 'memory-off: an incognito chat does not read or write memory, and logs and traces stay as normal. zero-retention: also nothing of the chat is kept on the server, only usage counters. Pick memory-off when you need audit logs.',
+    default: 'zero-retention', fallback: 'zero-retention', emptyIsDefault: true, apply: 'live' },
   { key: 'mcp_connectors_allow_private', group: 'access', was: 'chats', kind: 'bool', label: 'MCP connectors may reach private networks',
     desc: 'Let the MCP servers that users add as connectors in the chats use addresses on private networks: this machine, link-local, private ranges and cloud metadata. Off, a connector can only reach public hosts, and every connection and redirect is checked at connect time. Turn it on only if your users are trusted: a connector can then probe your internal network through this server.',
     default: false, fallback: false, apply: 'live' },
@@ -221,13 +266,21 @@ export const FIELDS = [
     desc: 'Offer the chats of administrators the LocalAI admin tools, which manage this server: models, backends, settings and the state. Each chat, or saved agent, must switch the group on; a sub-agent and a run that starts by itself never has it.',
     default: true, fallback: true, apply: 'live', custom: 'tools' },
   { key: 'chats_tool_search', group: 'tools', was: 'chats', kind: 'select', options: ['auto', 'on', 'off'], label: 'Load LocalAI tools on demand',
-    desc: 'The LocalAI client and admin tool groups are large, and their schemas are sent to the model on every turn. auto: the chat sends three small tools (tool_search, tool_describe and tool_call) in their place when the schemas would take a tenth or more of the model\'s context window. on: always, and the tools of the user\'s MCP connectors load on demand too. off: never, the tools are always sent in full. The model finds and runs the tools with the same permissions as before.',
+    desc: 'The LocalAI client and admin tool groups, and the tools that an add-on marks as deferred, are large, and their schemas are sent to the model on every turn. auto: the chat sends three small tools (tool_search, tool_describe and tool_call) in their place when the schemas of a source would take a tenth or more of the model\'s context window; each source is decided on its own. on: always, and the tools of the user\'s MCP connectors load on demand too. off: never, the tools are always sent in full. The model finds and runs the tools with the same permissions as before.',
     default: 'auto', fallback: 'auto', emptyIsDefault: true, apply: 'live' },
   // The Tools tab draws this switch on the list_agents row.
   { key: 'chats_saved_agents', group: 'tools', was: 'chats', kind: 'bool', label: 'Saved agents in chats',
     desc: 'Let a chat list the user\'s saved agents and start one as a sub-agent. Each chat must still switch it on in its Tools menu, and the user needs the agents feature.',
     default: true, fallback: true, apply: 'live', custom: 'tools' },
   // The work folder of each chat (read at each turn, so live).
+  // Plugins in the Claude Code plugin format: read by the Plugins service at
+  // each request. The bounds are MinPluginMaxBytes and MaxPluginMaxBytes.
+  { key: 'plugins_user_installs', group: 'tools', was: 'chats', kind: 'bool', label: 'Users install plugins for themselves',
+    desc: 'Let users who have the plugins feature install plugins that run no code for themselves, from the Plugins tab of the Add-ons page. Off, only administrators install plugins. A plugin that runs code is always installed by an administrator, for everyone.',
+    default: true, fallback: true, apply: 'live' },
+  { key: 'plugins_max_bytes', group: 'tools', was: 'chats', kind: 'int', label: 'Largest plugin (bytes)',
+    desc: 'The most bytes the files of one plugin may take, from 1048576 to 209715200. A plugin over it is refused when it is reviewed or installed.',
+    default: 20971520, fallback: 20971520, emptyIsDefault: true, min: 1048576, max: 209715200, unit: 'bytes', apply: 'live' },
   { key: 'chats_work_folder', group: 'tools', was: 'chats', kind: 'bool', label: 'Work folder for helper files',
     desc: 'Tell the chats to put the scripts, logs and drafts they make in a work folder of each chat (Chats/<chat>/work in the user\'s files), so they do not mix with the user\'s own files. The Files pane of a chat lists them apart in either case.',
     default: true, fallback: true, apply: 'live' },
@@ -272,11 +325,14 @@ export const FIELDS = [
     desc: 'The network preset a new chat starts with, capped by the limit above.',
     default: 'off', apply: 'live' },
   { key: 'chats_egress_ports', group: 'tools', was: 'chats', kind: 'text', label: 'Command network ports', emptyIsDefault: true,
-    desc: 'The ports isolated commands may reach, comma separated. 22 and 25 are always refused.',
+    desc: 'The ports isolated commands may reach, comma separated. Ports 22 and 25 cannot be added here.',
     placeholder: '80,443', default: '80,443', apply: 'live' },
   { key: 'chats_egress_extra_registries', group: 'tools', was: 'chats', kind: 'text', label: 'Extra package registries',
     desc: 'Exact host names added to the package registries list, comma separated, for example an internal mirror. They count as registries, so they need a chat on the Custom choice (HTTPS only), and chats see them in their Custom list. To allow a host for any request, use Always allowed hosts. No patterns.',
     placeholder: 'pypi.mirror.example.org', default: '', apply: 'live' },
+  { key: 'chats_egress_allowed_destinations', group: 'tools', kind: 'text', label: 'Allowed destinations',
+    desc: 'Enter each exact domain name followed by a colon and a TCP port from 1 to 65535. Separate entries with commas. Use the ASCII form (punycode) for international names. Each entry lets this provider connect through the proxy to that host and port, not just a particular operation. Leave empty to keep the usual network rules.',
+    placeholder: 'git.example.org:22, api.example.org:8443', default: '', apply: 'live' },
   { key: 'chats_egress_allowed_hosts', group: 'tools', was: 'chats', kind: 'hosts', max: 64, label: 'Always allowed hosts',
     desc: 'Exact hosts, *.domain (descendants only, not the apex), or * (public destinations only), optionally with :port. Wildcards obey the network ceiling, allowed ports and private-address guard even when private access is enabled. Extra package registries still require exact names. Chats on the Custom choice see this list. The owner validates every change.',
     placeholder: 'api.example.org', default: '', apply: 'live' },
@@ -285,6 +341,11 @@ export const FIELDS = [
   { key: 'chats_max_iterations', group: 'tools', was: 'chats', kind: 'int', label: 'Steps per chat turn',
     desc: 'How many rounds of tool calls the model may make in one turn before it must answer (1 to 500). A turn that reaches the limit shows as paused, with a Continue button. A model whose configuration sets agent.max_iterations uses its own limit.',
     placeholder: '40', default: 40, min: 1, max: 500, apply: 'live' },
+  // The most add-on tools one chat is offered (core/config/runtime_settings_registry.go;
+  // read at each discovery, so live). Each add-on is limited to 32 tools apart from this.
+  { key: 'chats_addon_tool_limit', group: 'tools', was: 'chats', kind: 'int', label: 'Add-on tools per chat',
+    desc: 'The most add-on tools one chat is offered, from 16 to 256. Tools that replace a built-in one, such as the shell, come first. Every tool is described to the model on every turn, so a higher limit costs model context and can make the model choose worse; raise it only if chats show that add-on tools are left out. An add-on can offer at most 32 tools whatever this says.',
+    placeholder: '64', default: 64, min: 16, max: 256, apply: 'live' },
   // The limits of a chat's goal (core/config/runtime_settings_registry.go;
   // read when a turn ends, so live).
   { key: 'chats_goal_max_turns', group: 'tools', was: 'chats', kind: 'int', label: 'Automatic turns per goal',
@@ -304,6 +365,11 @@ export const FIELDS = [
   { key: 'chats_trigger_max_daily_cap', group: 'tools', was: 'chats', kind: 'int', label: 'Highest daily limit of a trigger',
     desc: 'The most runs a day that one trigger may be set to (1 to 1000). A trigger set higher runs at this limit.',
     placeholder: '1000', default: 1000, min: 1, max: 1000, apply: 'live' },
+  // The approvals of the automations (core/config/runtime_settings_registry.go;
+  // read before each step of a run, so live).
+  { key: 'automations_skip_approvals', group: 'tools', was: 'chats', kind: 'bool', label: 'Automations run without approval',
+    desc: 'Let every automation send and delete without asking a person first. The steps that would ask run at once, each automation that would have asked says so, and each skipped approval is written to the log of its run. Off by default: keep it off unless nobody else uses this server.',
+    default: false, fallback: false, apply: 'live' },
   { key: 'chats_egress_audit_days', group: 'tools', was: 'chats', kind: 'int', label: 'Command audit retention',
     desc: 'How many days the audit of the network requests of isolated commands and the audit of the commands run on this machine keep a line, from 1 to 365.',
     default: 30, fallback: 30, emptyIsDefault: true, min: 1, max: 365, unit: 'days', apply: 'live' },
@@ -347,15 +413,6 @@ export const FIELDS = [
     desc: 'How long stored responses are kept, for example 1h or 30m. 0 means they never expire.', placeholder: '1h', default: '0', apply: 'live' },
 
   // ---- Swarm and sharing ---------------------------------------------------
-  { key: 'p2p_token', group: 'swarm', was: 'p2p', kind: 'token', label: 'P2P Token', sensitive: true, apply: 'live', default: '',
-    desc: 'Generate a new token or paste an existing one to join a network. An empty token stops P2P.',
-    note: 'The peer-to-peer stack restarts.' },
-  { key: 'p2p_network_id', group: 'swarm', was: 'p2p', kind: 'text', label: 'P2P Network ID',
-    desc: 'Network identifier for grouping instances.', placeholder: 'Network ID', default: '', apply: 'live',
-    note: 'The peer-to-peer stack restarts.' },
-  { key: 'federated', group: 'swarm', was: 'p2p', kind: 'bool', label: 'Federated Mode',
-    desc: 'Enable federated instance mode for load balancing.', default: false, apply: 'live',
-    note: 'The peer-to-peer stack restarts.' },
   { key: 'distributed_disk_headroom_check', group: 'swarm', was: 'distributed', kind: 'bool', label: 'Disk headroom check',
     desc: 'Reject worker nodes that lack free space for the model, at scheduling time instead of partway through staging. Free space is measured on each worker and compared with the model size plus a small margin. Off restores selection that ignores free disk; the check still runs and warns when it would have rejected every node.',
     default: true, fallback: true, apply: 'live' },
@@ -572,6 +629,7 @@ export function systemLoopRuns(maxRuns) {
 // its advanced fields go in a disclosure right after its other fields.
 export const BLOCKS = {
   loops: { label: 'Loops and waits', advanced: 'Advanced loop limits' },
+  promptCache: { label: 'Disk prompt cache', advanced: 'Advanced disk cache limits' },
 }
 
 // The order a group draws its fields in: each field as { field }, and after

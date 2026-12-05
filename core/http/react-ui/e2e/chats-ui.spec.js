@@ -1,5 +1,6 @@
 import { test, expect } from './coverage-fixtures.js'
 import { mockChat } from './chat-fixtures.js'
+import { galleryItem, snapshotOf } from './updates-fixtures.js'
 
 // The chats page with the API stubbed, so the moments that are too quick to
 // catch on a real server can be held still: messages waiting while a turn runs,
@@ -372,6 +373,45 @@ test.describe('Chats page with a stubbed API', () => {
     await page.screenshot({ path: process.env.ERRCAUSE_SHOTS ? `${process.env.ERRCAUSE_SHOTS}/backend-missing.png` : 'test-results/backend-missing.png' })
   })
 
+  test('a backend that is too old offers its update, then the retry', async ({ page }) => {
+    const api = newChatsApi(page, failed())
+    await api.install()
+    await failedTurn(page, {
+      text: 'The model "qwen" could not be started: the backend may be too old for it. Update the backend, then retry.',
+      code: 'model_backend_outdated', model: 'qwen', backend: 'llama-cpp', retry: 8, fatal: true,
+      detail: 'the model could not be loaded: model "qwen" load is in cooldown after a recent failure; retry after 8s',
+    })
+    await page.route('**/api/backends/updates', route => route.fulfill({
+      json: snapshotOf([galleryItem('metal-llama-cpp', 'v1', 'v2')]),
+    }))
+    const upgrades = []
+    await page.route('**/api/backends/upgrade/*', route => {
+      upgrades.push(route.request().url().split('/').pop())
+      return route.fulfill({ json: { jobID: 'job-1', message: 'upgrade queued' } })
+    })
+    await page.goto('/app/chats/c1')
+
+    await expect(page.getByTestId('chat-error-reason')).toHaveText('The model "qwen" could not be started: the backend may be too old for it.')
+    await expect(page.getByTestId('chat-error-hint')).toContainText('Updates page')
+    const update = page.getByTestId('chat-error-update-backend')
+    await expect(update).toHaveText('Update metal-llama-cpp')
+    await update.click()
+    await expect(page.getByTestId('chat-error-update-started')).toBeVisible()
+    expect(upgrades).toEqual(['metal-llama-cpp'])
+    await expect(page.getByRole('button', { name: 'Retry' })).toBeVisible()
+    await page.screenshot({ path: process.env.ERRCAUSE_SHOTS ? `${process.env.ERRCAUSE_SHOTS}/backend-outdated.png` : 'test-results/backend-outdated.png' })
+  })
+
+  test('a backend that is too old with no known update offers no button', async ({ page }) => {
+    const api = newChatsApi(page, failed())
+    await api.install()
+    await failedTurn(page, { text: 'x', code: 'model_backend_outdated', model: 'qwen', backend: 'llama-cpp', fatal: true })
+    await page.route('**/api/backends/updates', route => route.fulfill({ json: snapshotOf([]) }))
+    await page.goto('/app/chats/c1')
+    await expect(page.getByTestId('chat-error-reason')).toContainText('may be too old')
+    await expect(page.getByTestId('chat-error-update-backend')).toHaveCount(0)
+  })
+
   test('an upstream that rejects the address names the endpoint and does not blame the backend', async ({ page }) => {
     const api = newChatsApi(page, failed())
     await api.install()
@@ -445,8 +485,12 @@ test.describe('Chat add-on changes', () => {
     ] } }))
     await page.goto('/app/chats/c1')
 
-    await expect(page.getByText('Changed tables: 2 applied.')).toBeVisible()
-    await expect(page.getByText('This cannot be undone.')).toBeVisible()
+    const card = page.getByTestId('addon-change-card')
+    await expect(card.getByText('Made 1 change')).toBeVisible()
+    await expect(card.getByTestId('addon-change-noundo')).toHaveText('No undo')
+    await card.getByTestId('addon-change-toggle').click()
+    await expect(card.getByText('2 applied')).toBeVisible()
+    await expect(card.getByTestId('addon-change-note')).toHaveText('This change cannot be undone.')
     await expect(page.getByRole('button', { name: 'Confirm' })).toHaveCount(0)
   })
 
@@ -459,7 +503,8 @@ test.describe('Chat add-on changes', () => {
       { seq: 2, turn: 1, role: 'tool', text: `addon__tables__rows-delete: {"table":"t"}\n${applied}`, at: '2026-10-25T10:00:01Z' },
     ] } }))
     await page.goto('/app/chats/c1')
-    await expect(page.getByText('This cannot be undone: the data it changed is too large to keep.')).toBeVisible()
+    await page.getByTestId('addon-change-toggle').click()
+    await expect(page.getByTestId('addon-change-note')).toHaveText('This change cannot be undone: the data it changed is too large to keep.')
     await expect(page.getByTestId('undo-change')).toHaveCount(0)
   })
 
@@ -488,8 +533,8 @@ test.describe('Chat add-on changes', () => {
 
   test('offers Undo for a change that has a change set, and says Undone after it', async ({ page }) => {
     const calls = await withUndoableChange(page, route => route.fulfill({ json: { resourceId: RES, changeId: 't0123abc', operationId: 'x', revision: { schema: 2, data: 3 } } }))
-    await expect(page.getByText('Changed tables: 2 applied.')).toBeVisible()
-    await expect(page.getByText('This cannot be undone.')).toHaveCount(0)
+    await expect(page.getByTestId('addon-change-card').getByText('Made 1 change')).toBeVisible()
+    await expect(page.getByTestId('addon-change-noundo')).toHaveCount(0)
     const button = page.getByTestId('undo-change')
     await expect(button).toHaveText('Undo')
     await expect(button).toHaveAttribute('title', 'Delete the 2 rows added to People')

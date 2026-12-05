@@ -12,9 +12,13 @@ import (
 	"github.com/labstack/echo/v4"
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/http/auth"
+	"github.com/mudler/LocalAI/core/priority"
+	"github.com/mudler/LocalAI/core/privacy"
+	"github.com/mudler/LocalAI/core/promptcache"
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/failover"
 	"github.com/mudler/LocalAI/core/services/galleryop"
+	"github.com/mudler/LocalAI/core/telemetry"
 	"github.com/mudler/LocalAI/core/templates"
 	"github.com/mudler/LocalAI/pkg/diagnostics"
 	"github.com/mudler/LocalAI/pkg/distributedhdr"
@@ -212,9 +216,7 @@ func (re *RequestExtractor) setModelAndConfig(initializer func() schema.LocalAIR
 			// Strip it for lookup so the listed name works on /api/chat,
 			// /v1/chat/completions, and the other model-bearing endpoints.
 			rawModelName := modelName
-			if strings.HasSuffix(modelName, ":latest") {
-				modelName = strings.TrimSuffix(modelName, ":latest")
-			}
+			modelName = config.TrimLatestTag(modelName)
 			// The one place that decides which model a paired client may use:
 			// the name the binder of this handler produced, and the name the
 			// lookup below uses. Every route of a client key goes through here,
@@ -239,9 +241,6 @@ func (re *RequestExtractor) setModelAndConfig(initializer func() schema.LocalAIR
 
 			if err != nil {
 				xlog.Warn("Model Configuration File not found", "model", modelName, "error", err)
-			} else if cfg.Model == "" && modelName != "" {
-				xlog.Debug("config does not include model, using input", "input.ModelName", modelName)
-				cfg.Model = modelName
 			}
 
 			// If a model name was specified, verify it actually exists before proceeding.
@@ -302,6 +301,25 @@ func (re *RequestExtractor) setModelAndConfig(initializer func() schema.LocalAIR
 				cfg = resolved
 			} else {
 				stopFailoverRecording(c)
+			}
+
+			// A config without parameters.model is identified by the name of
+			// the config that serves the request. Take it after alias and
+			// failover resolution: the target and every alias or chain that
+			// points to it share one backend process (keyed by ModelID), and
+			// cfg.Model is the ModelIdentity that process checks on every
+			// call (pkg/grpc/server.go checkModelIdentity). The requested
+			// name would give each of them a different identity, and the
+			// first one loaded would reject the others.
+			if cfg != nil && cfg.Model == "" {
+				served := cfg.Name
+				if served == "" {
+					served = modelName
+				}
+				if served != "" {
+					xlog.Debug("config does not include model, using the served config name", "model", served)
+					cfg.Model = served
+				}
 			}
 
 			// Check if the model is disabled
@@ -368,7 +386,23 @@ func (re *RequestExtractor) SetOpenAIRequest(c echo.Context) (err error) {
 	// Add the correlation ID to the new context
 	ctxWithCorrelationID := context.WithValue(c1, CorrelationIDKey, correlationID)
 	ctxWithCorrelationID = distributedhdr.Inherit(ctxWithCorrelationID, reqCtx)
+	// The model call runs on a context of its own: keep the incognito level.
+	ctxWithCorrelationID = privacy.WithLevel(ctxWithCorrelationID, privacy.FromContext(reqCtx))
 	ctxWithCorrelationID = diagnostics.Inherit(ctxWithCorrelationID, reqCtx)
+	ctxWithCorrelationID = telemetry.Inherit(ctxWithCorrelationID, reqCtx)
+
+	cls, err := requestPriority(c, reqCtx, re.applicationConfig, input.ServiceTier)
+	if err != nil {
+		cancel()
+		return err
+	}
+	ctxWithCorrelationID = priority.WithClass(ctxWithCorrelationID, cls)
+	ctxWithCorrelationID = promptcache.WithNamespace(ctxWithCorrelationID, PromptCacheNamespace(c))
+	// Keep the tier that applied, so a proxied request forwards the clamped
+	// value and not the one the caller asked for.
+	if input.ServiceTier != "" {
+		input.ServiceTier = cls.ServiceTier()
+	}
 
 	input.Context = ctxWithCorrelationID
 	input.Cancel = cancel
@@ -392,6 +426,21 @@ func (re *RequestExtractor) SetOpenAIRequest(c echo.Context) (err error) {
 	c.Set(CONTEXT_LOCALS_KEY_MODEL_CONFIG, cfg)
 
 	return nil
+}
+
+// PromptCacheNamespace is the disk prompt cache namespace of the request,
+// from the authenticated principal only: a paired client key has its own
+// namespace, a user (session, user API key, legacy API key) has one, and a
+// request with no principal (auth off) is local. Request Metadata never takes
+// part: it is the caller's to write.
+func PromptCacheNamespace(c echo.Context) string {
+	if key := auth.GetAPIKey(c); key != nil && key.IsClientKey() && key.ID != "" {
+		return promptcache.ClientNamespace(key.ID)
+	}
+	if u := auth.GetUser(c); u != nil && u.ID != "" {
+		return promptcache.UserNamespace(u.ID)
+	}
+	return promptcache.Local
 }
 
 // extractToolChoiceFunctionName parses a tool_choice map and returns the
@@ -739,7 +788,10 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 		config.TypicalP = input.TypicalP
 	}
 
-	xlog.Debug("input.Input", "input", fmt.Sprintf("%+v", input.Input))
+	xlog.Debug("input.Input", "input", privacy.Redact(input.Context, fmt.Sprintf("%+v", input.Input)))
+	// The parsers of the model output log what they read; a request that may
+	// not keep content gets a mark in those lines instead.
+	config.FunctionsConfig.RedactLogs = !privacy.Allows(input.Context, privacy.StoreContent)
 
 	switch inputs := input.Input.(type) {
 	case string:
@@ -880,7 +932,20 @@ func (re *RequestExtractor) SetOpenResponsesRequest(c echo.Context) (err error) 
 	// Add the correlation ID to the new context
 	ctxWithCorrelationID := context.WithValue(c1, CorrelationIDKey, correlationID)
 	ctxWithCorrelationID = distributedhdr.Inherit(ctxWithCorrelationID, reqCtx)
+	// The model call runs on a context of its own: keep the incognito level.
+	ctxWithCorrelationID = privacy.WithLevel(ctxWithCorrelationID, privacy.FromContext(reqCtx))
 	ctxWithCorrelationID = diagnostics.Inherit(ctxWithCorrelationID, reqCtx)
+	ctxWithCorrelationID = telemetry.Inherit(ctxWithCorrelationID, reqCtx)
+
+	cls, err := requestPriority(c, reqCtx, re.applicationConfig, input.ServiceTier)
+	if err != nil {
+		cancel()
+		return err
+	}
+	ctxWithCorrelationID = priority.WithClass(ctxWithCorrelationID, cls)
+	ctxWithCorrelationID = promptcache.WithNamespace(ctxWithCorrelationID, PromptCacheNamespace(c))
+	// The response echoes the tier that applied.
+	input.ServiceTier = cls.ServiceTier()
 
 	input.Context = ctxWithCorrelationID
 	input.Cancel = cancel

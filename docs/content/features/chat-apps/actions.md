@@ -112,7 +112,7 @@ still wait). Nothing runs before the owner confirms.
   confirmation repeats them. The model cannot change them after the confirmation.
   A read only proposal says what the person can do next: ask the agent to let the run
   act (when the binding allows it, see [Runs may act](#runs-may-act)), or change it later
-  on the Triggers page.
+  on the Automations page.
 - **Limits.** A binding can make 3 proposals an hour, and an owner can have 10 waiting.
 - **One-off timers.** For "in 10 minutes" or "at 18:00", the agent proposes a trigger
   that runs once: `when` is `{"in": "10 minutes"}` or `{"at": "18:00"}` (this one needs a
@@ -169,7 +169,8 @@ let them do more, per binding, with `approval.acts` in the settings of the conne
 the `act.*` permissions that a trigger proposed from a chat of this binding may carry:
 `act.files` (write files in the agent's folders), `act.addons` (use the actions of the
 agent's add-ons, including running commands through an add-on), `act.send` (send
-messages beyond where the run reports) and `act.spend` (use paid or external tools and
+messages beyond where the run reports, with `send_message`, to the approved channels of
+this connection only) and `act.spend` (use paid or external tools and
 the network). The default is an empty list. Any other name is refused with `400`. A
 present `approval` object replaces the whole object, so send `acts` again when you change
 the mode or a limit.

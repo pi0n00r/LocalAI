@@ -55,10 +55,6 @@
   "tool": {
     "running": "Running",
     "failed": "Failed",
-    "applied": "Changed {{addon}}: {{count}} applied.",
-    "appliedNone": "Changed {{addon}}.",
-    "notUndoable": "This cannot be undone.",
-    "notUndoableWhy": "This cannot be undone: {{reason}}.",
     "undo": "Undo",
     "undoing": "Undoing.",
     "undoDone": "Undone.",
@@ -70,7 +66,6 @@
     "undoDenied": "Not undone. Your role on this data does not allow it.",
     "undoUnknown": "Not sure the undo went through. Press Undo to check; it will not run twice.",
     "undoUnavailable": "Not undone. The add-on could not be reached.",
-    "waiting": "{{addon}} left this change waiting; it was not applied.",
     "refused": {
       "anAddon": "the add-on",
       "not_permitted": "You do not have the permission {{addon}} needs for this. Nothing was changed. An administrator can grant it.",
@@ -78,6 +73,45 @@
       "not_running": "{{addon}} is starting or stopped, so nothing was sent. Try again in a moment.",
       "invalid_request": "{{addon}} refused the request:",
       "said": "It said: {{message}}"
+    },
+    "card": {
+      "ran_one": "Ran 1 command",
+      "ran_other": "Ran {{count}} commands",
+      "ranOn_one": "Ran 1 command on {{name}}",
+      "ranOn_other": "Ran {{count}} commands on {{name}}",
+      "changed_one": "Made 1 change",
+      "changed_other": "Made {{count}} changes",
+      "changedOn_one": "Made 1 change in {{name}}",
+      "changedOn_other": "Made {{count}} changes in {{name}}",
+      "files_one": "1 output file",
+      "files_other": "{{count}} output files",
+      "failed_one": "1 failed",
+      "failed_other": "{{count}} failed",
+      "waiting_one": "1 not applied",
+      "waiting_other": "{{count}} not applied",
+      "canUndo_one": "1 can be undone",
+      "canUndo_other": "{{count}} can be undone",
+      "applied_one": "{{count}} applied",
+      "applied_other": "{{count}} applied",
+      "noUndoRun_one": "The command ran, so it cannot be undone.",
+      "noUndoRun_other": "The commands ran, so they cannot be undone.",
+      "noUndo_one": "This change cannot be undone.",
+      "noUndo_other": "These changes cannot be undone.",
+      "noUndoWhy_one": "This change cannot be undone: {{reason}}.",
+      "noUndoWhy_other": "These changes cannot be undone: {{reason}}.",
+      "someNoUndo_one": "1 of these changes cannot be undone.",
+      "someNoUndo_other": "{{count}} of these changes cannot be undone.",
+      "noUndoTag": "No undo",
+      "download": "A file shows only its first part here. Download it to read all of it.",
+      "exit": "Exit code {{code}}",
+      "notApplied": "Not applied",
+      "previewStart": "The first part of the file.",
+      "downloadButton": "Download",
+      "downloadFile": "Download {{name}}",
+      "review": "Review and confirm",
+      "reviewUnavailable": "The add-on is off or cannot show its approval here, so this change cannot be opened from the chat.",
+      "held_one": "1 change waits for your confirmation",
+      "held_other": "{{count}} changes wait for your confirmation"
     }
   },
   "app": {
@@ -111,7 +145,8 @@
     "pending": "Deleting",
     "mcp": "The connector is deleted with its saved token, headers and environment. A saved agent that names it can no longer use it.",
     "task": "The task is deleted. Its jobs stay until their retention passes.",
-    "connector": "The connector stops and its settings are deleted."
+    "connector": "The connector stops and its settings are deleted.",
+    "workflow": "The workflow, its runs and its start are deleted."
   },
   "memoryNotice": "Chats are kept in memory only. They are lost when the server restarts.",
   "attach": {
@@ -242,7 +277,8 @@
       "everyMinutes": "Every few minutes",
       "once": "Once",
       "cron": "Advanced (cron)",
-      "file": "When a file arrives"
+      "file": "When a file arrives",
+      "event": "When an event arrives"
     },
     "day": {
       "mon": "Mon",
@@ -342,6 +378,115 @@
           "library": "backend library",
           "addons": "add-ons"
         }
+      },
+      "op": {
+        "kind": {
+          "model": "Model",
+          "backend": "Backend",
+          "addon": "Add-on",
+          "plugin": "Plugin"
+        },
+        "done": {
+          "install": "{{kind}} {{name}} installed",
+          "delete": "{{kind}} {{name}} removed",
+          "upgrade": "{{kind}} {{name}} upgraded"
+        },
+        "failed": {
+          "install": "{{kind}} {{name}}: install failed",
+          "delete": "{{kind}} {{name}}: removal failed",
+          "upgrade": "{{kind}} {{name}}: upgrade failed"
+        },
+        "cancelled": {
+          "install": "{{kind}} {{name}}: install cancelled",
+          "delete": "{{kind}} {{name}}: removal cancelled",
+          "upgrade": "{{kind}} {{name}}: upgrade cancelled"
+        },
+        "needsReview": {
+          "install": "Add-on {{name}} needs your review to install"
+        }
+      },
+      "models": {
+        "available": {
+          "title_one": "{{count}} model update available",
+          "title_other": "{{count}} model updates available"
+        },
+        "done": {
+          "title": "Model {{name}} upgraded",
+          "body": "From {{from}} to {{to}}."
+        },
+        "failed": {
+          "title": "Model {{name}}: the upgrade failed",
+          "rolledBack": "The old version was put back and keeps serving. Reason: {{error}}",
+          "rolledBackPlain": "The old version was put back and keeps serving.",
+          "kept": "The old version keeps serving. Reason: {{error}}",
+          "keptPlain": "The old version keeps serving."
+        },
+        "removed": {
+          "title": "Model {{name}}: old version removed",
+          "body_one": "{{count}} old file deleted.",
+          "body_other": "{{count}} old files deleted."
+        },
+        "evicted": {
+          "title": "Unloaded {{names}} on {{node}} to load {{model}}"
+        }
+      },
+      "run": {
+        "title_one": "Updating {{count}} item",
+        "title_other": "Updating {{count}} items",
+        "titleAuto_one": "Automatic update: {{count}} item",
+        "titleAuto_other": "Automatic update: {{count}} items",
+        "updated_one": "{{count}} updated",
+        "updated_other": "{{count}} updated",
+        "running_one": "{{count}} running",
+        "running_other": "{{count}} running",
+        "waiting_one": "{{count}} waiting",
+        "waiting_other": "{{count}} waiting",
+        "done": "{{done}} of {{total}} done",
+        "end": {
+          "attention_one": "{{updated}} updated, {{count}} needs attention",
+          "attention_other": "{{updated}} updated, {{count}} need attention",
+          "done_one": "{{count}} updated",
+          "done_other": "{{count}} updated",
+          "auto": "Automatic: {{text}}",
+          "first": "{{name}} is still on {{version}}.",
+          "firstWhy": "{{name}} is still on {{version}}: {{reason}}.",
+          "cancelled_one": "Update run cancelled: {{count}} updated",
+          "cancelled_other": "Update run cancelled: {{count}} updated",
+          "cancelledAttention_one": "Update run cancelled: {{updated}} updated, {{count}} needs attention",
+          "cancelledAttention_other": "Update run cancelled: {{updated}} updated, {{count}} need attention",
+          "firstStart": "{{name}} is still on {{version}}: the new version did not start: {{reason}}."
+        }
+      },
+      "watch": {
+        "set": "Set the reminder for \"{{title}}\": {{when}}.",
+        "changed": "Changed the reminder for \"{{title}}\": {{when}}.",
+        "cancelled": "Cancelled the reminder for \"{{title}}\".",
+        "snoozed": "Snoozed the reminder for \"{{title}}\" to {{when}}.",
+        "snoozeUndone": "Took back the snooze of the reminder for \"{{title}}\".",
+        "skipped": "Skipped the reminder for \"{{title}}\".",
+        "skipUndone": "Took back the skip of the reminder for \"{{title}}\".",
+        "taskChanged": "Changed the task of the reminder for \"{{title}}\".",
+        "restored": "Put back the reminder for \"{{title}}\": {{when}}.",
+        "next": "Set the reminder for the next \"{{title}}\": {{when}}.",
+        "moved": "Moved the reminder for \"{{title}}\" to {{when}}.",
+        "movedStarted": "\"{{title}}\" moved; it has already started, so there is no reminder.",
+        "removed": "Cancelled the reminder for \"{{title}}\": it was removed.",
+        "woken": "\"{{title}}\" changed. Checking its reminder now.",
+        "movedBy": "\"{{title}}\" was moved. I'll remind you at {{when}}.",
+        "movedByStarted": "\"{{title}}\" was moved and has already started.",
+        "removedBy": "\"{{title}}\" was removed, so I cancelled its reminder.",
+        "wokenBy": "\"{{title}}\" changed. I'm checking whether its reminder still fits.",
+        "missed": "Missed: {{title}}. The server was down at the reminder time.",
+        "onHold": "The reminder for \"{{title}}\" is on hold while this watch is paused.",
+        "dropped": "The reminder for \"{{title}}\" was removed with its watch.",
+        "lastKnown": "Set the reminder for the next \"{{title}}\": {{when}}. It is the last time known; a change of the item sets the ones after it.",
+        "seriesEnded": "No later time of \"{{title}}\" is known, so it has no reminder now. A change of the item sets the next one."
+      },
+      "approval": {
+        "title": "{{workflow}} waits for you",
+        "step": "{{step}}: approve or reject it before it runs.",
+        "agentCall": "{{step}}: the agent wants to make a call that sends or deletes.",
+        "message": "{{step}}: {{message}}"
       }
     },
     "tabs": {
@@ -375,6 +520,36 @@
         "upgraded": "Updated {{name}}",
         "removed": "Removed {{name}}",
         "staged": "Staged {{name}}"
+      }
+    },
+    "chatsOff": "Chats are off",
+    "emptyBodyNoChats": "Updates and finished operations appear here.",
+    "runProgress": "Progress: {{title}}",
+    "runStarted": "Started {{when}}",
+    "viewProgress": "View progress",
+    "seeRun": "See the run",
+    "openUpdates": "Open Updates",
+    "updatesPending_one": "{{count}} update available",
+    "updatesPending_other": "{{count}} updates available",
+    "updatesNone": "Everything is up to date",
+    "approvals": {
+      "title": "Waiting for you",
+      "stepTitle": "{{workflow}}: {{step}}",
+      "callTitle": "{{workflow}} wants to use {{tool}}",
+      "ofOwner": "Shared by {{name}}",
+      "until": "Closes {{when}}",
+      "readOnly": "You can see this request, but only people who can edit the project can answer it.",
+      "approve": "Approve",
+      "approveEdited": "Approve with changes",
+      "reject": "Reject",
+      "edit": "Change first",
+      "badJson": "{{field}} is not written correctly. Check its brackets and quotes.",
+      "offTitle": "Approvals are off on this server.",
+      "offBody": "An administrator turned them off: automations send and delete without asking anyone.",
+      "receipt": {
+        "approved": "Approved. The automation goes on.",
+        "rejected": "Rejected. The step does not run.",
+        "closed": "Someone already answered, or the request closed."
       }
     }
   },
@@ -548,8 +723,8 @@
       "changes": "Suggested changes",
       "memory": "Memory",
       "history": "Past chats",
-      "localai_client": "LocalAI client",
-      "localai_admin": "LocalAI admin"
+      "localai_client": "{{appName}} client",
+      "localai_admin": "{{appName}} admin"
     },
     "builtinBy": "{{tools}} · built-in",
     "onDemand": "Loaded on demand",
@@ -559,6 +734,15 @@
     "servedByBuiltin": "built-in",
     "fallbackBuiltin": "{{addon}} replaces {{tool}} but cannot serve this chat now (stopped, switched off here or not granted): the built-in {{tool}} serves.",
     "fallbackNone": "{{addon}} replaces {{tool}} but cannot serve this chat now, and the built-in {{tool}} is off: this chat has no {{tool}}.",
+    "toolCap": {
+      "title": "Some add-on tools are not available in this chat",
+      "reason": "{{offered}} of {{total}} add-on tools are available. A chat can use only a limited number of them.",
+      "who": "Switch off the add-ons you do not use in this chat to make room, or ask an administrator to raise the limit.",
+      "whoAdmin": "Switch off the add-ons you do not use in this chat to make room, or raise the limit in Settings.",
+      "fix": "Open the setting",
+      "addon": "{{name}}: {{count}} not available",
+      "lost": "Add-ons that lost tools"
+    },
     "addons": "Add-ons",
     "servers": "MCP servers of the model",
     "connectors": "Your connectors",
@@ -597,7 +781,7 @@
     },
     "consent": {
       "title": "Run this command on this machine?",
-      "body": "Commands run on this machine with no isolation. They can read files that LocalAI can read and reach the internet and your network.",
+      "body": "Commands run on this machine with no isolation. They can read files that {{appName}} can read and reach the internet and your network.",
       "once": "Run once",
       "always": "Always on this instance",
       "deny": "Don't run",
@@ -873,6 +1057,8 @@
       "basics": "Connection",
       "name": "Name",
       "nameHelp": "Shown in the Tools menu of a chat.",
+      "agentsOnly": "Only for agents",
+      "agentsOnlyHelp": "Not offered in chats without an agent. A saved agent that names it still uses it.",
       "url": "Address",
       "urlHelp": "Servers on a private network are refused unless an administrator allows them.",
       "command": "Command",
@@ -956,6 +1142,13 @@
       "done": "Imported {{count}}. They are switched off: test and turn them on below.",
       "failed": "{{name}} was not imported: {{error}}",
       "left": "The servers that were not imported stay in this browser."
+    },
+    "plugin": {
+      "tag": "Plugin: {{name}}",
+      "switch": "{{name}} is turned on and off with the plugin {{plugin}}",
+      "title": "Managed by the plugin {{name}}",
+      "body": "The plugin made this connector and removes it when you turn the plugin off. You cannot change it here.",
+      "manage": "Open the plugin"
     }
   },
   "proposal": {
@@ -969,9 +1162,7 @@
     "folder": "Folder to watch",
     "saveEdit": "Save",
     "cancelEdit": "Cancel",
-    "create": "Create trigger",
     "edit": "Edit",
-    "dismiss": "Dismiss",
     "receipt": {
       "scheduled": "Scheduled:",
       "watching": "Watching:",
@@ -1026,8 +1217,17 @@
       "stop": "Switch it off or delete it in Triggers",
       "actsLabel": "Permissions",
       "limitLabel": "Time limit",
-      "limitClamped": "{{limit}}, cut to {{ceiling}} by the administrator"
-    }
+      "limitClamped": "{{limit}}, cut to {{ceiling}} by the administrator",
+      "doesLabel": "Does",
+      "tellsYouLabel": "Tells you",
+      "doesWatch": "Keeps reminders for {{source}}, {{offset}} by default.",
+      "tellsWatch": "Only when it adds something: a change someone else made, a planned brief or a clash.",
+      "tellsEvery": "After every run.",
+      "tellsOnChange": "When the answer differs from the run before.",
+      "tellsOnProblem": "Only when a run fails."
+    },
+    "approve": "Approve",
+    "notNow": "Not now"
   },
   "subAgents": {
     "label": "Sub-agents",
@@ -1069,6 +1269,8 @@
     "rules": "Rules of this chat",
     "cards": "Requests of this chat",
     "ruleAllow": "Allowed for this chat",
+    "removeSandboxLabel": "Remove the block on {{host}} for isolated commands",
+    "ruleSandboxDeny": "Blocked for isolated commands in this chat",
     "ruleDeny": "Denied for this chat",
     "aboveLimit": "above the limit, does not apply",
     "remove": "Remove",
@@ -1108,6 +1310,7 @@
     "allowedHostsOff": "They apply when the network is on.",
     "allowedHostsNote": "Custom domains added by your administrator: {{count}}.",
     "customDomains": "Custom reaches the package registries and these domains, set by your administrator:",
+    "denyDestination": "Block {{host}} in this chat",
     "customEmpty": "Custom reaches the package registries only. Your administrator has not added other domains.",
     "customLabel": "Custom domains",
     "customEdit": "Edit domains",
@@ -1377,7 +1580,8 @@
       "page": "Page",
       "dashboard": "Dashboard",
       "knowledge": "Knowledge",
-      "voice_profile": "Voice profile"
+      "voice_profile": "Voice profile",
+      "plugin": "Plugin"
     },
     "scope": {
       "user": "All your chats",
@@ -1480,6 +1684,17 @@
       "thisProject": "this project",
       "why": "Share the project with edit access again, then ask for the note again if you still want it.",
       "nameHint": "Project name taken from its folder"
+    },
+    "plugin": {
+      "label": "The plugin action",
+      "help": "The assistant asked for this. It runs as you when you confirm. Check that you want it: the assistant reads text from plugin marketplaces, which anyone can publish.",
+      "action": "Action",
+      "plugin": "Plugin",
+      "scope": "For",
+      "install": "Install",
+      "source": "Source",
+      "ref": "Branch or tag",
+      "marketplace": "Marketplace ID"
     }
   },
   "proposalsPage": {
@@ -1783,6 +1998,7 @@
     "tools": "Programs: {{tools}}",
     "notAllowed": "Your administrator has not given you this profile",
     "absent": "This release has no image for it",
+    "customAbsent": "Custom images cannot run on this host",
     "unavailable": "{{title}} is not available: {{reason}}.",
     "draft": "The new chat starts in {{title}}. Pick a profile here, or change it later in the chat.",
     "source": {
@@ -1793,7 +2009,7 @@
     "switchWarning": "Switching restarts the sandbox. Your files stay. Running processes and installed packages are lost.",
     "switchTo": "Switch to {{title}}",
     "cancel": "Cancel",
-    "preparing": "Preparing the {{title}} image, {{percent}}%",
+    "preparing": "Preparing the {{title}} image",
     "failed": "The {{title}} image could not be prepared: {{error}}",
     "fallback": "{{title}} could not be used, so commands run in {{base}}.",
     "newerImage": "A newer image is available. It applies when the sandbox restarts.",
@@ -1827,7 +2043,50 @@
       "reload": "Reload",
       "ownerError": "Owner settings are unavailable or changed: {{message}}",
       "save": "Save",
-      "loadError": "The sandbox profiles could not be read."
+      "loadError": "The sandbox profiles could not be read.",
+      "custom": {
+        "title": "Custom profiles",
+        "intro": "Profiles with your own images. Only administrators can add them. Each image must be named by digest and be in a registry that allows an anonymous pull.",
+        "new": "New profile",
+        "providerDefault": "Provider default",
+        "toolsPlaceholder": "go, make",
+        "field": {
+          "id": "ID",
+          "title": "Name",
+          "description": "Description",
+          "image": "Image (name@sha256:…)",
+          "cpus": "CPUs",
+          "memory_mib": "Memory, in MiB",
+          "disk_mib": "Disk, in MiB",
+          "tools": "Programs the image adds, separated by commas"
+        },
+        "error": {
+          "id": "ID: lower case letters, digits and -, starting with a letter, at most 32 characters. It must not repeat or be base, media or office.",
+          "title": "Name: 1 to 40 characters of plain text.",
+          "description": "Description: 1 to 200 characters of plain text.",
+          "image": "Image: use name@sha256:<digest>, at most 512 characters. A tag is not accepted.",
+          "cpus": "CPUs: 0 to 64.",
+          "memory_mib": "Memory: 0, or 256 to 262144 MiB.",
+          "disk_mib": "Disk: 0, or 64 to 1048576 MiB.",
+          "tools": "Programs: at most 24, each at most 40 characters, none repeated.",
+          "count": "There are too many custom profiles."
+        },
+        "phase": {
+          "idle": "Not prepared yet",
+          "ready": "Ready",
+          "pulling": "Preparing, {{percent}}%",
+          "failed": "Failed",
+          "absent": "No image"
+        },
+        "notOffered": "Not offered by the current backend",
+        "prepare": "Prepare now",
+        "cannotPrepare": "The current backend cannot prepare this image.",
+        "prepareError": "The image could not be prepared: {{message}}",
+        "remove": "Remove profile",
+        "add": "Add profile",
+        "limit": "You can add at most {{max}} profiles.",
+        "unsupported": "Update this add-on to add profiles with your own images."
+      }
     }
   },
   "harness": {
@@ -1852,5 +2111,172 @@
       "reason": "The setting of this chat is {{window}} tokens and the chat needs at least {{minimum}}.",
       "fix": "Use the window of the model"
     }
+  },
+  "event": {
+    "listening": "Listening:",
+    "announceAccepted": "Created {{name}}. Copy its secret now: it is shown once.",
+    "sentence": {
+      "typed": "When {{source}} sends {{type}}",
+      "any": "When {{source}} sends any event",
+      "where": " where {{matches}}",
+      "and": " and "
+    },
+    "hook": {
+      "title": "Hook address and secret",
+      "urlLabel": "Hook URL",
+      "secretLabel": "Secret (shown once)",
+      "curlLabel": "Example call",
+      "copy": "Copy",
+      "copied": "Copied",
+      "copyUrl": "Copy the hook URL",
+      "copySecret": "Copy the secret",
+      "copyCurl": "Copy the example call",
+      "paste": "Paste the URL and the secret into the sender's webhook settings. The secret is not shown again.",
+      "noSecret": "The secret is not shown again. Rotate it to get a new one.",
+      "rotate": "Rotate secret",
+      "rotateTitle": "Rotate the secret of {{name}}?",
+      "rotateBody": "The old secret stops working at once. Put the new one into the sender before its next event.",
+      "rotateConfirm": "Rotate",
+      "rotated": "New secret made.",
+      "rotateFailed": "The secret could not be rotated: {{message}}"
+    },
+    "form": {
+      "source": "Sender",
+      "sourceHint": "The name of the sender, for example github.",
+      "sourceEmpty": "Name the sender of the events.",
+      "type": "Event type",
+      "typeHint": "Leave empty to take any type of event.",
+      "matches": "Only when (one field=value per line)",
+      "matchesHint": "Up to 8 lines, for example action=opened.",
+      "createdTitle": "{{name}} is ready",
+      "done": "Done"
+    }
+  },
+  "watch": {
+    "section": "Watch",
+    "new": "New watch",
+    "titleNew": "New watch",
+    "titleEdit": "Edit {{name}}",
+    "source": "Watch",
+    "sourceHelp": "Only add-ons that report their changes are listed.",
+    "sourcePick": "Choose an add-on",
+    "types": "Changes to take",
+    "typesHelp": "Leave all unticked to take every change.",
+    "typeOneHelp": "Choose one change. An automation takes one at a time.",
+    "typeAny": "Every change",
+    "offset": "Remind me",
+    "none": "No default reminder",
+    "atTime": "At the time",
+    "minutesBefore_one": "{{count}} min before",
+    "minutesBefore_other": "{{count}} min before",
+    "hoursBefore_one": "{{count}} hour before",
+    "hoursBefore_other": "{{count}} hours before",
+    "daysBefore_one": "{{count}} day before",
+    "daysBefore_other": "{{count}} days before",
+    "minutesAfter_one": "{{count}} min after",
+    "minutesAfter_other": "{{count}} min after",
+    "hoursAfter_one": "{{count}} hour after",
+    "hoursAfter_other": "{{count}} hours after",
+    "daysAfter_one": "{{count}} day after",
+    "daysAfter_other": "{{count}} days after",
+    "allDay": "Things that last all day",
+    "allDayMorning": "In the morning, at 08:00",
+    "allDayNone": "No reminder",
+    "quiet": "Quiet hours",
+    "quietFrom": "From",
+    "quietTo": "To",
+    "quietHelp": "A reminder that falls in them comes the evening before.",
+    "tasks": "Task defaults",
+    "tasksHelp": "In your own words, for example: for calls with other people, prepare a brief 30 min ahead.",
+    "problemSource": "Choose what to watch.",
+    "problemQuiet": "Quiet hours need a start and an end.",
+    "emptyTitle": "Nothing to watch yet",
+    "emptyBody": "No installed add-on reports its changes. Install the Calendar add-on to get reminders for your events.",
+    "summary": "{{source}}, {{offset}}",
+    "watches": "Watches",
+    "state": "State",
+    "on": "On",
+    "paused": "Paused",
+    "permissions": "Edit permissions",
+    "reminders": "Upcoming reminders",
+    "remindersEmpty": "No reminders yet. The watch sets one when something is added.",
+    "dueLine": "{{when}}, {{offset}}",
+    "adjQuiet": "the evening before, outside your quiet hours",
+    "adjAllDay": "in the morning of the day",
+    "skipped": "Skipped",
+    "snoozed": "Snoozed",
+    "started": "Already started",
+    "open": "Open",
+    "snooze": "Snooze",
+    "skip": "Skip",
+    "changeTime": "Change time…",
+    "newTime": "New time",
+    "saveTime": "Save",
+    "save": "Save watch",
+    "cancel": "Cancel",
+    "undo": "Undo",
+    "doneSnooze": "Snoozed to {{when}}.",
+    "doneSkip": "Skipped. It comes back if the item moves.",
+    "doneRetime": "Moved to {{when}}.",
+    "doneUndo": "Undone.",
+    "loadFailed": "The reminders could not be read: {{message}}",
+    "sourcesFailed": "The add-ons that report changes could not be read: {{message}}",
+    "viewWatch": "View watch",
+    "saved": "Watch saved.",
+    "nameRequired": "A watch needs a name.",
+    "promptRequired": "Write what the watch should do.",
+    "promptHint": "This text starts each run of the watch.",
+    "enabledHint": "A watch that is off keeps its reminders; they wait until it is back on.",
+    "change": {
+      "title": {
+        "create": "Set a reminder for {{title}}",
+        "update": "Change the reminder for {{title}}",
+        "delete": "Cancel the reminder for {{title}}"
+      },
+      "help": "Nothing changes until you approve.",
+      "stale": "The reminder changed since this was asked for. Ask again.",
+      "watch": "Watch",
+      "when": "When",
+      "task": "Task",
+      "none": "none",
+      "receipt": {
+        "create": "Reminder set:",
+        "update": "Reminder changed:",
+        "delete": "Reminder cancelled:",
+        "dismissed": "Not changed:",
+        "undone": "Undone:"
+      },
+      "blocked": {
+        "expired": "The time to undo it is over; change the reminder on the watch's page.",
+        "edited": "The reminder changed since; change it on the watch's page.",
+        "removed": "The reminder or its watch was removed since."
+      },
+      "announce": {
+        "applied": "Approved the reminder change for {{title}}.",
+        "dismissed": "Left the reminder for {{title}} as it was.",
+        "undone": "Undid the reminder change for {{title}}."
+      }
+    }
+  },
+  "incognito": {
+    "label": "Incognito",
+    "stateOff": "Incognito: off",
+    "stateOn": "Incognito: {{level}}",
+    "about": "A private chat: it is not listed and ends when you leave it.",
+    "aboutLocked": "This chat is incognito. Turn it off to end the chat; its level cannot change.",
+    "levelLabel": "Incognito level",
+    "levels": {
+      "memory-off": "Memory off",
+      "zero-retention": "Zero retention"
+    },
+    "describe": {
+      "memory-off": "This chat does not read or save memory. It is not listed and ends when you leave it. Logs and traces are kept as usual.",
+      "zero-retention": "Nothing of this chat is kept on the server, only usage counts. It reads and saves no memory, takes no attachments, and ends when you leave it."
+    },
+    "blocked": "Not available in an incognito chat",
+    "noProject": "An incognito chat belongs to no project.",
+    "discardTitle": "End the incognito chat?",
+    "discardMessage": "The chat is deleted and cannot be opened again.",
+    "discardConfirm": "End chat"
   }
 }

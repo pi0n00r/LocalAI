@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mudler/LocalAI/core/services/nodes"
 	"github.com/mudler/LocalAI/core/services/studio/session"
 	"github.com/mudler/LocalAI/core/services/studio/store"
 	"github.com/mudler/LocalAI/core/services/workerctl"
@@ -24,7 +23,9 @@ import (
 // resumeEligible says whether the server may resume the interrupted turn of
 // this chat by itself.
 func (s *Service) resumeEligible(rec session.ChatRecord) bool {
-	return s.d.AutoResume && rec.Kind != session.KindSubAgent && rec.Origin != session.OriginConnector
+	// An add-on's agent run is not resumed: nothing would bound the resumed
+	// turn by the run limit, and its add-on reads the end of the run.
+	return s.d.AutoResume && rec.Kind != session.KindSubAgent && rec.Origin != session.OriginConnector && rec.Origin != session.OriginAddon
 }
 
 // keepResume is called when a turn has just been interrupted. It reports
@@ -92,7 +93,7 @@ func (s *Service) resumeInterruptedVia(ctx context.Context, p, conv string) (Sen
 	}
 	reply, err := s.d.Workers.StartChat(ctx, workerctl.ChatStartRequest{Principal: p, ChatID: conv, Resume: true})
 	switch {
-	case errors.Is(err, nodes.ErrNoRoute):
+	case notStarted(err):
 		s.log.Info("studio: no chat worker took the resume, running it here", "chat", conv)
 		return s.ResumeInterrupted(ctx, p, conv)
 	case err != nil:

@@ -214,19 +214,23 @@ func (a *standInAPI) gate(next echo.HandlerFunc) echo.HandlerFunc {
 				refused = true
 			}
 		}
-		var err error
 		if refused {
 			hit.Status = http.StatusForbidden
-			err = c.JSON(http.StatusForbidden, map[string]any{"error": map[string]any{"message": "feature refused", "code": 403}})
-		} else {
-			err = next(c)
-			hit.Status = c.Response().Status
+			// The in-process caller can return as soon as it sees the 403 headers.
+			a.record(hit)
+			return c.JSON(http.StatusForbidden, map[string]any{"error": map[string]any{"message": "feature refused", "code": 403}})
 		}
-		a.mu.Lock()
-		a.hits = append(a.hits, hit)
-		a.mu.Unlock()
+		err := next(c)
+		hit.Status = c.Response().Status
+		a.record(hit)
 		return err
 	}
+}
+
+func (a *standInAPI) record(hit apiHit) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.hits = append(a.hits, hit)
 }
 
 func (a *standInAPI) isDenied(user, feature string) bool {
@@ -1050,7 +1054,9 @@ var _ = Describe("the LocalAI client tools of the chats, end to end", func() {
 		// It reads 9,662 bytes with the memory, write_memory, chats and
 		// shared_get actions and the file and content arguments of projects. It reads
 		// 9,878 bytes with the attached argument of projects (216 bytes).
-		const compactBudget, clientBudget = 4700, 9900
+		// The compact budget went from 4700 to 4800 with compactBudgetBytes in
+		// 7a77eb5fbf, which added the add-on access tools to the prompt.
+		const compactBudget, clientBudget = 4800, 9900
 
 		It("keeps an administrator's turn under the admin budgets and the client group under its own", func() {
 			r := newE2ERig(scriptCall)

@@ -3,11 +3,13 @@ import { useLocation, useNavigate, useOutletContext, useSearchParams } from 'rea
 import { useTranslation } from 'react-i18next'
 import { apiUrl } from '../utils/basePath'
 import { useAuth } from '../context/AuthContext'
-import { useBranding } from '../contexts/BrandingContext'
+import { useBranding, DEFAULT_BRANDING } from '../contexts/BrandingContext'
 // eslint-disable-next-line no-unused-vars
 import ConfirmDialog from '../components/ConfirmDialog'
 // eslint-disable-next-line no-unused-vars
-import HomeConnect from '../components/HomeConnect'
+import HomeConnect, { connectBaseUrl, isConnectDismissed } from '../components/HomeConnect'
+// eslint-disable-next-line no-unused-vars
+import BrandName from '../components/BrandName'
 // eslint-disable-next-line no-unused-vars
 import ChatComposer from '../components/chat/ChatComposer'
 import { useChatEgress } from '../hooks/useChatEgress'
@@ -15,6 +17,7 @@ import { useChatSandboxProfile } from '../hooks/useChatSandboxProfile'
 // eslint-disable-next-line no-unused-vars
 import { SlashHelpCard } from '../components/chat/CommandCards'
 import { parseInvocation } from '../utils/slashCommands'
+import { withPluginDraft } from '../utils/chatPlugins'
 // eslint-disable-next-line no-unused-vars
 import { ReadyLine } from '../components/chat/EmptyChat'
 // eslint-disable-next-line no-unused-vars
@@ -26,18 +29,19 @@ import { useSetups } from '../hooks/useSetups'
 import { captureSetup, cleanName, isEdited } from '../utils/setups'
 import { toolsOnLabels } from '../utils/setupSummary'
 // eslint-disable-next-line no-unused-vars
-import SetupChip from '../components/chat/SetupChip'
+import SetupTabs from '../components/chat/SetupTabs'
 // eslint-disable-next-line no-unused-vars
 import SetupStatusLine, { SetupReason } from '../components/chat/SetupStatusLine'
 // eslint-disable-next-line no-unused-vars
 import ManageSetups from '../components/chat/ManageSetups'
 import { useChatComposer } from '../hooks/useChatComposer'
+import { withLoadedAliases } from '../utils/loadedAliases'
 import { liveBlockedReason } from '../hooks/useLive'
 // eslint-disable-next-line no-unused-vars
 import LiveButton from '../components/chat/LiveButton'
 import { useComposerDeparture } from '../hooks/useComposerTransition'
 // eslint-disable-next-line no-unused-vars
-import HomeMemoryStrip from '../components/home/HomeMemoryStrip'
+import HomeMachine from '../components/home/HomeMachine'
 // eslint-disable-next-line no-unused-vars
 import HomeResume from '../components/home/HomeResume'
 // eslint-disable-next-line no-unused-vars
@@ -71,9 +75,15 @@ import { resumeItems } from '../utils/homeConversations'
 import Skeleton from '../components/Skeleton'
 // eslint-disable-next-line no-unused-vars
 import { Button, Callout, LoadError } from '../components/ui'
+import { useSetupPage } from '../hooks/useSetupPage'
+import { useHubAuth } from '../components/hub/useHubAuth'
+import { homeSetupAction, isSetupSkipped, rememberRedirect, skipSetup, wasRedirected } from '../utils/setupPage'
 import './home.css'
 import Icon from '../components/Icon'
 import { idsText, resultParts } from '../utils/remotes'
+// eslint-disable-next-line no-unused-vars
+import { IncognitoButton, IncognitoNote } from '../components/chat/Incognito'
+import { ZERO_RETENTION, incognitoLevels, offeredLevel, rememberIncognitoChat, setIncognitoMarker } from '../utils/incognito'
 
 const DOCS_URL = 'https://localai.io'
 const ADDONS_DOCS_URL = 'https://localai.io/features/addons/#turning-the-owner-on-or-off'
@@ -123,11 +133,18 @@ export default function Home() {
   const [searchParams] = useSearchParams()
   // What the chat server says about chats here: whether files (attachments,
   // skills) work, whether chats are kept, the model that reads images.
-  const [chatServer, setChatServer] = useState({ files: true, filesReason: '', persistent: true, imageModel: '' })
+  const [chatServer, setChatServer] = useState({ files: true, filesReason: '', persistent: true, imageModel: '', incognito: null })
+  // The incognito level of the next chat, '' when off. It lives in this
+  // component only, and every request carries it while it is on.
+  const [incognito, setIncognito] = useState('')
+  useEffect(() => {
+    setIncognitoMarker(incognito)
+    return () => setIncognitoMarker('')
+  }, [incognito])
   // The composer is the chat page's (useChatComposer): the draft is Home's,
   // the switches are a draft that goes with the new chat.
   const composer = useChatComposer({
-    draftKey: HOME_DRAFT, userId: user?.id, filesOn: chatServer.files, canAgents: hasFeature('agents'),
+    draftKey: HOME_DRAFT, userId: user?.id, filesOn: chatServer.files && incognito !== ZERO_RETENTION, pluginsOn: chatServer.files, canAgents: hasFeature('agents'),
     initialModel: searchParams.get('model') || '',
   })
   // The sandbox profile and the network of the new chat: picked here, saved
@@ -288,7 +305,11 @@ export default function Home() {
   const [assistantOn, setAssistantOn] = useState(false)
   const [collectionsOn, setCollectionsOn] = useState(false)
   const [clusterData, setClusterData] = useState(null)
-  const [stripOpen, setStripOpen] = useState(false)
+  const [loadedOn, setLoadedOn] = useState(null)
+  // The element above the grid that takes the layout bar of the widgets.
+  const [barSlot, setBarSlot] = useState(null)
+  const [connectOpen, setConnectOpen] = useState(false)
+  const [connectGone, setConnectGone] = useState(isConnectDismissed)
   const [conversations, setConversations] = useState([])
   const textareaRef = useRef(null)
   const composeRef = useRef(null)
@@ -327,6 +348,26 @@ export default function Home() {
   }, [stateAddon, clearAddonState])
   useEffect(() => { checkAddons() }, [checkAddons])
   const dismissAddonNotice = () => { setAddonNotice(''); clearAddonState() }
+
+  // The setup page of an add-on (utils/setupPage.js). Only administrators are
+  // told of one, and only the home page sends them there.
+  const { features, featuresLoaded } = useHubAuth()
+  const setupPage = useSetupPage(!isAdmin ? false : !featuresLoaded ? null : features.addons !== false, i18n.language)
+  // Read once: Home clears its navigation state after it used it.
+  const [homeIntent] = useState(() => Boolean(location.search || location.state))
+  const [, setSetupSkips] = useState(0)
+  const setupAddon = setupPage.setup?.addonId || ''
+  const setupAction = homeSetupAction({
+    setup: setupPage.setup, intent: homeIntent,
+    redirected: wasRedirected(user?.id, setupAddon), skipped: isSetupSkipped(setupAddon),
+  })
+  useEffect(() => {
+    if (setupAction !== 'redirect') return
+    rememberRedirect(user?.id, setupAddon)
+    // Replaced, so Back does not land here and leave again.
+    navigate(setupPage.setup.path, { replace: true })
+  }, [setupAction, setupAddon, setupPage.setup, user?.id, navigate])
+  const skipSetupPage = () => { skipSetup(setupAddon); setSetupSkips(n => n + 1) }
 
   // Detect distributed mode.
   useEffect(() => {
@@ -384,6 +425,20 @@ export default function Home() {
   }, [])
   usePolling(fetchCluster, 5000, { enabled: distributedMode })
 
+  // Which nodes hold each loaded model: loaded_on of the installed models.
+  const fetchLoadedOn = useCallback(async () => {
+    try {
+      const data = await modelsApi.listCapabilities()
+      const next = {}
+      for (const m of data?.data || []) {
+        const names = [...new Set((m.loaded_on || []).map(n => n.node_name).filter(Boolean))]
+        if (names.length) next[m.id] = names
+      }
+      setLoadedOn(prev => keepIfSame(prev, next))
+    } catch { /* the rows show no node */ }
+  }, [])
+  usePolling(fetchLoadedOn, 5000, { enabled: distributedMode && isAdmin })
+
   // Fetch configured models (to know if any exist) and loaded models (currently running)
   const fetchSystemInfo = useCallback(async () => {
     try {
@@ -433,9 +488,12 @@ export default function Home() {
   // The new chat of Send and of Live: the chosen model, agent and drafted
   // switches, then the reasoning effort in its settings.
   const createChat = useCallback(async () => {
-    const chat = await chatsApi.create(draftModel, undefined, agentId, false, switches.draftSwitches() || undefined, projectId || undefined)
+    // An incognito chat belongs to no project; the marker is on the request.
+    const drafted = withPluginDraft(switches.draftSwitches(), composer.plugins?.draftSwitches?.())
+    const chat = await chatsApi.create(draftModel, undefined, agentId, false, drafted || undefined, incognito ? undefined : (projectId || undefined))
+    if (incognito) rememberIncognitoChat(chat.id, chat.incognito || incognito)
     // The shared projects picked in the composer are pulled into the new chat.
-    if (pulledDraft?.length) {
+    if (pulledDraft?.length && !incognito) {
       try {
         await chatProjectsApi.setChatPulled(chat.id, pulledDraft)
         chat.pulled_projects = pulledDraft
@@ -457,7 +515,7 @@ export default function Home() {
       }
     }
     return chat
-  }, [draftModel, agentId, projectId, pulledDraft, draftEffort, switches, addToast, tpj, tch, tc, saveProfileDraft, saveNetworkDraft])
+  }, [draftModel, agentId, projectId, pulledDraft, draftEffort, switches, composer.plugins, addToast, tpj, tch, tc, saveProfileDraft, saveNetworkDraft, incognito])
   const doSubmit = useCallback(async (override) => {
     const own = typeof override !== 'string'
     let text = (own ? message : override).trim()
@@ -468,13 +526,13 @@ export default function Home() {
     // drafted switches of the new chat decide which it has).
     const savedGroup = switches.builtins.find(b => b.group === 'saved_agents')
     const subOff = !!switches.builtins.find(b => b.group === 'subagents')?.off
-    const inv = own ? parseInvocation(text, { skills: switches.skills, agents: composer.agents, savedAgentsOn: !!savedGroup && !savedGroup.off && !subOff }) : null
+    const inv = own ? parseInvocation(text, { skills: switches.skills, agents: composer.agents, savedAgentsOn: !!savedGroup && !savedGroup.off && !subOff, pluginCommands: composer.plugins?.commands }) : null
     if (inv?.error) {
       addToast(tch(`slash.errors.${inv.error}`, { name: inv.name }), 'warning')
       return
     }
     const command = inv ? { skill: inv.skill, agent: inv.agent } : undefined
-    const invoked = inv ? (inv.skill ? { kind: 'skill', name: inv.skill } : { kind: 'agent', name: inv.agent.name, id: inv.agent.id }) : undefined
+    const invoked = inv ? (inv.skill ? { kind: inv.kind === 'command' ? 'command' : 'skill', name: inv.skill } : { kind: 'agent', name: inv.agent.name, id: inv.agent.id }) : undefined
     if (inv) text = inv.text
     if (!selectedModel) {
       addToast(t('input.selectModelToast'), 'warning')
@@ -503,7 +561,7 @@ export default function Home() {
       addToast(err.message || tc('errors.send'), 'error')
       setSending(false)
     }
-  }, [message, files, sending, selectedModel, composer.agents, switches, drafts, addToast, navigate, t, tc, tch, beginSend, failSend, handOff, createChat])
+  }, [message, files, sending, selectedModel, composer.agents, composer.plugins, switches, drafts, addToast, navigate, t, tc, tch, beginSend, failSend, handOff, createChat])
 
   // Live: the chat is created as Send creates it, without a message, and opens
   // with state.live; the chat page starts Live there (Chat.jsx). The text
@@ -604,7 +662,7 @@ export default function Home() {
     chatsApi.list(1, 'chat', 'person').then(r => {
       if (!live) return
       setConversations(resumeItems(r.conversations))
-      setChatServer({ files: r.files !== false, filesReason: r.files_reason || '', persistent: r.persistent !== false, imageModel: r.image_model || '' })
+      setChatServer({ files: r.files !== false, filesReason: r.files_reason || '', persistent: r.persistent !== false, imageModel: r.image_model || '', incognito: r.incognito || null })
     }).catch(() => { if (live) setConversations([]) })
     return () => { live = false }
   }, [])
@@ -654,14 +712,13 @@ export default function Home() {
   const examplesOn = chatsOn && configuredModels !== null && !firstRun
   const examplesGone = useExamplesGone(examplesOn)
   const loadedCount = loadedList.length
-  const loadedIds = useMemo(() => new Set(loadedList.map(m => m.id)), [loadedList])
+  // An alias is warm when its target is loaded: the server lists the target only.
+  const loadedIds = useMemo(() => withLoadedAliases(new Set(loadedList.map(m => m.id)), composer.models), [loadedList, composer.models])
 
   // Staging a model onto a worker is the one load this page can see: the
   // operations list reports it. An OOM on a single host surfaces in the chat.
   const stagingOp = operations.find(op => op.taskType === 'staging' && !op.error && !op.isQueued && !op.isDeletion)
   const failedOp = operations.find(op => op.taskType === 'staging' && op.error)
-  const stripBusy = !!stagingOp || !!failedOp
-  useEffect(() => { if (stripBusy) setStripOpen(true) }, [stripBusy])
 
   const addonRegistry = useAddonHomeCommands()
   const addonOptions = { nativeNames: reservedNames(), skillNames: usableSkills(switches.skills).map(s => s.name), language: addonRegistry.language }
@@ -697,8 +754,8 @@ export default function Home() {
       case 'installed': navigate('/app/models?view=installed'); break
       case 'import': navigate('/app/import-model'); break
       case 'stop':
-        setStripOpen(true)
         stripRef.current?.scrollIntoView?.({ block: 'nearest', behavior: reducedMotion() ? 'auto' : 'smooth' })
+        stripRef.current?.querySelector('[data-stop]')?.focus({ preventScroll: true })
         break
       case 'agents': navigate('/app/agents'); break
       case 'mcp': navigate('/app/mcp-connectors'); break
@@ -769,24 +826,69 @@ export default function Home() {
     )
   }
 
+  // A persona (avatar, name or headline) takes the place of the product mark;
+  // the operator's own branding is drawn instead of LocalAI's.
+  const ownAvatar = !agentPicked && (identity.avatar || identity.name)
+  const persona = ownAvatar || identity.headline
+  const horizontal = branding.logoHorizontalUrl !== DEFAULT_BRANDING.logoHorizontalUrl
+  const machineShown = !firstRun && !!loadedModels && (!modelsFailed || configuredModels !== null)
+  const machineSkeleton = modelsLoading && isAdmin
+  const resumeShown = !chatsWidget && (!firstRun || conversations.length > 0)
+  const resumeList = resumeShown && (
+    <HomeResume
+      items={conversations}
+      onResume={resumeConversation}
+      onAll={() => navigate('/app/chats/all')}
+      emptyHint={(
+        <div className="home-examples" aria-label={t('jump.examples')}>
+          {(isAdmin ? ['/gallery', '/import'] : []).concat(addonExamples).map(c => (
+            <code key={c}>{c}</code>
+          ))}
+        </div>
+      )}
+    />
+  )
+
   return (
     <div className="home-page" data-depart={depart || undefined}>
       {chatsOn && <BackgroundLayer bgKey="homeBackground" testId="home-bg" />}
       <div className="home-col">
         <header className="home-header">
-          {!agentPicked && (identity.avatar || identity.name) && (
-            <AssistantAvatar avatar={identity.avatar} name={identity.name} size="md" testId="home-assistant-avatar" />
+          {persona ? (ownAvatar && (
+            <div className="home-brand home-brand--persona">
+              <AssistantAvatar avatar={identity.avatar} name={identity.name} size="md" testId="home-assistant-avatar" />
+              {identity.name && <span className="home-brand__name">{identity.name}</span>}
+            </div>
+          )) : (
+            <div className="home-brand" data-testid="home-brand">
+              {horizontal ? (
+                <img className="home-brand__wide" src={apiUrl(branding.logoHorizontalUrl)} alt={branding.instanceName} />
+              ) : (
+                <>
+                  <img className="home-brand__mark" src={apiUrl(branding.logoUrl)} alt="" data-brand-default={branding.logoUrl === DEFAULT_BRANDING.logoUrl ? '' : undefined} />
+                  <span className="home-brand__name"><BrandName /></span>
+                </>
+              )}
+            </div>
           )}
-          <h1 className="home-greeting" data-testid="home-headline">{identity.headline || t(`greeting.${greetingKey()}`)}</h1>
-          <span className="home-date">{dateLabel}</span>
+          <div className="home-header__line" data-persona={persona ? 'true' : undefined}>
+            <h1 className="home-greeting" data-testid="home-headline">{identity.headline || t(`greeting.${greetingKey()}`)}</h1>
+            <span className="home-date">{dateLabel}</span>
+          </div>
         </header>
 
         <div className="home-compose" ref={composeRef}>
-          {chatsOn && !firstRun && (
-            <ShortcutsRow
-              filesOn={chatServer.files}
-              onPick={pickShortcut}
-              onEditWithAssistant={() => { setMessage(tw('wellKnown.shortcuts.assistantPrompt')); textareaRef.current?.focus() }}
+          {setupsShown && (
+            <SetupTabs
+              list={setups.list}
+              activeId={activeSetup?.id || ''}
+              edited={setupEdited}
+              missing={keptMissing}
+              inactiveReason={agentPicked ? tch('setup.agentReason') : ''}
+              reasonId="setup-chip-reason"
+              onPick={(s) => { setNaming(false); applySetup(s) }}
+              onSaveAs={() => setNaming(true)}
+              onManage={() => setManageOpen(true)}
             />
           )}
           {!chatServer.persistent && <p className="cx-notice" role="note">{tc('memoryNotice')}</p>}
@@ -795,27 +897,23 @@ export default function Home() {
             composer={composer}
             sandboxProfile={sandboxProfile}
             egress={egress}
-            filesOn={chatServer.files}
+            filesOn={chatServer.files && incognito !== ZERO_RETENTION}
             loadedIds={loadedIds}
             imageModel={chatServer.imageModel}
             pickerRef={pickerRef}
-            lead={setupsShown && (
-              <SetupChip
-                list={setups.list}
-                activeId={activeSetup?.id || ''}
-                edited={setupEdited}
-                inactiveReason={agentPicked ? tch('setup.agentReason') : ''}
-                reasonId="setup-chip-reason"
-                onPick={(s) => { setNaming(false); applySetup(s) }}
-                onSaveAs={() => setNaming(true)}
-                onManage={() => setManageOpen(true)}
-              />
-            )}
             chips={<ReasoningChips effort={draftEffort} onEffort={setDraftEffort} />}
+            incognito={incognito}
             pickerDisabled={firstRun}
             pickerPlaceholder={firstRun ? t('picker.noneSelected') : undefined}
             onDictateError={(m) => addToast(m, 'error')}
             live={<LiveButton live={liveHome} />}
+            mode={(
+              <IncognitoButton
+                levels={incognitoLevels(chatServer.incognito)}
+                level={incognito}
+                onChange={(l) => setIncognito(l ? offeredLevel(chatServer.incognito, l) : '')}
+              />
+            )}
             onSubmit={doSubmit}
             canSend={canSend}
             sending={sending}
@@ -829,6 +927,7 @@ export default function Home() {
             textareaTestId="home-input"
             sendTestId="home-send"
           />
+          <IncognitoNote level={incognito} />
           {isAdmin && addonProjection.diagnostics.length > 0 && (
             <details data-testid="addon-command-diagnostics">
               <summary>{t('slash.commandDiagnostics')}</summary>
@@ -884,30 +983,34 @@ export default function Home() {
           <span className="sr-only" aria-live="polite">{liveNote}</span>
         </div>
 
-        {/* The page area of home.json: a page below the composer, under a strip
-            the shell draws. A failure of the page replaces only this area. */}
         {chatsOn && !firstRun && (
-          <Suspense fallback={null}>
-            <PageAreaHost wk={homeFile} />
-          </Suspense>
-        )}
-
-        {/* The examples and the widgets read the pages strings, which load
-            when they first show. Their own boundary keeps that wait to them:
-            without it the route's boundary hides all of Home, and the
-            composer loses the focus and what was typed meanwhile. */}
-        {examplesOn && (
-          <Suspense fallback={null}>
-            <HomeExamples
-              enabled={examplesOn}
-              name={userFile.doc?.data?.name || user?.name || ''}
-              onPick={pickExample}
-              addToast={addToast}
-            />
-          </Suspense>
+          <ShortcutsRow
+            quiet
+            filesOn={chatServer.files}
+            onPick={pickShortcut}
+            onEditWithAssistant={() => { setMessage(tw('wellKnown.shortcuts.assistantPrompt')); textareaRef.current?.focus() }}
+          />
         )}
 
         <div className="home-below">
+          {(setupAction === 'unavailable' || setupAction === 'unfinished') && (
+            <Callout
+              tone={setupAction === 'unavailable' ? 'warn' : 'info'} role="note" testId="home-setup-notice"
+              title={t(setupAction === 'unavailable' ? 'notice.setupDownTitle' : 'notice.setupOpenTitle')}
+              actions={(
+                <>
+                  {setupAction === 'unavailable'
+                    ? <Button size="sm" onClick={setupPage.refresh}>{t('notice.setupRetry')}</Button>
+                    : <Button size="sm" onClick={() => navigate(setupPage.setup.path)}>{t('notice.setupContinue')}</Button>}
+                  {setupAction === 'unavailable' && <Button size="sm" onClick={() => navigate('/app/addons')}>{t('notice.setupAddons')}</Button>}
+                  <Button size="sm" variant="ghost" onClick={skipSetupPage}>{t('notice.setupSkip')}</Button>
+                </>
+              )}
+            >
+              {t(setupAction === 'unavailable' ? 'notice.setupDownBody' : 'notice.setupOpenBody', { name: setupPage.name })}
+            </Callout>
+          )}
+
           {addonNotice && (
             <Callout
               tone="info" icon="puzzle" role="note" testId="home-addons-off"
@@ -947,44 +1050,71 @@ export default function Home() {
             </Callout>
           )}
 
-          <div ref={stripRef}>
-            {modelsLoading ? (
-              <div className="home-strip home-strip--skeleton" aria-hidden="true" data-testid="home-strip-skeleton">
-                <Skeleton variant="line" width="60%" />
-              </div>
-            ) : firstRun ? (
-              <div className="home-strip home-strip--idle" data-testid="home-strip-idle">
-                <div className="home-strip__head home-strip__head--static">
-                  <span className="home-dot home-dot--cold" aria-hidden="true" />
-                  <span>{t('strip.firstRun')}</span>
-                </div>
-              </div>
-            ) : !modelsFailed || configuredModels !== null ? (
-              <HomeMemoryStrip
-                open={stripOpen}
-                onOpenChange={setStripOpen}
-                models={loadedModels}
-                resources={resources}
-                cluster={cluster}
-                stagingOp={stagingOp}
-                failedOp={failedOp}
-                onStop={handleStopModel}
-                onStopAll={handleStopAll}
-              />
-            ) : null}
-          </div>
-
         </div>
 
+        {/* The page area of home.json: a page below the composer, under a strip
+            the shell draws. A failure of the page replaces only this area. */}
         {chatsOn && !firstRun && (
-          <div>
-            <Suspense fallback={null}>
-              <HomeWidgets wk={homeFile} conversations={conversations} onResume={resumeConversation} onAsk={askLayout} editRequest={editLayout} />
-            </Suspense>
-          </div>
+          <Suspense fallback={null}>
+            <PageAreaHost wk={homeFile} />
+          </Suspense>
         )}
 
-        {firstRun && (
+        {/* The grid: jump back in, the machine, the user's widgets, then the
+            examples. The first-run guide takes its place. */}
+        <div className="home-gridarea">
+          <div ref={setBarSlot} className="home-gridarea__bar" />
+          <div className="home-bento">
+            {!firstRun && resumeList}
+            {(machineShown || machineSkeleton || firstRun) && (
+              <div ref={stripRef} className="home-bento__machine">
+                {machineSkeleton ? (
+                  <div className="home-strip home-strip--skeleton" aria-hidden="true" data-testid="home-strip-skeleton">
+                    <Skeleton variant="line" width="60%" />
+                  </div>
+                ) : firstRun ? (
+                  <p className="home-strip--idle" data-testid="home-strip-idle">
+                    <span className="home-dot home-dot--cold" aria-hidden="true" />
+                    <span>{t('strip.firstRun')}</span>
+                  </p>
+                ) : (
+                  <HomeMachine
+                    models={loadedModels}
+                    loadedOn={loadedOn}
+                    resources={resources}
+                    cluster={cluster}
+                    stagingOp={stagingOp}
+                    failedOp={failedOp}
+                    onStop={handleStopModel}
+                    onStopAll={handleStopAll}
+                  />
+                )}
+              </div>
+            )}
+          </div>
+          {chatsOn && !firstRun && (
+            <Suspense fallback={null}>
+              <HomeWidgets wk={homeFile} conversations={conversations} onResume={resumeConversation} onAsk={askLayout} editRequest={editLayout} barSlot={barSlot} />
+            </Suspense>
+          )}
+          {/* The examples read the pages strings, which load when they first
+              show. Their own boundary keeps that wait to them: without it the
+              route's boundary hides all of Home, and the composer loses the
+              focus and what was typed meanwhile. */}
+          {examplesOn && (
+            <Suspense fallback={null}>
+              <HomeExamples
+                enabled={examplesOn}
+                name={userFile.doc?.data?.name || user?.name || ''}
+                onPick={pickExample}
+                addToast={addToast}
+              />
+            </Suspense>
+          )}
+        </div>
+
+        {/* The first-run guide waits to learn of a setup page, which takes its place. */}
+        {firstRun && !setupPage.checking && setupAction !== 'redirect' && (
           <div className="home-first">
             <HomeFirstRun
               addToast={addToast}
@@ -1003,20 +1133,7 @@ export default function Home() {
           </div>
         )}
 
-        {!chatsWidget && <div>
-          <HomeResume
-            items={conversations}
-            onResume={resumeConversation}
-            onAll={() => navigate('/app/chats/all')}
-            emptyHint={(
-              <div className="home-examples" aria-label={t('jump.examples')}>
-                {(isAdmin ? ['/gallery', '/import'] : []).concat(addonExamples).map(c => (
-                  <code key={c}>{c}</code>
-                ))}
-              </div>
-            )}
-          />
-        </div>}
+        {firstRun && resumeList}
 
         <div className="home-libline" data-testid="home-library">
           <span>{t('library.label')}</span>
@@ -1049,12 +1166,20 @@ export default function Home() {
               </button>
             </>
           )}
+          {!connectGone && (
+            <button
+              type="button" className="home-ghost" data-testid="home-connect-toggle" aria-expanded={connectOpen} aria-controls="home-connect"
+              title={connectBaseUrl()} onClick={() => setConnectOpen(v => !v)}
+            >
+              {t('library.connect')}
+            </button>
+          )}
           <a className="home-ghost" href={DOCS_URL} target="_blank" rel="noopener noreferrer">
             {t('quickLinks.documentation')} <code>/docs</code>
           </a>
         </div>
 
-        <HomeConnect />
+        {connectOpen && !connectGone && <HomeConnect embedded onDismiss={() => setConnectGone(true)} />}
       </div>
 
       <ConfirmDialog

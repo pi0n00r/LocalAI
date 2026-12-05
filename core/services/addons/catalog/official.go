@@ -26,10 +26,29 @@ const (
 	officialSignerPrefix = "https://github.com/mudler/LocalAI/.github/workflows/addons-package.yml@"
 )
 
+// ReleaseAssetHosts are the hosts a library index or an archive download may
+// be redirected to. GitHub answers a release asset URL
+// (github.com/<owner>/<repo>/releases/download/<tag>/<file>) with a 302 to a
+// short-lived signed URL on its object store, so the official index of a
+// release cannot be read without following that hop. Only these https hosts
+// are followed, and the content keeps its own trust anchor: the signature
+// policy and the pinned digests of the entries. It is a variable so a test can
+// add an address it serves.
+var ReleaseAssetHosts = []string{
+	"github.com",
+	"raw.githubusercontent.com",
+	"objects.githubusercontent.com",
+	"release-assets.githubusercontent.com",
+}
+
 // releaseVersionRE matches the version of a tagged build: v<semver>. The
 // output of git describe for a commit after a tag (v1.2.3-14-gabc1234) does not
 // match, so such a build reads the development library.
 var releaseVersionRE = regexp.MustCompile(`^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z]+(\.[0-9A-Za-z-]+)*)?$`)
+
+// IsReleaseVersion reports whether version is the version of a tagged build
+// (v<semver>), which reads the files of its own tag rather than master.
+func IsReleaseVersion(version string) bool { return releaseVersionRE.MatchString(version) }
 
 // OfficialLibrary is the library a standard install registers on its first
 // start. A release build (internal.Version is a v<semver> tag) reads the index
@@ -83,6 +102,17 @@ func IsOfficialAddonURL(url string) bool { return isOfficialAddonURL(url) }
 // with sigstore.
 func IsOfficialPackage(sourceID, sourceURL, verification string) bool {
 	return sourceID == OfficialLibraryID && verification == "sha256+sigstore" && isOfficialAddonURL(sourceURL)
+}
+
+// IsOfficialSigner reports whether identity is the signer the shipped add-on
+// library has used: the packaging workflow on master or on a release tag.
+func IsOfficialSigner(identity string) bool {
+	ref, ok := strings.CutPrefix(identity, officialSignerPrefix)
+	if !ok {
+		return false
+	}
+	tag, isTag := strings.CutPrefix(ref, "refs/tags/")
+	return ref == "refs/heads/master" || (isTag && releaseVersionRE.MatchString(tag))
 }
 
 // IsOfficialSource reports whether a library is the official add-on library:

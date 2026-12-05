@@ -18,17 +18,19 @@ Open **Admin → Settings** in the web UI (`/app/settings`). The page lists ever
 
 | Group | Settings it holds |
 |---|---|
-| Models in memory | Watchdog (idle and busy checks, timeouts, interval), eviction (force when busy, largest first, retries, retry interval), free memory automatically and its threshold, models kept loaded, GPU memory budget |
+| Models in memory | Watchdog (idle and busy checks, timeouts, interval), eviction (force when busy, largest first, retries, retry interval), free memory automatically and its threshold, models kept loaded, swap models when memory is full, GPU memory budget, the [disk prompt cache]({{%relref "/models/disk-prompt-cache" %}}) (on or off, time to live, size cap, quota per user, shortest prompt, shared cache, free-space marks) with its state and a **Clear** button |
 | Speed and defaults | Default threads, default context size, artifact download concurrency, F16 |
 | Backends and galleries | Automatic backend upgrades, development backends, gallery loading on boot, the persistent VRAM cache, the model and backend gallery lists |
 | Access and security | CORS and allowed origins, CSRF protection, shared API keys, whether MCP connectors may reach private networks |
 | Debugging and traces | Verbose debug logging, API traces and their limits, backend logging |
 | Chats and collections | The collections service (Knowledge in the sidebar), the helper models of the chats, the response store TTL, shared pages (`shared_pages_enabled`: the pages of shared folders; see [Pages]({{% relref "/features/pages-and-home/pages" %}})), the pages that people share (`user_page_shares_enabled`), the page area of Home (`home_page_area_enabled`), the offers from the assistant |
 | Tools | The built-in chat tools (web search, web pages, LocalAI client and admin tools), commands on this machine and their network limits, limits for steps, goals, loops and triggers |
-| Swarm and sharing | P2P token, network ID and federated mode, the disk headroom check |
+| Swarm and sharing | The disk headroom check of distributed mode |
 | Look and feel | Instance name, tagline, the three logos |
 
-With the default name "LocalAI", the sidebar, the sign-in page and the mobile title draw "AI" in the brand colour, and the first-run guide on Home shows the LocalAI llama beside step 1. When you set your own instance name or logo, the name is plain text, your logo is used as before, and the llama is not shown.
+With the default name "LocalAI", Home, the sign-in page and the mobile title draw "AI" in the brand colour, and the first-run guide on Home shows the LocalAI llama beside step 1. When you set your own instance name or logo, the name is plain text, your logo is used as before, and the llama is not shown. Sentences on the Home, sign-in and chat screens that name the product use your instance name.
+
+An add-on with the [branding operations]({{% relref "/addons/contract-reference/host-operations" %}}#branding) can put its own name, tagline, images and accent colours under these settings. What you set here always wins, field by field. The settings page shows your own values, so an empty name field can stand beside a name that the add-on set. An image of an add-on cannot be reset here: upload your own to replace it. To remove the add-on's branding, uninstall or disable the add-on or revoke its grant.
 
 Search at the top of the page matches a setting's name, description and key, and the group. It also matches the name of the section a setting used to be under, so a search for "Watchdog" still finds the watchdog settings. Each result says where the setting used to be.
 
@@ -70,6 +72,8 @@ Changes to watchdog settings are applied immediately by restarting the watchdog 
 - **Force Eviction When Busy**: Allow evicting models even when they have active API calls (default: disabled for safety). **Warning:** Enabling this can interrupt active requests
 - **LRU Eviction Max Retries**: Maximum number of retries when waiting for busy models to become idle before eviction (default: 30)
 - **LRU Eviction Retry Interval**: Interval between retries when waiting for busy models (default: `1s`)
+- **Swap models when memory is full** (`model_swap`, default on, applies at once): when a new model needs room (the active model limit is reached, or a loaded model holds the same concurrency group), unload the least recently used idle model to make room. When off, LocalAI never unloads a model for another one: the request waits for the LRU retry window (retries x interval) and, if no room frees up, gets `503` with a `Retry-After` header. The idle watchdog and the memory reclaimer still unload models. The flag is `--model-swap` (`--no-model-swap`, environment `LOCALAI_MODEL_SWAP=false`)
+- **Unload idle models to make room for new ones** (`distributed_memory_eviction`, default off, distributed mode only, applies at once): when the size of a model comes from its weight file and no worker node has that much free memory, unload least recently used idle models on a node to make room. A model in use is never unloaded, and the next request for an unloaded model loads it again. The load is never refused. A worker can allow or forbid it for its node, and an administrator can choose **Inherit**, **Allow** or **Never** for each node in its panel on the Workers page. In Settings the row shows how many nodes follow the switch, always allow it or never do, with a link to the Workers page. The flag is `--distributed-memory-eviction` (environment `LOCALAI_DISTRIBUTED_MEMORY_EVICTION`). See [Eviction for memory]({{%relref "/administration/distributed-mode#eviction-for-memory" %}})
 
 > **Note:** The "Single Backend" setting is deprecated. Use "Max Active Backends" set to `1` for single-backend behavior.
 
@@ -80,15 +84,46 @@ By default, LocalAI will skip evicting models that have active API calls to prev
 1. The system will wait for models to become idle
 2. It will retry eviction up to the configured maximum number of retries
 3. The retry interval determines how long to wait between attempts
-4. If all retries are exhausted, the system will proceed (which may cause out-of-memory errors if resources are truly exhausted)
+4. If all retries are exhausted, the system will proceed (which may cause out-of-memory errors if resources are truly exhausted). With **Swap models when memory is full** off, the request gets `503` with `Retry-After` instead
 
 You can configure these settings via the web UI or through environment variables. See [VRAM Management]({{%relref "/models/vram-management" %}}) for more details.
+
+#### Memory settings in distributed mode
+
+In distributed mode the settings of **Models in memory** are cluster settings: they are stored once for all frontends (see [Memory settings across frontends]({{%relref "/administration/distributed-mode#memory-settings-across-frontends" %}})) and each one applies to every worker node. The Settings page says so above the group. Five of them can differ per node ([Per-node memory limits]({{%relref "/administration/distributed-mode#per-node-memory-limits" %}})).
+
+| Setting | Single mode | Distributed mode |
+|---|---|---|
+| `max_active_backends` (Models kept loaded) | Models loaded on this machine | Models on each node: loaded, loading and staging replicas. Per node |
+| `model_swap` (Swap models when memory is full) | Unload the least recently used idle model for a new one | The same on each node. Off: a full node is skipped; when every node is full the request gets `503` with `Retry-After`. Per node |
+| `distributed_memory_eviction` (Unload idle models to make room for new ones) | No effect | Unload idle models on a node for a model whose size comes from its weight file, when no node has the room. Per node (`allow`, `never` or `inherit`) |
+| `size_aware_eviction` | Unload the largest model first | Unload the largest replica first (size from the load estimate) |
+| `lru_eviction_max_retries`, `lru_eviction_retry_interval` | The wait for a busy model to become idle | The same, capped by the request's own wait. While the scheduler chooses a node, the wait is at most 2.5 seconds when the request (or the replica reconciler) has no deadline |
+| `force_eviction_when_busy` | Unload a model that serves requests | Unload a replica that serves requests |
+| `watchdog_idle_*` | Unload models idle longer than the timeout | Unload replicas idle longer than the timeout, also of models with no scheduling rule; a rule's `min_replicas`, pinned models and warm failover targets stay |
+| `memory_reclaimer_*` | Unload when this machine's memory passes the threshold | Unload on each node whose memory passes its threshold, and keep `(1 - threshold)` of the node's memory free when placing a model. Per node (threshold): a threshold set for one node also turns the reclaimer on there; `0.90` on unified-memory nodes when the cluster names no reclaimer setting |
+| `vram_budget` (GPU memory budget) | Cap of this machine | Cap of each worker that sets none of its own. Per node |
+
+The busy watchdog (`watchdog_busy_*`) still acts only on the backends that a frontend starts itself. In distributed mode a frontend's own watchdog handles only the backends it started; the replicas on the workers are the cluster's to unload.
+
+### Disk Prompt Cache Settings
+
+The `llama-cpp` backend can keep the prompt cache of long prompts on disk, per user. See [Disk Prompt Cache]({{%relref "/models/disk-prompt-cache" %}}) for what it stores and how long.
+
+- **Keep long prompts on disk** (`prompt_cache_disk`): on by default. Backends get a change when they next start
+- **Keep entries for** (`prompt_cache_disk_ttl`): time to keep an entry after its last use (default: `168h`)
+- **Share the cache between users** (`prompt_cache_disk_shared`): one cache for all users (default: off)
+- **Size cap** (`prompt_cache_disk_max_size_mib`), **Quota per user** (`prompt_cache_disk_user_quota_mib`), **Shortest prompt kept** (`prompt_cache_disk_min_tokens`), **Low free space** (`prompt_cache_disk_low_free_mib`) and **Critical free space** (`prompt_cache_disk_critical_free_mib`): advanced limits. `0` is automatic for the size, the quota and the marks; `-1` is no quota
+
+In distributed mode these are cluster settings, like the memory settings: they are stored once in the database, every frontend applies them, and every worker gets them over the control channel. See [Disk prompt cache across nodes]({{%relref "/administration/distributed-mode#disk-prompt-cache-across-nodes" %}}).
+
+The block also shows the size of the cache, the free disk, the cap in effect and the state of each node, and a **Clear** button that deletes the cache of every user and model.
 
 ### Performance Settings
 
 - **Threads**: Number of threads used for parallel computation (recommended: number of physical cores)
 - **Context Size**: Context size for models that set no `context_size` of their own. A value in a model's configuration always wins, and so does any value you set here over the automatic size. Unset (the default), a model that can serve chats gets `32768` tokens, capped by what it was trained for and by the memory of the machine, and other models get at most `8192`. The chat needs at least `16384`: see [the context window a chat needs]({{% relref "/features/chats-and-agents/chats-long-conversations#the-context-window-a-chat-needs" %}}).
-- **Concurrent Backend Operations**: How many backend installs, upgrades and deletes run at once. `1` runs them one after the other (default: `1`, minimum `1`). Operations on the same backend never overlap, whatever the value. Model operations run in their own queue and are not held up by backend operations. In distributed mode the same limit bounds how many nodes receive one operation at the same time. The limit is per frontend. A change applies to operations that start after the change
+- **Concurrent Model Operations** and **Concurrent Backend Operations**: How many model (or backend) installs, upgrades and deletes run at once (default: `2` each, minimum `1`). `1` runs them one after the other. Operations on the same model (or backend) never overlap, whatever the value, and the others wait as queued and can be cancelled. Models and backends have their own queues, so neither holds up the other. Add-on installs and add-on upgrades share the backend queue and its limit; the add-on owner still runs one add-on operation at a time, so a second one waits for the first. The limits are per frontend, and a change applies to operations that start after it. In distributed mode the backend limit also bounds how many nodes receive one operation at the same time. The flags are `--max-concurrent-model-operations` and `--max-concurrent-backend-operations`
 - **Artifact Download Concurrency**: Maximum number of artifact files downloaded at once. `1` downloads sequentially (default: `1`)
 - **F16**: Default to 16-bit float (f16) memory and KV cache for models whose config does not set f16
 - **VRAM Budget**: Cap on VRAM used for model allocation (for example `80%` or `12GB`; empty means no cap). See [VRAM Management]({{%relref "/models/vram-management" %}})
@@ -105,18 +140,18 @@ You can configure these settings via the web UI or through environment variables
 - **API Keys**: Manage API keys for authentication (one per line or comma-separated)
 - **Offers from the assistant** (`chats_suggestions`, default on, applies at once): the default for users who did not choose. On, the assistant may offer, at most once a day and once a chat, never in the first turns or during a task, to remember a name or bio, make a shortcut, or update a Home widget on a schedule. A user's own switch (Account, **About you and the assistant**, **Help and suggestions**) wins. See [Make LocalAI yours]({{%relref "/features/chats-and-agents/make-localai-yours" %}}).
 - **MCP connectors may reach private networks** (`mcp_connectors_allow_private`, default off, applies at once): lets the [MCP servers that users add as connectors]({{%relref "/features/chat-apps" %}}) use addresses on private networks (this machine, link-local, private ranges, cloud metadata). Off, a connector reaches only public hosts, and the check is made when the connection is opened, on every address and every redirect. Turn it on only if your users are trusted: a connector can then probe the internal network through the server.
+- **Incognito chats** (`incognito`, `allow` or `forbid`, default `allow`, applies at once): whether people can start [incognito chats]({{%relref "/features/chats-and-agents/incognito" %}}) in the web UI. With `forbid` the switch is hidden and the server answers `403` to an incognito request of the web page. API keys never get incognito.
+- **Highest incognito level** (`incognito_max_level`, `memory-off` or `zero-retention`, default `zero-retention`, applies at once): the highest level the server honours. Pick `memory-off` when you need audit logs and traces of every chat.
 
 For multi-user authentication with roles, OAuth, and usage tracking, see [Authentication & Authorization]({{%relref "/administration/authentication" %}}).
 
 ### P2P Settings
 
-Configure peer-to-peer networking for distributed inference:
-
-- **P2P Token**: Authentication token for P2P network
-- **P2P Network ID**: Network identifier for P2P connections
-- **Federated Mode**: Enable federated mode for P2P network
-
-Changes to P2P settings automatically restart the P2P stack with the new configuration.
+The P2P layer: `p2p_mode` (`off`, `connect` or `share`), `p2p_public_dht`,
+`p2p_bootstrap_peers`, `p2p_relays`, `p2p_relay_paired`, `p2p_relay_mode`,
+`p2p_relay_rate_limit` and `p2p_mdns`. Mode `share` is refused while
+authentication is off, and every mode but `off` is refused without a data path.
+A change of one of them restarts the P2P layer. See [P2P]({{%relref "/administration/p2p#settings" %}}).
 
 ### Gallery Settings
 
@@ -152,7 +187,7 @@ The **Tools** tab lists the built-in chat tools, from `GET /api/chats/admin/tool
 - **Commands on this machine** (`chats_host_exec`, `off`, `ask` or `on`, applies at once; `LOCALAI_CHATS_HOST_EXEC`): who gets the chats' built-in `bash` when no Sandbox add-on serves `bash`. It runs commands directly on this machine **with no isolation and with its network**: they can read what LocalAI can read and reach the internet, your network and the LocalAI API. `ask` gives it to administrators, and each command waits for their yes in the chat; `on` gives it to every user with no card. Empty is the default: `off` with accounts, `ask` without. Every command is audited. See [Commands on this machine]({{% relref "/features/chats-and-agents/chats-commands#commands-on-this-machine" %}}).
 - **Web search** (`chats_web_search`, default on, applies at the next turn; its row in the tab) and **Read web pages** (`chats_web_fetch`, default on; its row in the tab): offer the built-in `web_search` and `web_fetch` tools to chats. See [Web search and web pages in chats]({{%relref "/features/chats-and-agents/web" %}}).
 - **LocalAI client tools** (`chats_localai_client`, default on, applies at the next turn; its row in the tab) and **LocalAI admin tools** (`chats_localai_admin`, default on; its row in the tab): offer the chats the [LocalAI Assistant's tool groups]({{% relref "/features/chats-and-agents/localai-client-tools#tool-groups" %}}). The client group runs inference for every user within their permissions; the admin group manages this server and is for administrators, who switch it on per chat or per saved agent. If the deprecated `LOCALAI_DISABLE_ASSISTANT` variable or `--disable-local-ai-assistant` flag is set, the admin group stays off and this setting cannot turn it on until you remove them.
-- **Load LocalAI tools on demand** (`chats_tool_search`, `auto`, `on` or `off`, default `auto`, applies at the next turn): send the model `tool_search`, `tool_describe` and `tool_call` in place of the two LocalAI tool groups. `auto` does it when the schemas of the groups reach a tenth of the model's context window, `on` always, `off` never. With `on`, the tools of the user's MCP connectors load on demand as well. See [Tool search]({{% relref "/features/chats-and-agents/localai-client-tools#tool-search" %}}).
+- **Load LocalAI tools on demand** (`chats_tool_search`, `auto`, `on` or `off`, default `auto`, applies at the next turn): send the model `tool_search`, `tool_describe` and `tool_call` in place of the two LocalAI tool groups, and of the tools that add-ons mark as deferred (each source is decided on its own schemas). `auto` does it when the schemas of a source reach a tenth of the model's context window, `on` always, `off` never. With `on`, the tools of the user's MCP connectors load on demand as well. See [Tool search]({{% relref "/features/chats-and-agents/localai-client-tools#tool-search" %}}).
 - **Saved agents in chats** (`chats_saved_agents`, default on, applies at the next turn; its row in the tab): let a chat list your saved agents (`list_agents`) and start one as a sub-agent. Each chat must still switch it on in its Tools menu, and the user needs the `agents` feature. See [Saved agents as sub-agents]({{% relref "/features/chats-and-agents/chats-sub-agents#saved-agents-as-sub-agents" %}}).
 - **Work folder for helper files** (`chats_work_folder`, default on, applies at the next turn): name each chat's work folder (`Chats/<chat>/work/`) at every turn, start every shell in it with its path in `$WORK`, so the scripts, logs and drafts the model makes go there and not next to your files, and add a one-line nudge when a helper file is saved elsewhere. Off: no steering; the Files pane of a chat still shows working files apart. See [Working files and the work folder]({{% relref "/features/chats-and-agents/chats-files#working-files-and-the-work-folder" %}}).
 - **Search inside documents** (`chats_index_files`, default on, applies at once): read the text of PDF, Word, Excel and PowerPoint files when they are uploaded or written, so file search and the chats' `search_files` find a document by what it says. Off: nothing new is read, and text read before is still used for files that did not change. See [Search inside documents]({{% relref "/features/files-and-documents/files-reference#search-inside-documents" %}}).
@@ -164,17 +199,20 @@ The **Tools** tab lists the built-in chat tools, from `GET /api/chats/admin/tool
 - **Search providers** (`chats_web_search_providers`, default empty): the providers of `web_search` in the order they are tried, comma separated: `searxng`, `duckduckgo`, `brave_html`, `bing_html`. Leave one out to never use it. Empty: `searxng` when an instance is set, else `duckduckgo,brave_html,bing_html`. An unknown name is refused. **Test search** on the `web_search` row says what each provider did (ok, challenged by a bot check, blocked, no results). See [Search providers]({{%relref "/features/chats-and-agents/web#search-providers" %}}).
 - **Web pages may be on private networks** (`chats_web_allow_private`, default off): let `web_fetch` reach addresses inside your network. The cloud metadata addresses stay refused. Turn it on only if you trust every user of chats.
 - **Ports for web pages** (`chats_web_ports`, default `80,443`): the ports `web_fetch` may use, comma separated. A value that is not a list of ports is refused.
-- **Command network** (applies at the next connection of a command; an allow the proxy cached lives at most 30 seconds). The commands a chat runs in isolation reach the network only through the proxy of the add-on that runs them, and these settings bound it. They are on the Settings tab of the add-on that runs the commands (its `network-policy` host control), not on this page; `chats_egress_audit_days` is on both, since it also keeps the audit of the commands on this machine. They do not apply to commands on this machine (`chats_host_exec`), which have the network of the server. See [Network access]({{% relref "/addons/catalogue/work/sandbox-settings#network-access" %}}).
-  - `chats_egress_ceiling` (`off`, `registries` or `all`, default `off`): the widest preset any chat may use. `registries` (called Custom in the chat's Network row) admits the package registries and the hosts of `chats_egress_extra_registries` and `chats_egress_allowed_hosts`; `all` admits every public host. A chat chooses its own preset up to this.
-  - `chats_egress_default` (`off`, `registries` or `all`, default `off`): the preset a new chat starts with, capped by the ceiling.
+- **Command network** (applies at the next connection of a command). The commands a chat runs in isolation reach the network only through the proxy of the add-on that runs them, and these settings bound it. They are on the Settings tab of the add-on that runs the commands (its `network-policy` host control), not on this page; `chats_egress_audit_days` is on both, since it also keeps the audit of the commands on this machine. They do not apply to commands on this machine (`chats_host_exec`), which have the network of the server. See [Network access]({{% relref "/addons/catalogue/work/sandbox-settings#network-access" %}}).
+  - `chats_egress_ceiling` (`off`, `registries` or `all`; `all` on a fresh official Sandbox install): the widest preset any chat may use. `registries` (called Custom in the chat's Network row) admits the package registries and the hosts of `chats_egress_extra_registries` and `chats_egress_allowed_hosts`; `all` admits every public host. A chat chooses its own preset up to this.
+  - `chats_egress_default` (`off`, `registries` or `all`; `all` on a fresh official Sandbox install): the preset a new chat starts with, capped by the ceiling.
   - `chats_egress_allow_private` (default off): let a host that an administrator allowed, by a rule or a card answer, reach addresses inside your network. A preset alone never does, and the cloud metadata addresses and the server's own addresses stay refused. Turning it on needs `chats_egress_private_confirm` in the same request, with the phrase *I understand that commands can reach my private network*; the phrase is not stored. The add-on's Settings tab asks for it. With add-ons enabled the add-on owner checks the same phrase, so a direct `host-settings-update` call needs `chats_egress_private_confirm` in its patch too.
-  - `chats_egress_ports` (default `80,443`): the ports a command may reach, comma separated. Ports 22 and 25 are refused.
+  - `chats_egress_ports` (default `80,443`): the ports a command may reach, comma separated. This global list cannot include 22 or 25. To allow one endpoint on either port, use an exact destination instead.
+  - `chats_egress_allowed_destinations` (default empty, owner settings): a map from add-on ID to a comma-separated list of exact DNS `host:port` pairs on TCP ports 1–65535. For example, `{"runbox":"git.example.com:22,git.example.com:8080"}` grants those endpoints only to the authenticated `runbox` provider when it declares `network.exactDestinations`. A patch replaces the map; omit a provider to revoke its grants, or send `{}` to clear all grants. The total limit is 64 endpoints and 8192 bytes of keys and list values. Global allowed ports are unchanged. See [Sandbox network access]({{% relref "/addons/catalogue/work/sandbox-settings#network-access" %}}) for proxy requirements and chat denials.
   - `chats_egress_extra_registries` (default empty): exact host names added to the package registries, comma separated, at most 64; for example an internal mirror (which also needs the private switch, since its address is private). No patterns. They count as registries: a chat reaches them on HTTPS with the Package registries choice, and on any request with All public sites.
   - `chats_egress_allowed_hosts` (default empty): exact host names or whole-label wildcard patterns an administrator allows, comma separated, at most 64. Each entry is a host name, or `host:port` to allow that one port (the ports setting still applies); names are lower-cased and written in punycode, and a partial-label pattern, a scheme, a path or an IP address outside the public internet is refused (an IP literal of a private network is accepted only while `chats_egress_allow_private` is on, and then still needs a rule or a card answer from an administrator like any private address). A listed host is allowed, on any kind of request, in every chat whose effective preset is Package registries or All public sites, with no card. With the network off, or with the limit (`chats_egress_ceiling`) off, the list does nothing, and a limit below a chat's choice caps it as for the presets. Private, loopback, link-local, metadata and server addresses stay refused unless the private switch rules allow them, the TLS server name is still checked (on any port, when the tunnel starts with TLS), and every use is audited with the reason `allowed_host`. A change applies at the next check (an allow the proxy cached lives at most 30 seconds). The add-on's Settings tab has a list editor next to the extra registries, and the Network panel of a chat shows the list read only. `get_chat_egress` of the LocalAI Assistant returns it as `allowed_hosts`; no assistant tool changes it.
     Patterns are `*.example.com` (descendants at any depth, not the apex) and `*` (public destinations only), optionally pinned to an exact port. They normalize IDNA, case and trailing dots. Wildcard ports and partial-label globs are refused; extra registries remain exact. Unlike the legacy exact-host exception, wildcard grants cannot exceed the ceiling: registries requires a listed registry over TLS, all permits public sites, and off blocks everything. Private access is never granted by a wildcard, even with the private switch on.
   - Settings > Tools and `POST /api/settings` refuse a bad value of `chats_egress_ports`, `chats_egress_extra_registries` or `chats_egress_allowed_hosts` with the reason, and a runtime settings file with one keeps the value in force. A bad value that reaches a frontend another way (a hand edit, a value a newer version reads more strictly) neither empties nor widens the list: the frontend keeps the last valid value it used and logs a warning once. A frontend that never saw a valid value uses the default (no hosts, ports `80,443`). The last valid value is kept in the memory of each frontend.
   - `chats_egress_audit_days` (1 to 365, default 30): how long the audit of the network requests, and the audit of the commands run on this machine (`chats_host_exec`), keep a line. A value of 0 means a setting never set, and the page shows 30 days.
 - **Jobs from a paired client** (`client_jobs_allow_all_tools`, default off, applies to jobs that already run; set it with `POST /api/settings` or in the runtime settings file, because Settings > Tools has no control for it and it has no environment variable): a job that an add-on starts for a [paired client]({{%relref "/addons/addon-clients" %}}) reads and reports only. Turn this on to let such jobs use the write and act tools that the agent of their task is set up with, as an ordinary job of that task may. It never gives a grant the agent does not hold. It does not change jobs that people or triggers start.
+- **Automations run without approval** (`automations_skip_approvals`, default off, applies to the next step of every run; also `--automations-skip-approvals` and `LOCALAI_AUTOMATIONS_SKIP_APPROVALS`, which then hold the value): an automation step that can send or delete asks a person before it runs, and an agent step asks before each such call. Turn this on to let them run without asking. Each automation that would have asked says so, and each skipped approval is written to the log of its run. Only an administrator changes it, in Settings > Tools. Each frontend reads its own runtime settings, and the frontend that leads the triggers decides, so set the same value on every frontend of a cluster (the option does that). See [Approvals]({{% relref "/features/chats-and-agents/workflows#approvals" %}}).
+- **Add-on tools per chat** (`chats_addon_tool_limit`, 16 to 256, default 64, applies at once, with no restart): the most add-on tools one chat is offered. Every tool is described to the model on every turn, so a higher limit costs model context and can make the model choose worse; the floor keeps room for the tools that replace a built-in one (such as the shell) and a few add-ons. Each add-on can offer at most 32 tools whatever this says. The limit applies to the add-ons a chat uses: an add-on switched off in the chat, or not granted by the chat's saved agent, takes no room. Tools that replace a built-in chat tool come first, then the rest in add-on ID order. When tools are left out, the server logs a warning once (the limit, how many tools were cut and the add-on IDs), and the Tools menu of the chat tells the person which add-ons lost tools, with a link to this setting for an administrator. A value out of range is refused by `POST /api/settings`.
 - **Steps per chat turn** (`chats_max_iterations`, 1 to 500, default 40, applies at the next turn): how many rounds of tool calls the model may make in one chat turn before it must answer. This covers chats, saved agents, triggers and connector turns. A turn that reaches the limit shows as **Paused** with a **Continue** button (see [The status line]({{% relref "/features/chats-and-agents/chats-api#the-status-line" %}})). A model whose configuration sets `agent.max_iterations` uses its own limit.
 - **Automatic turns per goal** (`chats_goal_max_turns`, 1 to 200, default 20, applies when a turn ends): how many turns a chat with a goal may start by itself before the goal pauses. Resuming the goal starts a new count (see [Goals]({{% relref "/features/chats-and-agents/chats-goals#goals" %}})).
 - **Steps per goal** (`chats_goal_max_steps`, 1 to 10000, default 400, applies when a turn ends): how many rounds of tool calls all the turns of one goal may make together before the goal pauses.
@@ -192,11 +230,22 @@ The **Tools** tab lists the built-in chat tools, from `GET /api/chats/admin/tool
   - `chats_trigger_max_daily_cap` (1 to 1000, default 1000): the highest daily limit one trigger may have. A trigger with a higher limit runs at this one.
 - **Add-ons that replace a built-in tool** (`chats_tool_providers`, a map such as `{"bash": "sandbox", "xlsx": "office"}`, applies at once): when several add-ons replace one tool, the one that serves it. The keys are the replaceable tools (`bash`, `web_search`, `web_fetch`) and the replaceable built-in skills (`xlsx`, `docx`, `pptx`, `pdf`). A chosen add-on that cannot serve a chat (stopped, off for the chat) leaves the name to the built-in, not to another add-on. With none chosen, the add-on installed first serves (ties go by add-on ID), and the tab marks it as the default and says that you should choose. See [Tools that replace a built-in tool]({{% relref "/addons/contract-reference/owner-forwarding#tools-that-replace-a-built-in-tool" %}}).
 
+### Plugins
+
+The settings of the [plugins]({{% relref "/features/plugins" %}}) compatible with the Claude Code plugin format. They apply at once.
+
+- **Personal plugin installs** (`plugins_user_installs`, default on): users can install plugins that run no code for themselves.
+- **Plugin agent models** (`plugins_model_tiers`, a map such as `{"opus": "qwen3-32b"}`, default `{}`): the model of each agent tier of the format. The keys are `haiku`, `sonnet` and `opus`; another key or an empty model refuses the whole map. An unmapped tier uses the chat's model.
+- **Hook timeout** (`plugins_hook_timeout_seconds`, default `60`, 1 to 600): the longest one hook handler may run.
+- **Plugin size** (`plugins_max_bytes`, default `20971520`, 1048576 to 209715200): the largest size of the files of one plugin.
+
 > **Note:** Most collection settings require a restart to take effect. The settings of the removed agent pool, agent jobs and agent hub (`agent_job_retention_days`, `agent_pool_enable_logs`, `agent_pool_agent_hub_url` and the like) are ignored when found in `runtime_settings.json`.
 
 ## Configuration Persistence
 
 All settings are automatically saved to `runtime_settings.json` in the `LOCALAI_CONFIG_DIR` directory (default: `BASEPATH/configuration`, where `BASEPATH` is the current folder on Linux and macOS, `%LOCALAPPDATA%\LocalAI` on Windows, or `LOCALAI_BASE_PATH` when it is set). This file is watched for changes, so modifications made directly to the file will also be applied at runtime.
+
+In distributed mode most settings are stored once for the cluster instead, and each frontend keeps only its own process settings in this file. See [Other settings across frontends]({{%relref "/administration/distributed-mode#other-settings-across-frontends" %}}).
 
 ## Settings Precedence
 
@@ -211,6 +260,8 @@ The same rule is applied identically in all three places where settings can chan
 - **At boot**: values persisted in `runtime_settings.json` fill in every setting that was not explicitly set via an environment variable or CLI flag.
 - **On `POST /api/settings`** (the web UI Settings page): if a setting is controlled by an environment variable, it cannot be modified through the web interface. The settings page will indicate when a setting is controlled by an environment variable.
 - **On manual file edits**: the configuration watcher hot-applies edits to `runtime_settings.json` with the same env-over-file semantics as boot, so editing the file by hand behaves like restarting with that file. For example, hand-editing `vram_budget` installs the new VRAM allocation cap live, without a restart.
+
+In distributed mode this rule holds only for the settings of each frontend. For the cluster settings the environment does not win: the stored cluster value applies on every frontend, and the environment only fills in keys the cluster does not hold yet, or keeps a stricter security value on its own frontend. See [Other settings across frontends]({{%relref "/administration/distributed-mode#other-settings-across-frontends" %}}).
 
 ### Known Limitations
 
@@ -236,14 +287,12 @@ The `runtime_settings.json` file follows this structure. The `galleries` and `ba
   "context_size": 2048,
   "artifact_download_concurrency": 4,
   "max_concurrent_backend_operations": 2,
+  "max_concurrent_model_operations": 2,
   "f16": false,
   "debug": false,
   "cors": true,
   "csrf": false,
   "cors_allow_origins": "*",
-  "p2p_token": "",
-  "p2p_network_id": "",
-  "federated": false,
   "galleries": [
     {
       "url": "https://index.localai.io/models",
@@ -286,7 +335,8 @@ API keys can be managed through the runtime settings interface. Keys can be ente
 **Important Notes:**
 - API keys from environment variables are always included and cannot be removed via the UI
 - Runtime API keys are stored in `runtime_settings.json`
-- For backward compatibility, API keys can also be managed via `api_keys.json`
+- For backward compatibility, API keys can also be managed via `api_keys.json`. Like environment keys, they cannot be removed via the UI: a save leaves them out of `runtime_settings.json`. Remove them from `api_keys.json`
+- The keys in force are the environment keys, the keys of `api_keys.json` and the runtime keys. A change of one source changes only its own keys: editing `api_keys.json` keeps the runtime keys, and a key removed from one source does not come back when another file changes
 - Empty arrays will clear all runtime API keys (but preserve environment variable keys)
 
 ## Dynamic Configuration
@@ -331,7 +381,8 @@ If the watchdog is not functioning:
 ### P2P Not Starting
 
 If P2P is not starting:
-1. Verify the P2P token is set (non-empty)
+1. Check `p2p_mode`: `share` needs authentication, and every mode but `off` needs a data path or `--p2p-identity`
 2. Check network connectivity
-3. Ensure the P2P network ID matches across nodes (if using federated mode)
-4. Review logs for P2P-related errors
+3. Review logs for P2P-related errors
+
+See [P2P]({{% relref "/administration/p2p" %}}#troubleshooting). The old P2P token, network ID and federated mode are removed: see [Moving from the old P2P network]({{% relref "/administration/p2p-migration" %}}).

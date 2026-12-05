@@ -12,6 +12,7 @@ import DictateButton from './DictateButton'
 // eslint-disable-next-line no-unused-vars
 import { StagedAttachment } from '../chat/Attachments'
 import { useFileDrop } from '../../hooks/useFileDrop'
+import { Tag } from '../ui'
 
 // The Enter glyph is not in the kit sprite. A return arrow in a darker cell
 // teaches the shortcut next to the label.
@@ -36,8 +37,10 @@ function Marked({ text, upto }) {
 //
 // Home uses it as is. Chat uses the same bar and adds what a conversation
 // needs, all optional:
-//   lead         a chip drawn before the model picker (Home's Setup chip)
-//   chips        more chips after the MCP chip (the agent picker)
+//   lead         chips of the header row before the model picker (the agent)
+//   chips        chips of the header row after the model picker (the project)
+//   mcp          the toolbar's menus (Tools, Skills, effort), after the
+//                add-on buttons and a divider
 //   slash        { actions, groups, label, desc, groupLabel, ctx, argsLabel,
 //                argLabel, badgeLabel, noteLabel } for a menu of registry
 //                commands (utils/slashCommands.js); ctx goes to the argument
@@ -57,9 +60,11 @@ function Marked({ text, upto }) {
 //   onDictate (takes the dictated text instead of the box; the callback of
 //                the render where the recording started gets it),
 //   testIds and class names for the pieces tests and the thread reach for
-//   extras       a node drawn after the attach buttons (the add-on slot)
+//   extras       a node drawn after the attach button (the add-on buttons)
 //   live         a node drawn after the dictate button (the Live button). It is
 //                hidden while dictation records or transcribes.
+//   mode         a node drawn before dictation and Live, beside Send (the
+//                incognito button)
 //   dock         a node that takes the place of the message box (the Live
 //                dock); dictation is hidden while it shows. message and
 //                onSubmit stay as they are.
@@ -69,7 +74,7 @@ export default function HomeComposer({
   placeholder, slashContext, onRunAction, slash,
   streaming = false, onStop, stopTitle, onPaste, onKeyDownExtra,
   rows = 3, strictEnter = false, testId = 'home-composer',
-  textareaTestId, textareaClass = '', sendId, sendTestId, hint, onDictateError, extras, live, dock,
+  textareaTestId, textareaClass = '', sendId, sendTestId, hint, onDictateError, extras, live, mode, dock,
   attachDisabled = false, attachTitle, fileTestId, queueWhileStreaming = false, onDictate, onClearFiles,
 }) {
   const { t } = useTranslation('home')
@@ -227,7 +232,6 @@ export default function HomeComposer({
       <div className="home-cmd__top">
         {lead}
         {picker}
-        {mcp}
         {chips}
         <span className="home-slash-hint">
           <Trans i18nKey="input.slashHint" t={t} components={{ kbd: <kbd className="dk-kbd" /> }} />
@@ -291,7 +295,7 @@ export default function HomeComposer({
                       {(v.badge || v.note) && (
                         <span className="home-slash__tags">
                           {v.note && <span className="home-slash__note">{slash?.noteLabel?.(v.note) || v.note}</span>}
-                          {v.badge && <span className="dk-badge home-slash__badge">{slash?.badgeLabel?.(v.badge) || v.badge}</span>}
+                          {v.badge && <Tag className="home-slash__badge">{slash?.badgeLabel?.(v.badge) || v.badge}</Tag>}
                         </span>
                       )}
                       <span className="dk-cmd-keys"><kbd className="dk-kbd">↵</kbd></span>
@@ -311,10 +315,19 @@ export default function HomeComposer({
       </div>
 
       <div className="home-cmd__foot">
-        <div className="home-attach-buttons">
+        {/* The left group wraps when many add-ons are installed; Send and the
+            controls beside it keep their place. */}
+        <div className="home-cmd__tools">
           {onAttach && (
             <Button variant="ghost" size="sm" icon="file" className="home-attach-btn" disabled={attachDisabled} onClick={openFiles} title={attachTitle || t('input.attachFile')} aria-label={t('input.attachFile')} />
           )}
+          {extras}
+          {mcp && <span className="home-cmd__divider" aria-hidden="true" />}
+          {mcp}
+        </div>
+        <span className="home-input-hint">{dock ? '' : hint || t('input.enterHint')}</span>
+        <div className="home-attach-buttons">
+          {mode}
           {!dock && (
             <DictateButton
               onText={onDictate || ((text) => onMessage(message.trim() ? `${message.trimEnd()} ${text}` : text))}
@@ -323,9 +336,7 @@ export default function HomeComposer({
             />
           )}
           {dictation === 'idle' ? live : null}
-          {extras}
         </div>
-        <span className="home-input-hint">{dock ? '' : hint || t('input.enterHint')}</span>
         {streaming && (
           <button
             type="button"

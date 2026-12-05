@@ -15,7 +15,7 @@ For example, make a database called "Reading list" on the **Databases** page and
 | Topic | Detail |
 |---|---|
 | What it adds | Databases of tables that you own or share: typed rows, filters, a schema and sharing. A chat reads and changes them with tools. |
-| Who installs it | An administrator, from **Add-ons**, **Find add-ons**, with **Install and turn on**. With authentication off, you are the administrator. |
+| Who installs it | An administrator, from **Add-ons**, **Find add-ons**, with **Install**, then turns it on. With authentication off, you are the administrator. |
 | Who turns it on | A person needs the `addons` feature. It is off by default for new users on a server with accounts. The person switches the add-on on for a chat in the **Tools** menu. A saved agent uses it only when you name it in the agent. |
 
 ## Managing databases from the UI
@@ -188,6 +188,19 @@ with the filter and sort of the view, optionally with the row ID, and then
 shows the host's file card: name, size, expiry and the download button. In
 chat, an export tool call is answered with the same card. The chat stores only
 the artifact identifier; after expiry the card says the file expired.
+
+## Events for automations
+
+Each row change that commits is reported: `tables.row.created` (a row is
+added), `tables.row.updated` (changed) and `tables.row.deleted`. An undo of a
+row change is reported as what it does: an undone insert removes rows. Each one
+carries the database and the table (ID and name), and the row: its number, a
+key, a title (its first text value) and, except for a removal, its values by
+column name. A start chooses one of the person's databases and, if it wants,
+one table; it then gets only the rows of that choice. The columns of the chosen
+table are fields an automation can filter on. One change reports at most its
+first 50 rows. The add-on asks for the host operation `events.emit` at
+install; without it, nothing is reported.
 
 ## Limits
 

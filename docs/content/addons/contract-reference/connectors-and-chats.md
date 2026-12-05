@@ -133,6 +133,28 @@ download; the host tells the sender that the file is too large. A runtime that
 implements `contract.ConnectorRuntime` has the route; others get a 404. The add-on
 cuts a long `text` to the limit of its platform.
 
+### Message buttons
+
+A message of the host can carry up to four `actions` `{id, label}` on a `send`.
+A kind that sets `"actions": true` (feature level 12) shows them as buttons under
+the last part of the message, and reports a tap as an update with `action` set to
+the ID of the button and no text. The add-on answers the tap on its platform so the
+button stops waiting. A kind without `actions` never gets them: the host adds one
+line to the text with the words to reply instead, and answers those words in the
+chat that got the message. Telegram shows the buttons as one row of inline buttons.
+The host uses them today for reminders (snooze, later, skip, got it) and answers a
+tap with no model turn. A tap on a button the host does not know gets a short
+answer and goes no further.
+
+An add-on can send a message with actions too, through
+[`connector.notify`]({{% relref "/addons/contract-reference/host-operations#delegated-operations" %}}).
+Its buttons carry IDs of the host, not of the add-on. The host takes a tap on
+one of them, or on a platform without buttons a reply of the label and the
+code of the message, answers the sender with no model turn, and keeps the
+answer for the add-on that sent the message, which reads it with
+`connector.actions`. A connector add-on needs nothing new for this: it shows and
+reports the buttons as for the host's own.
+
 ### File abilities and limits
 
 The bytes of a file never travel inside the connector envelope: they move by a

@@ -12,11 +12,10 @@ grep -e "flags" /proc/cpuinfo | head -1
 
 BINARY=llama-cpp-fallback
 
-# CPU images and most x86 GPU images ship a single llama-cpp-cpu-all built with ggml
-# CPU_ALL_VARIANTS: ggml's backend registry dlopens the best libggml-cpu-*.so for this
-# host, so no shell-side AVX probing. GPU arm64 images still ship llama-cpp-fallback
-# until their builder toolchains support ggml's complete arm variant matrix, and so do
-# the SYCL images, whose icpx compiler hangs on the sapphirerapids variant.
+# Every image ships a single llama-cpp-cpu-all: ggml's backend registry dlopens the best
+# libggml-cpu-*.so for this host (the variants sit in lib/ next to the bundled ld.so), so
+# no shell-side AVX probing. llama-cpp-fallback only exists in packages built before the
+# variants were shared between flavors.
 if [ -e "$CURDIR"/llama-cpp-cpu-all ]; then
 	BINARY=llama-cpp-cpu-all
 fi
@@ -25,6 +24,14 @@ if [ -n "$LLAMACPP_GRPC_SERVERS" ]; then
 	if [ -e "$CURDIR"/llama-cpp-grpc ]; then
 		BINARY=llama-cpp-grpc
 	fi
+fi
+
+# LLAMACPP_BINARY overrides the choice above: the name of a binary in this
+# directory to run instead. LocalAI workers set it to llama-cpp-rpc-server to start the
+# RPC server with the same library path, GPU environment and bundled loader
+# as the gRPC server. It must name a file next to this script.
+if [ -n "${LLAMACPP_BINARY:-}" ]; then
+	BINARY="$LLAMACPP_BINARY"
 fi
  
 # Newer ROCm releases split the TensileLibrary data per GPU architecture

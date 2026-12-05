@@ -118,6 +118,9 @@
     "emptyBody": "Esta lista está vacía.",
     "emptyFiltered": "Nada coincide con la búsqueda. Cambia las palabras o la biblioteca.",
     "emptyTitle": "Nada que mostrar",
+    "failedBody": "Abajo se muestran las bibliotecas que se cargaron.",
+    "failedTitle_one": "No se pudo leer una biblioteca.",
+    "failedTitle_other": "No se pudieron leer {{count}} bibliotecas.",
     "libraries": "Bibliotecas",
     "loading": "Cargando resultados",
     "next": "Página siguiente",
@@ -155,7 +158,10 @@
     "unavailable": "Los complementos no están disponibles ahora. Inténtalo de nuevo en un momento.",
     "unknownOutcome": "No se pudo confirmar el resultado. Comprueba el estado antes de volver a intentarlo.",
     "busy": "El servidor de complementos está ocupado y no respondió a tiempo. Inténtalo de nuevo en un momento.",
-    "needsNewerHost": "Este complemento necesita un LocalAI más reciente. Actualiza LocalAI y vuelve a intentarlo. No se instaló nada."
+    "needsNewerHost": "Este complemento necesita un LocalAI más reciente. Actualiza LocalAI y vuelve a intentarlo. No se instaló nada.",
+    "requiredByDeployment": "Este servidor requiere este complemento. No se cambió nada.",
+    "identityChanged": "Este archivo viene de otra biblioteca, canal o firmante que el complemento instalado o con datos en este servidor. Desinstálelo y borre antes sus datos.",
+    "incompatibleData": "Esta versión no puede leer los datos que el complemento tiene en este servidor."
   },
   "installed": {
     "disabled": "Desactivado",
@@ -180,6 +186,7 @@
       "urlCredentials": "La dirección no debe contener usuario ni contraseña.",
       "urlQuery": "La dirección no debe contener cadena de consulta ni fragmento.",
       "either": "Use the exact identity or the pattern, not both.",
+      "sourceRepository": "Enter an https address, such as https://github.com/owner/repo.",
       "urlEmpty": "Enter the address of the index.",
       "mirrors": "Each mirror must start with https://, http://, github:, oci:// or file://, and at most 8 are allowed."
     },
@@ -193,6 +200,7 @@
       "requireSignature": "Exigir una firma",
       "url": "URL del catálogo",
       "identityRegex": "Signer identity pattern (optional)",
+      "sourceRepository": "Source repository (optional)",
       "kind": "Kind",
       "format": "Index format",
       "mirrors": "Mirrors"
@@ -202,13 +210,16 @@
       "reference": "El nombre de una credencial que un administrador configuró en este servidor. Nunca pegues aquí un token ni una contraseña.",
       "url": "Una dirección https sin credenciales ni cadena de consulta.",
       "identityRegex": "An anchored pattern, from ^ to $, used instead of the exact identity. Backend libraries use it so builds from master and from tags both verify.",
+      "sourceRepository": "The https address of the repository the signature must be made for, such as https://github.com/owner/repo. LocalAI compares it exactly with the signing certificate.",
       "format": "A library index uses the shared library entry shape. A gallery index is a model or backend gallery, as the gallery flags name it.",
       "mirrors": "Fallback addresses, one per line, tried in order when the main address cannot be fetched."
     },
+    "lastGood": "Última carga {{when}}",
     "lastRefresh": "Actualizada {{when}}, {{count}} entradas",
     "lead": "Una biblioteca es un índice que enumera complementos, backends o modelos. Las credenciales nunca se escriben aquí: una biblioteca privada de complementos nombra una credencial que un administrador configuró en este servidor.",
     "listLabel": "Bibliotecas",
     "loading": "Cargando bibliotecas",
+    "neverLoaded": "Nunca cargada",
     "notRefreshed": "Aún sin actualizar",
     "reference": "Referencia de credencial: {{name}}",
     "refresh": "Actualizar",
@@ -377,7 +388,8 @@
     "browse": "Buscar complementos",
     "label": "Secciones de complementos",
     "libraries": "Fuentes",
-    "access": "Acceso al host"
+    "access": "Acceso al host",
+    "plugins": "Plugins"
   },
   "title": "Complementos",
   "trust": {
@@ -394,6 +406,7 @@
     "platform": "Plataforma",
     "selection": "Seleccionado como",
     "signatureRequired": "Firma obligatoria",
+    "sourceRepository": "Source repository",
     "verification": "Verificación",
     "version": "Versión"
   },
@@ -546,7 +559,8 @@
       "auth": "Inicia sesión de nuevo.",
       "denied": "Solo los administradores pueden hacerlo, desde su propia sesión del navegador.",
       "network": "No se pudo contactar con el servicio de complementos.",
-      "unavailable": "El servicio de complementos no está disponible."
+      "unavailable": "El servicio de complementos no está disponible.",
+      "required_by_deployment": "Este servidor requiere este complemento, así que sus datos solo se pueden purgar cuando necesitan recuperación."
     }
   },
   "updates": {
@@ -621,7 +635,32 @@
       "denied": "Solo un administrador puede hacerlo desde su propia sesión del navegador.",
       "operationNotFound": "El estado de esta actualización ya no está disponible. Comprueba la versión del complemento.",
       "network": "No se puede acceder a la red.",
-      "unavailable": "El servicio de complementos no está disponible. Inténtalo de nuevo."
+      "unavailable": "El servicio de complementos no está disponible. Inténtalo de nuevo.",
+      "download": "No se pudo descargar la nueva versión",
+      "verify": "La nueva versión no superó la comprobación de integridad",
+      "swap": "No se pudo poner en su lugar la nueva versión",
+      "start": "La nueva versión no arrancó",
+      "not_installed": "Ya no está instalado",
+      "no_update": "Ya no hay una versión más nueva",
+      "stale": "Salió una versión más nueva después de la revisión. Busque actualizaciones de nuevo",
+      "held": "La actualización espera su aprobación",
+      "unknown": "La actualización falló",
+      "unconfirmed": "No se pudo confirmar el resultado de la actualización",
+      "run_active": "Hay una tanda de actualizaciones en curso. Esta página la muestra",
+      "source_unchecked": "La comprobación de actualizaciones no está disponible. Compruebe de nuevo",
+      "run_not_finished": "La tanda aún no ha terminado",
+      "nothing_to_retry": "Nada de esta tanda se puede reintentar",
+      "not_cancellable": "Esta actualización ya no se puede cancelar",
+      "run_finished": "La tanda ya ha terminado",
+      "invalid": "La solicitud no era válida",
+      "not_found": "El servidor ya no conoce esta tanda",
+      "edited_keys": "Editó ajustes de este modelo. Use Actualizar en su fila para elegir qué conservar",
+      "run_not_human_surface": "Esta actualización necesita que la confirme en el navegador.",
+      "forbidden": "Su cuenta no puede actualizar complementos.",
+      "run_unavailable": "Las tandas de actualizaciones no están disponibles en este servidor.",
+      "in_run": "Ya está en la tanda de actualizaciones en curso",
+      "installs_disabled": "La instalación de backends está desactivada en este servidor",
+      "interrupted": "Un reinicio interrumpió la actualización. Vuelva a comprobar"
     },
     "upgradeNamed": "Actualizar {{name}}",
     "why": {
@@ -644,7 +683,9 @@
     },
     "waitingService": "El servicio de complementos se está iniciando. LocalAI vuelve a preguntar por la actualización en {{seconds}} s.",
     "checkAgain": "Comprobar ahora",
-    "open": "Abrir Actualizaciones"
+    "open": "Abrir Actualizaciones",
+    "cancelledNote": "La actualización de {{name}} se canceló. La versión {{version}} sigue en ejecución.",
+    "cancelling": "Cancelando…"
   },
   "install": {
     "stepsLabel": "Install steps",
@@ -719,7 +760,8 @@
     "skillShadow": "Este complemento reemplaza la habilidad integrada {{skill}}.",
     "skillShadowWarning": "Este complemento reemplaza la habilidad integrada {{skill}}. Otro complemento ({{name}}) ya lo hace. Solo uno puede estar activo; eliges cuál en Ajustes > Herramientas. Hasta que elijas, lo sirve el que se instaló primero.",
     "skillProvides": "Este complemento proporciona la habilidad {{skill}}.",
-    "skillProvidesWarning": "Este complemento proporciona la habilidad {{skill}}. Otro complemento ({{name}}) también la proporciona. Solo uno puede estar activo; elige en Configuración > Herramientas. Sin una elección, se usa el instalado primero."
+    "skillProvidesWarning": "Este complemento proporciona la habilidad {{skill}}. Otro complemento ({{name}}) también la proporciona. Solo uno puede estar activo; elige en Configuración > Herramientas. Sin una elección, se usa el instalado primero.",
+    "background": "Se ejecuta en segundo plano. Puede cerrar esta ventana; cerrarla no lo detiene."
   },
   "family": {
     "pages": "¿Buscas páginas que creaste tú o un agente? Están en <go>Páginas</go>."
@@ -782,12 +824,17 @@
     }
   },
   "hostAccess": {
+    "credentialHosts": {
+      "body": "Este complemento pide definir el usuario y la contraseña de estos registros:",
+      "title": "Contraseñas de registros"
+    },
     "addonsTitle": "Complementos",
     "approve": {
       "action": "Aprobar y actualizar",
       "body": "La versión {{current}} de {{name}} sigue funcionando. Si apruebas, la nueva versión puede ejecutar estas acciones. Las nuevas están marcadas.",
       "done": "{{name}} se actualizó.",
-      "title": "Aprobar el acceso al host de {{name}} {{version}}"
+      "title": "Aprobar el acceso al host de {{name}} {{version}}",
+      "running": "La actualización se ejecuta en segundo plano. Puede cerrar esta ventana; cerrarla no la detiene. Elija Cancelar para detenerla."
     },
     "asksNothing": "Este complemento no pide acceso al host.",
     "blanket": {
@@ -827,6 +874,8 @@
       "typeLabel": "Para confirmar, escribe: {{phrase}}",
       "withOptional": "Se incluyen las operaciones opcionales."
     },
+    "requiredNotAllowed": "Falta el permiso necesario para estas operaciones: {{ops}}.",
+    "existingGrants": "Esta instalación solo usa los permisos existentes. No concede nuevos permisos de acceso al host.",
     "cannotInstallBlocked": "Este complemento necesita {{ops}}, que la política del administrador bloquea. No se puede instalar.",
     "cannotInstallUnsupported": "Este complemento necesita {{ops}}, que este LocalAI no admite. No se puede instalar.",
     "chip": "Esperando aprobación",
@@ -864,13 +913,17 @@
     "emptyTitle": "No hay ningún complemento instalado",
     "errors": {
       "approval_required": "Este complemento necesita acceso al host. Apruébalo en el cuadro de instalación del navegador.",
+      "unsigned_not_acknowledged": "No se instaló nada. Revise el complemento de nuevo y confirme que confía en él.",
       "approval_stale": "El paquete cambió desde que lo viste. Revisa la nueva lista y aprueba de nuevo.",
       "blocked_by_policy": "La política del administrador bloquea una operación que este complemento necesita. No se cambió nada.",
-      "locked_by_deployment": "El despliegue bloqueó el acceso al host. No puedes cambiarlo aquí.",
+      "locked_by_deployment": "El acceso al host está bloqueado. No puedes cambiarlo aquí.",
+      "install_locked_deployment": "Instalación no encolada. El administrador del servidor desactivó los cambios de permisos del host en el navegador.",
+      "install_locked_no_auth": "Instalación no encolada. El inicio de sesión de usuarios está desactivado, así que este servidor no permite cambiar los permisos del host en el navegador.",
       "not_human_surface": "Un administrador debe hacer este cambio en este navegador. Una clave de API o una herramienta no pueden.",
       "revision_conflict": "El acceso al host cambió en otro lugar. Se volvió a leer la página. Revísala e inténtalo de nuevo."
     },
     "family": {
+      "credentials": "Credenciales de registros",
       "connector": "Conectores",
       "egress": "Comprobaciones de red",
       "finetune": "Ajuste fino",
@@ -891,6 +944,7 @@
     "newOptional": "La nueva versión también pide {{ops}}. Son opcionales y no están permitidos.",
     "noLongerRequested": "Esta versión ya no lo pide. Puedes desactivarlo.",
     "notOfficialWarning": "Este complemento viene de {{library}}, no de la biblioteca oficial. Se ejecuta como código de confianza en este servidor y puede usar las credenciales que se le entregan. Instálalo solo si confías en su autor.",
+    "signedNotReviewed": "Firmado por {{signer}}. No revisado por LocalAI. Se ejecuta como código de confianza en este servidor y puede usar las credenciales que se le den. Instálalo solo si confías en quien lo firmó.",
     "op": {
       "alreadyAllowed": "Ya permitido",
       "blocked": "Bloqueado por la política del administrador",
@@ -924,7 +978,12 @@
       "body": "La nueva versión pide un acceso al host que la actual no tiene. La versión {{current}} sigue funcionando hasta que apruebes. Operaciones que añade: {{count}}.",
       "review": "Revisar y aprobar",
       "reviewNamed": "Revisar y aprobar el acceso al host de {{name}}",
-      "title": "{{name}} {{version}} espera tu aprobación"
+      "title": "{{name}} {{version}} espera tu aprobación",
+      "updatingTitle": "Actualizando {{name}} a {{version}}",
+      "queuedBody": "Está en cola y se ejecuta en segundo plano.",
+      "cancellingTitle": "Cancelando la actualización de {{name}}",
+      "failedTitle": "Falló la actualización de {{name}} a {{version}}",
+      "reviewAgain": "Revisar de nuevo"
     }
   },
   "oauthClient": {
@@ -980,7 +1039,7 @@
   "file": {
     "button": "Instalar desde un archivo",
     "checking": "Comprobando el archivo…",
-    "pick": "Elegir un archivo zip de un complemento",
+    "pick": "Elija un zip de complemento o un paquete firmado",
     "rejected": "No se aceptó el archivo.",
     "gone": "El archivo ya no está. Un archivo se conserva una hora después de subirlo. Súbelo de nuevo.",
     "installTitle": "¿Instalar {{name}} desde un archivo?",
@@ -991,6 +1050,8 @@
     "upgraded": "{{name}} ahora ejecuta la versión {{version}}.",
     "unsignedTitle": "Archivo local, sin firma",
     "unsignedNotice": "Nadie firma este archivo, así que LocalAI no puede saber quién lo creó. Instálalo solo si confías en su origen.",
+    "unsignedControlAck": "Confío en este archivo y quiero darle este control.",
+    "unsignedControlNotice": "Nada firma este archivo, por lo que LocalAI no puede saber quién lo creó. Pide el control de esta instancia, incluidas sus credenciales de descarga.",
     "unsignedShort": "Archivo local, sin firma",
     "badge": "Archivo local, sin firma",
     "sourceValue": "Archivo local, sin firma",
@@ -1008,6 +1069,18 @@
       "downgradeTitle": "Versión anterior",
       "downgrade": "Esto instala la versión {{version}}, que es anterior a la versión instalada {{installed}}. Una versión anterior puede no leer los datos que escribió una más nueva.",
       "downgradeConfirm": "Quiero instalar la versión anterior"
+    },
+    "progress": "Instalando {{name}} desde un archivo. Se ejecuta en segundo plano.",
+    "failedTitle": "Falló la instalación de {{name}} desde un archivo",
+    "failedHint": "El archivo se conserva una hora. Elija Reintentar para usarlo de nuevo.",
+    "signed": {
+      "title": "Archivo firmado",
+      "signer": "Firmante",
+      "issuer": "Identificado mediante",
+      "library": "Dirección de la biblioteca",
+      "official": "La biblioteca oficial de LocalAI",
+      "newLibrary": "La firma se ha comprobado. No cubre la dirección de la biblioteca, que es lo que declara el archivo. Este servidor no tiene la biblioteca {{library}}: una instalación completada la añade. La biblioteca sirve entonces solo los complementos que instale desde sus archivos, en este caso sus actualizaciones, que deben venir de este firmante. Para explorarla, añádala usted: quítela de las bibliotecas y añádala de nuevo.",
+      "knownLibrary": "La firma se ha comprobado. Este servidor ya tiene la biblioteca {{library}}, de la que vienen las actualizaciones posteriores."
     }
   },
   "notice": {
@@ -1058,5 +1131,363 @@
       "off": "Desactivada",
       "attention": "Falta configurarla"
     }
+  },
+  "queue": {
+    "title": "Cola de instalación",
+    "select": "Añadir a la cola",
+    "selectNamed": "Añadir {{name}} a la cola de instalación",
+    "inQueue": "En cola",
+    "selectionLabel": "Complementos seleccionados para instalar",
+    "selected": "Seleccionados: {{count}}",
+    "reviewPicked": "Revisar y poner en cola",
+    "clear": "Quitar selección",
+    "position": "Complemento {{number}} de {{total}}.",
+    "batchNote": "No se pone nada en cola hasta que termines con el último.",
+    "confirmBody": "La versión {{version}} de la fuente {{library}} se añade a la cola de instalación. Se descarga en segundo plano y se comprueba antes de instalarla. No se activa.",
+    "add": "Añadir a la cola",
+    "acceptNext": "Aceptar y siguiente",
+    "acceptLast": "Aceptar y poner todo en cola",
+    "skip": "Omitir",
+    "unpinned": "Esta entrada de desarrollo no está fijada a un paquete. Instala lo que la fuente sirva ahora.",
+    "reviewTitle": "Revisión necesaria.",
+    "reviewBody": "El paquete pide más acceso al host del que aprobaste. Revisa la lista otra vez antes de instalarlo.",
+    "refused": "{{name}} no se puso en cola. {{reason}}",
+    "noAnswer": "El servidor no respondió sobre este complemento.",
+    "notInLibrary": "Este complemento ya no está en tus bibliotecas."
+  },
+  "plugins": {
+    "views": {
+      "label": "Vistas de plugins",
+      "browse": "Explorar",
+      "installed": "Instalados",
+      "marketplaces": "Marketplaces"
+    },
+    "queued": "Instalando {{name}}. Estará listo en un momento.",
+    "dismiss": "Cerrar",
+    "adds": {
+      "skills_one": "{{count}} skill",
+      "skills_other": "{{count}} skills",
+      "commands_one": "{{count}} comando",
+      "commands_other": "{{count}} comandos",
+      "agents_one": "{{count}} agente",
+      "agents_other": "{{count}} agentes",
+      "hooks_one": "{{count}} hook",
+      "hooks_other": "{{count}} hooks",
+      "connects": "Se conecta a {{host}}",
+      "connectsTitle": "Un servidor MCP remoto de este plugin se conecta a {{host}}.",
+      "runsCode": "Ejecuta código",
+      "sandbox": "Necesita un sandbox aislado",
+      "sandboxTitle": "Su código solo se ejecuta en el sandbox aislado del chat, nunca en el host.",
+      "unchecked": "Sin comprobar",
+      "uncheckedTitle": "LocalAI comprueba los archivos cuando alguien revisa o instala este plugin. Entonces muestra si el plugin ejecuta código.",
+      "noCode": "Sin código",
+      "curatedHint": "Según la lista curada",
+      "curatedHintTitle": "El marketplace curado indica si este plugin ejecuta código. La revisión comprueba la versión que descarga antes de instalar nada."
+    },
+    "browse": {
+      "label": "Plugins",
+      "search": "Buscar plugins",
+      "marketplace": "Marketplace",
+      "allMarketplaces": "Todos los marketplaces",
+      "category": "Categoría",
+      "allCategories": "Todas las categorías",
+      "kind": "Mostrar plugins",
+      "all": "Todos",
+      "textOnly": "Ocultar plugins con código",
+      "loading": "Cargando plugins",
+      "loadFailed": "No se pudieron cargar los plugins.",
+      "noMatch": "Ningún plugin coincide con estos filtros",
+      "clear": "Borrar filtros",
+      "emptyTitle": "No hay plugins para mostrar",
+      "emptyAdmin": "Los marketplaces aún no tienen plugins. Añada un marketplace o actualice uno en la vista Marketplaces.",
+      "emptyUser": "Los marketplaces aún no tienen plugins. Un administrador añade los marketplaces.",
+      "curated": "Seleccionado por LocalAI",
+      "by": "de {{author}}",
+      "install": "Instalar",
+      "installNamed": "Instalar {{name}}",
+      "installing": "Instalando",
+      "installed": "Instalado",
+      "update": "Actualizar",
+      "updateNamed": "Actualizar {{name}}",
+      "unsupported": "LocalAI no puede obtener este plugin.",
+      "adminOnly": "Este plugin ejecuta código. Un administrador puede instalarlo.",
+      "userInstallsOff": "Un administrador puede instalar este plugin.",
+      "more": "Mostrar más ({{shown}} de {{total}})"
+    },
+    "review": {
+      "title": "Instalar {{name}}",
+      "checking": "Obteniendo el plugin y comprobando sus archivos…",
+      "failed": "No se pudo revisar este plugin.",
+      "retry": "Reintentar",
+      "again": "Revisar de nuevo",
+      "cancel": "Cancelar",
+      "install": "Instalar",
+      "unsigned": "Plugin de la comunidad, sin firmar",
+      "unsignedBody": "LocalAI lo fija al commit de abajo e instala exactamente los archivos que revisa aquí. Lea lo que añade antes de instalarlo.",
+      "adds": "Qué añade",
+      "skipped": "No compatible",
+      "code": "Archivos de código",
+      "codeTitle": "Este plugin ejecuta código",
+      "codeBody": "El código solo se ejecuta en el sandbox aislado de un chat que usa el plugin, nunca en el host.",
+      "read": "Leí los archivos de código y acepto que este código se ejecute en el sandbox de cada chat que use el plugin.",
+      "fileFailed": "No se pudo cargar este archivo: {{error}}",
+      "scope": "Instalar para",
+      "scopeOnly": {
+        "user": "Se instala solo para usted y queda activado.",
+        "instance": "Se instala para todos. Cada persona lo activa para sí misma."
+      }
+    },
+    "scope": {
+      "instance": "Todos",
+      "user": "Solo yo"
+    },
+    "facts": {
+      "plugin": "Plugin",
+      "version": "Versión",
+      "commit": "Commit",
+      "digest": "Digest",
+      "size": "Tamaño",
+      "sizeValue_one": "{{size}}, {{count}} archivo",
+      "sizeValue_other": "{{size}}, {{count}} archivos",
+      "scope": "Instalado para",
+      "installedBy": "Instalado por",
+      "approvedBy": "Aprobado por",
+      "updateTo": "Actualización disponible",
+      "versionValue": "Versión {{version}}",
+      "more": "Detalles del paquete"
+    },
+    "components": {
+      "skills": "Skills",
+      "commands": "Comandos",
+      "agents": "Agentes",
+      "mcpServers": "Servidores MCP",
+      "hooks": "Hooks",
+      "none": "Este plugin no añade nada que LocalAI use.",
+      "tier": "modelo: {{tier}}"
+    },
+    "skipped": {
+      "unsupported": "LocalAI no admite esta parte.",
+      "ignored": "El formato de plugin ignora esta parte.",
+      "invalid": "No se pudo leer esta parte."
+    },
+    "reasons": {
+      "hook-command": "hook de comando",
+      "mcp-stdio": "servidor MCP local",
+      "bin": "archivos bin/",
+      "lsp": "servidor LSP",
+      "monitor": "monitor",
+      "shell-injection": "comando de shell en un skill o comando",
+      "hook-http": "hook HTTP",
+      "mcp-headers-helper": "comando de cabeceras de un servidor MCP"
+    },
+    "installed": {
+      "loading": "Cargando los plugins instalados",
+      "loadFailed": "No se pudieron cargar los plugins instalados.",
+      "emptyTitle": "No hay plugins instalados",
+      "emptyBody": "Un plugin añade skills, comandos y conectores a sus chats. Encuentre uno en Explorar.",
+      "browse": "Explorar plugins",
+      "group": {
+        "instance": "Para todos",
+        "user": "Solo para mí"
+      },
+      "instanceNote": "Cada persona los activa para sí misma.",
+      "open": "Abrir los detalles de {{name}}",
+      "toggle": "Usar {{name}} en mis chats",
+      "menu": "Acciones para {{name}}",
+      "details": "Detalles",
+      "settings": "Configuración",
+      "rollback": "Revertir",
+      "remove": "Eliminar",
+      "update": "Actualizar",
+      "working": "Procesando",
+      "state": {
+        "update": "Actualización disponible",
+        "blocked": "Actualización bloqueada",
+        "needsReenable": "Desactivado"
+      },
+      "reenableTitle": "Este plugin ahora ejecuta código en el sandbox de sus chats",
+      "reenableBody": "Una actualización le añadió código, así que está desactivado en sus chats hasta que lo vuelva a activar.",
+      "reenable": "Volver a activar",
+      "reenableConfirmTitle": "¿Volver a activar {{name}}?",
+      "reenableConfirm": "Este plugin ahora ejecuta código en el sandbox de sus chats. Actívelo solo si acepta ese código en sus chats.",
+      "removeTitle": "¿Eliminar {{name}}?",
+      "removeEveryone": "El plugin se elimina para todos, junto con el interruptor de cada persona y los conectores que creó. Los archivos que escribió en las carpetas personales se conservan.",
+      "removeMine": "Se eliminan el plugin y los conectores que creó. Los archivos que escribió en su carpeta personal se conservan.",
+      "removed": "{{name}} eliminado.",
+      "rollbackTitle": "¿Revertir {{name}}?",
+      "rollbackBody": "Vuelve la versión instalada antes de esta. Los chats la usan desde su próximo mensaje.",
+      "rolledBack": "{{name}} revertido."
+    },
+    "details": {
+      "loadFailed": "No se pudo cargar este plugin."
+    },
+    "settings": {
+      "title": "Configuración de {{name}}",
+      "description": "Su propia configuración de este plugin. Se aplica al guardar.",
+      "loadFailed": "No se pudo cargar la configuración.",
+      "none": "Este plugin no tiene configuración.",
+      "required": "(obligatorio)",
+      "unset": "Sin definir",
+      "save": "Guardar",
+      "saved": "Guardado.",
+      "secretTitle": "Los ajustes secretos llegarán en una versión posterior",
+      "secretBody": "LocalAI aún no puede guardar estos: {{names}}. Las partes del plugin que los necesitan se omiten."
+    },
+    "update": {
+      "title": "Actualizar {{name}}",
+      "checking": "Obteniendo la nueva versión y comparando los archivos…",
+      "failed": "No se pudo preparar esta actualización.",
+      "confirm": "Actualizar",
+      "gainsCode": "La nueva versión ejecuta código",
+      "gainsCodeBody": "Tras la actualización, el plugin queda desactivado para cada persona hasta que lo vuelva a activar.",
+      "files_one": "Cambia {{count}} archivo",
+      "files_other": "Cambian {{count}} archivos",
+      "noFiles": "Ningún archivo cambia.",
+      "change": {
+        "added": "nuevo, {{new}} líneas",
+        "removed": "eliminado, {{old}} líneas",
+        "changed": "{{old}} → {{new}} líneas"
+      },
+      "codeFile": "Código",
+      "diffs": "Cambios en archivos de código",
+      "tickEach": "Lea cada cambio y luego marque cada archivo de abajo.",
+      "truncated": "Algunos cambios son demasiado largos para mostrarlos aquí. Abra los archivos desde los detalles del plugin tras la actualización.",
+      "approve": "Aprobar cada archivo de código",
+      "reviewed": "Revisado",
+      "newCodeFiles": "Archivos que pasan a ser código",
+      "newCodeFilesBody": "Estos archivos no cambiaron, pero la nueva versión los ejecuta. Lee cada uno completo.",
+      "codeItems": "Código que añade la nueva versión",
+      "codeItemsBody": "Hooks, servidores y programas que se ejecutan en el sandbox del chat. Algunos vienen de la entrada del marketplace y no están en ningún archivo.",
+      "reviewedItems": "Revisé el código que añade la nueva versión"
+    },
+    "marketplaces": {
+      "intro": "Los orígenes de los plugins. Un administrador los añade y actualiza.",
+      "introAdmin": "Los orígenes de los plugins. LocalAI lee cada uno cada 6 horas y nunca instala nada por sí mismo.",
+      "add": "Añadir marketplace",
+      "addTitle": "Añadir un marketplace",
+      "addDescription": "Un repositorio git con .claude-plugin/marketplace.json, o la dirección https de ese archivo. LocalAI lo lee de inmediato.",
+      "addConfirm": "Añadir y leer",
+      "source": "Origen",
+      "sourceHelp": "owner/repo en GitHub, una dirección git https o una dirección https de un archivo marketplace.json.",
+      "ref": "Rama o tag",
+      "refHelp": "Vacío sigue la rama predeterminada.",
+      "id": "Nombre",
+      "idHelp": "Vacío toma el nombre de marketplace.json. Los ID de plugin terminan con él: name@marketplace.",
+      "added": "{{name}} añadido.",
+      "loadFailed": "No se pudieron cargar los marketplaces.",
+      "emptyTitle": "No hay marketplaces",
+      "emptyAdmin": "Añada un marketplace para explorar sus plugins.",
+      "emptyUser": "Un administrador añade los marketplaces de los que vienen los plugins.",
+      "refresh": "Actualizar",
+      "refreshNamed": "Actualizar {{name}}",
+      "refreshed": "{{name}} leído de nuevo.",
+      "refreshedAt": "leído {{when}}",
+      "lastError": "La última actualización falló: {{code}}",
+      "toggle": "Usar {{name}}",
+      "menu": "Acciones para {{name}}",
+      "remove": "Eliminar",
+      "removeTitle": "¿Eliminar {{name}}?",
+      "removeBody": "Sus plugins salen de Explorar. Los plugins instalados desde él siguen instalados.",
+      "removed": "{{name}} eliminado.",
+      "state": {
+        "ready": "Listo",
+        "pending": "Aún no leído",
+        "off": "Desactivado",
+        "suspended": "Suspendido",
+        "error": "Actualización fallida"
+      }
+    },
+    "errors": {
+      "generic": "Algo salió mal. No se cambió nada.",
+      "network": "El servidor no respondió. Compruebe la conexión e inténtelo de nuevo.",
+      "invalid_token": "Esta revisión caducó o ya se usó. Revise el plugin de nuevo.",
+      "needs_admin": "Solo un administrador puede instalar este plugin.",
+      "code_for_everyone": "Un plugin que ejecuta código solo se instala para todos.",
+      "blocked": "Esta versión ejecuta código. Un administrador debe instalarla.",
+      "not_human_surface": "Este cambio requiere su propia sesión del navegador. Inicie sesión en la interfaz web e inténtelo de nuevo.",
+      "forbidden": "No tiene permiso para hacer esto.",
+      "not_found": "Este plugin o marketplace ya no existe.",
+      "conflict": "Este plugin ya está instalado, o cambió mientras tanto.",
+      "instance_installed": "Este plugin ya está instalado para todos. Actívelo en Instalados.",
+      "no_update": "Este plugin está en la última versión.",
+      "needs_reenable": "Este plugin ahora ejecuta código. Vuelva a activarlo para aceptarlo.",
+      "unsupported": "LocalAI aún no admite esto.",
+      "content_refused": "Un archivo de este plugin no superó las comprobaciones, así que LocalAI lo rechazó.",
+      "limit_reached": "Se alcanzó el límite de marketplaces o instalaciones.",
+      "fetch_failed": "LocalAI no pudo leer el plugin o el marketplace. El registro del servidor indica la causa.",
+      "plugins_unavailable": "Los plugins no están disponibles en este servidor.",
+      "rate_limited": "Demasiadas revisiones de plugins ahora mismo. Espera un momento y vuelve a intentarlo."
+    },
+    "job": {
+      "installed": "{{name}} está instalado.",
+      "updated": "{{name}} está actualizado.",
+      "unknown": "{{name}} aún no está en la lista. El cambio puede seguir en curso o haber fallado: tus notificaciones dicen cómo terminó."
+    }
+  },
+  "required": {
+    "note": "Este servidor requiere este complemento, así que no se puede desactivar ni quitar.",
+    "noPurge": "Este servidor requiere este complemento, así que sus datos solo se pueden purgar cuando necesitan recuperación.",
+    "restoreRestarts": "El complemento se detiene para la restauración y vuelve a iniciarse."
+  },
+  "setupPage": {
+    "bar": "Esta es la página de configuración de este servidor {{appName}}. Puede salir y terminar más tarde.",
+    "skip": "Omitir por ahora"
+  },
+  "delegation": {
+    "title": "Tus elecciones para este complemento",
+    "intro": "Este complemento pide actuar por ti cuando no lo usas. Elige qué puede usar. Solo ve los nombres, y puedes detenerlo en cualquier momento.",
+    "connection": "Conexión por la que puede escribirte",
+    "model": "Modelo que puede usar por ti",
+    "none": "Ninguno",
+    "noConnections": "Aún no tienes conexiones. Añade una en Chats > Conexiones.",
+    "modelNote": "Sus llamadas cuentan para tu uso y tu cuota.",
+    "agent": "Agente que puede ejecutar por ti",
+    "agentTools": "Herramientas que puede usar en estas ejecuciones",
+    "agentToolsNote": "Solo se ejecutan las herramientas que marques. Las que solo leen empiezan marcadas; una herramienta que puede escribir, enviar o gastar queda desactivada hasta que la marques. Una herramienta que añadas al agente después queda desactivada hasta que la marques aquí.",
+    "toolWrites": "puede escribir o actuar",
+    "noTools": "Este agente no tiene herramientas.",
+    "noAgents": "Aún no tienes agentes guardados. Crea uno en Agentes.",
+    "agentGone": "El agente elegido ya no existe, así que sus ejecuciones se rechazan. Elige otro o ninguno.",
+    "reconfirm": "Algo cambió desde tu elección: las herramientas del agente o lo que puede hacer. Sus ejecuciones solo conservan lo que confirmaste. Revisa las herramientas y guarda de nuevo.",
+    "toolsChanged": "Estas herramientas cambiaron y ahora están desactivadas:",
+    "stale": "El agente cambió mientras esta página estaba abierta: sus herramientas o lo que puede hacer. No se guardó nada. Revisa las herramientas y guarda de nuevo.",
+    "agentNote": "Se ejecuta como tú, con el modelo y las instrucciones del agente. Sus ejecuciones cuentan para tu uso y tu cuota y aparecen en el historial del agente, donde puedes detenerlas.",
+    "save": "Guardar",
+    "stop": "Detener",
+    "saved": "Guardado.",
+    "loadFailed": "No se pudieron cargar tus elecciones.",
+    "saveFailed": "No se pudieron guardar tus elecciones.",
+    "ownSession": "Abre esta página en tu propia sesión del navegador para cambiar tus elecciones.",
+    "note": {
+      "off": "Esta conexión está apagada: los mensajes esperan hasta que la enciendas.",
+      "noChat": "Esta conexión aún no tiene un chat para notificaciones: configura uno antes de que el complemento pueda escribirte."
+    }
+  },
+  "blocked": {
+    "label": "Compartido contigo en complementos que no puedes usar",
+    "shared_one": "{{owner}} compartió contigo {{count}} elemento.",
+    "shared_other": "{{owner}} compartió contigo {{count}} elementos.",
+    "someone": "Alguien",
+    "fix": "No tienes acceso a este complemento; pídeselo a un administrador."
+  },
+  "manual": {
+    "title": "Editor no verificado",
+    "question": "No hay ninguna entrada verificada en el registro de transparencia. ¿Permitir solo este archivo?",
+    "metadata": "ID y versión indicados en el archivo",
+    "expires": "La revisión caduca el",
+    "required": "obligatorio",
+    "optional": "opcional",
+    "hosts": "Hosts para los que se solicitan credenciales",
+    "approve": "Aprobar estos permisos",
+    "install": "Confirmar instalación",
+    "cancel": "Cancelar",
+    "allow": "Permitir este archivo una sola vez",
+    "installed": "El archivo ya está instalado.",
+    "cancelled": "Revisión cancelada.",
+    "missing": "El resultado de esta revisión ya no está disponible. Comprueba los complementos instalados antes de realizar cualquier acción.",
+    "unknown": "El resultado no está confirmado. Consulta el estado de la revisión; no vuelvas a enviar la solicitud.",
+    "stale": "Esta revisión ya no es válida. Vuelve a revisar el archivo.",
+    "strict": "La política de despliegue exige un editor verificado.",
+    "refused": "No se ha podido verificar este archivo."
   }
 }

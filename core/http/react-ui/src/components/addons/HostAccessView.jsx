@@ -5,14 +5,14 @@ import { Button, Callout, EmptyState, LoadError, Switch, SkeletonRows } from '..
 import { SwitchGroup, SwitchRow } from '../chat/SwitchList'
 import ConfirmDialog from '../ConfirmDialog'
 import { hostGrantsApi, addonsApi } from '../../utils/addonsClient'
-import { useAddonActions } from './useAddonActions'
+import { useAddonUpgrade } from './useAddonUpgrade'
 import ApproveUpgradeDialog, { WaitingBanner } from './ApproveUpgradeDialog'
 import BlanketPanel from './BlanketPanel'
 import DenySection from './DenySection'
 import { opNote } from './HostAccessList'
 import { isLocalFile } from './fileInstall'
 import { stateChip } from './addonState'
-import { describeError } from './errors'
+import { describeError, lockWords } from './errors'
 import { blanketHolders, editedOps, groupOps, opEditable, pageOps, pendingApprovals } from './hostGrantsState'
 
 const SOURCE_KEY = { deployment: 'deployment', you: 'you', blanket: 'blanket' }
@@ -29,7 +29,9 @@ function when(at, language) {
 // browser session can change anything here.
 export default function HostAccessView({ grants, api = hostGrantsApi }) {
   const { t, i18n } = useTranslation('addons')
-  const actions = useAddonActions(addonsApi, { onSettled: () => grants.reload() })
+  // An approved upgrade runs as the add-on's operation in the upgrade store,
+  // outside this page, and the grants are read again whenever one ends.
+  const upgrade = useAddonUpgrade(addonsApi, { onChanged: () => grants.reload() })
   const [notice, setNotice] = useState(null)
   const [confirm, setConfirm] = useState(null)
   const [approving, setApproving] = useState(null)
@@ -46,7 +48,7 @@ export default function HostAccessView({ grants, api = hostGrantsApi }) {
     return !error
   }
 
-  if (grants.status === 'loading') return <SkeletonRows count={3} label={t('hostAccess.loadingPage')} className="ad-skeleton" />
+  if (grants.status === 'loading') return <SkeletonRows count={3} label={t('hostAccess.loadingPage')} className="ao-skeleton" />
   if (grants.status === 'error') {
     return (
       <LoadError title={t('hostAccess.loadError')} testId="hostaccess-load-error" nothingChanged={false} onRetry={grants.reload}>
@@ -67,15 +69,15 @@ export default function HostAccessView({ grants, api = hostGrantsApi }) {
   const keepOwn = (addon, names) => run(() => api.setOps(addon.id, { revision: data.revision, ops: editedOps(addon, {}), keep: names }))
 
   return (
-    <div className="ad-host" data-testid="host-access">
-      <p className="ad-host__intro">{t('hostAccess.intro')}</p>
-      {grants.stale && <Callout tone="info" role="status" className="ad-callout">{t('apps.stale')}</Callout>}
-      {locked && <Callout tone="info" testId="host-locked" className="ad-callout">{t(data.lockedReason === 'no_auth' ? 'hostAccess.lockedNoAuth' : 'hostAccess.locked')}</Callout>}
-      {notice && <Callout tone={notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'} testId="host-notice" className="ad-callout">{notice.text}</Callout>}
-      {pending.map(a => <WaitingBanner key={a.id} addon={a} onReview={() => setApproving(a)} />)}
+    <div className="ao-host" data-testid="host-access">
+      <p className="ao-host__intro">{t('hostAccess.intro')}</p>
+      {grants.stale && <Callout tone="info" role="status" className="ao-callout">{t('apps.stale')}</Callout>}
+      {locked && <Callout tone="info" testId="host-locked" className="ao-callout">{lockWords(data.lockedReason, t)}</Callout>}
+      {notice && <Callout tone={notice.tone} role={notice.tone === 'error' ? 'alert' : 'status'} testId="host-notice" className="ao-callout">{notice.text}</Callout>}
+      {pending.map(a => <WaitingBanner key={a.id} addon={a} op={upgrade.opOf(a.id)} note={upgrade.noteOf(a.id)} upgrade={upgrade} full onReview={() => setApproving(a)} />)}
 
-      <section className="ad-host__section" aria-labelledby="host-addons-title">
-        <h2 id="host-addons-title" className="ad-host__heading">{t('hostAccess.addonsTitle')}</h2>
+      <section className="ao-host__section" aria-labelledby="host-addons-title">
+        <h2 id="host-addons-title" className="ao-host__heading">{t('hostAccess.addonsTitle')}</h2>
         {data.addons.length === 0 && <EmptyState variant="unavailable" title={t('hostAccess.emptyTitle')} body={t('hostAccess.emptyBody')} />}
         {data.addons.map(addon => {
           const ops = pageOps(addon)
@@ -84,13 +86,13 @@ export default function HostAccessView({ grants, api = hostGrantsApi }) {
           const holdsUi = ops.some(o => o.status === 'allowed' && o.source !== 'deployment')
           const stoppedText = addon.stopped ? t('hostAccess.stopped', { ops: addon.stopped }) : ''
           return (
-            <article className="ad-host-card" key={addon.id} data-testid="host-addon" data-app={addon.id} aria-labelledby={`host-${addon.id}`}>
-              <header className="ad-host-card__head">
+            <article className="ao-host-card" key={addon.id} data-testid="host-addon" data-app={addon.id} aria-labelledby={`host-${addon.id}`}>
+              <header className="ao-host-card__head">
                 <div>
-                  <h3 id={`host-${addon.id}`} className="ad-host-card__title">{addon.title}</h3>
-                  <span className="ad-quiet">{[addon.version, t(`state.${stateKey}`)].filter(Boolean).join(' · ')}</span>
+                  <h3 id={`host-${addon.id}`} className="ao-host-card__title">{addon.title}</h3>
+                  <span className="ao-quiet">{[addon.version, t(`state.${stateKey}`)].filter(Boolean).join(' · ')}</span>
                 </div>
-                <div className="ad-host-card__acts">
+                <div className="ao-host-card__acts">
                   {blanketOps.length > 0 && !locked && (
                     <Button size="sm" variant="ghost" disabled={grants.busy} onClick={() => keepOwn(addon, blanketOps)} data-testid="host-keep-own" aria-label={t('hostAccess.keepOwnNamed', { name: addon.title })}>{t('hostAccess.keepOwn')}</Button>
                   )}
@@ -99,11 +101,11 @@ export default function HostAccessView({ grants, api = hostGrantsApi }) {
                   )}
                 </div>
               </header>
-              {isLocalFile(addon.sourceId) && <Callout tone="warn" testId="host-local-file" className="ad-callout" title={t('file.unsignedTitle')}>{t('file.hostNotice')}</Callout>}
-              {stoppedText && <Callout tone="warn" testId="host-stopped" className="ad-callout">{stoppedText}</Callout>}
-              {addon.identityMismatch && <Callout tone="warn" testId="host-mismatch" className="ad-callout" actions={!locked && <Button size="sm" disabled={grants.busy} onClick={() => revokeAll(addon)}>{t('hostAccess.removeStale')}</Button>}>{t('hostAccess.identityMismatch')}</Callout>}
-              {addon.newOptional.length > 0 && <Callout tone="info" testId="host-new-optional" className="ad-callout">{t('hostAccess.newOptional', { ops: addon.newOptional.join(', ') })}</Callout>}
-              {ops.length === 0 && <p className="ad-quiet">{t('hostAccess.asksNothing')}</p>}
+              {isLocalFile(addon.sourceId) && <Callout tone="warn" testId="host-local-file" className="ao-callout" title={t('file.unsignedTitle')}>{t('file.hostNotice')}</Callout>}
+              {stoppedText && <Callout tone="warn" testId="host-stopped" className="ao-callout">{stoppedText}</Callout>}
+              {addon.identityMismatch && <Callout tone="warn" testId="host-mismatch" className="ao-callout" actions={!locked && <Button size="sm" disabled={grants.busy} onClick={() => revokeAll(addon)}>{t('hostAccess.removeStale')}</Button>}>{t('hostAccess.identityMismatch')}</Callout>}
+              {addon.newOptional.length > 0 && <Callout tone="info" testId="host-new-optional" className="ao-callout">{t('hostAccess.newOptional', { ops: addon.newOptional.join(', ') })}</Callout>}
+              {ops.length === 0 && <p className="ao-quiet">{t('hostAccess.asksNothing')}</p>}
               {groupOps(ops).map(g => (
                 <SwitchGroup key={g.family} title={t(`hostAccess.family.${g.family}`, { defaultValue: g.family })} testId={`host-group-${g.family}`}>
                   {g.ops.map(op => {
@@ -142,10 +144,9 @@ export default function HostAccessView({ grants, api = hostGrantsApi }) {
       {approving && (
         <ApproveUpgradeDialog
           addon={approving}
-          api={addonsApi}
-          actions={actions}
+          upgrade={upgrade}
           onClose={() => setApproving(null)}
-          onDone={() => { setApproving(null); grants.reload(); setNotice({ tone: 'ok', text: t('hostAccess.approve.done', { name: approving.title }) }) }}
+          onDone={(done) => { setApproving(cur => (cur && cur.id === done.id ? null : cur)); grants.reload(); setNotice({ tone: 'ok', text: t('hostAccess.approve.done', { name: done.title }) }) }}
         />
       )}
       <ConfirmDialog

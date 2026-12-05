@@ -3,10 +3,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router-dom'
 import Icon from '../components/Icon'
-import Button from '../components/ui/Button'
 import Callout from '../components/ui/Callout'
 import EmptyState from '../components/ui/EmptyState'
 import LoadError from '../components/ui/LoadError'
+import { Button, SearchField, TabPanel, Tabs } from '../components/ui'
 import { SkeletonRows } from '../components/Skeleton'
 import ActionMenu from '../components/ActionMenu'
 import ConfirmDialog from '../components/ConfirmDialog'
@@ -115,19 +115,18 @@ const whatText = (c, t) => {
 }
 
 function TrashList({ ws, t, onPurge }) {
-  const empty = ws.trash.length === 0 && ws.trashTotals.files + ws.trashTotals.folders === 0
+  const page = ws.trashPage
+  const empty = ws.trash.length === 0
   return (
-    <section className="ws-trash" aria-labelledby="ws-tab-trash">
+    <section className="ws-trash">
       <div className="ws-trash__bar">
         <p className="ws-trash__summary" data-testid="ws-trash-summary">
-          {empty ? t('trash.empty') : t('trash.summary', { what: whatText(ws.trashTotals, t) })}
+          {!page.loaded ? (page.loading && t('common:status.loading')) : empty ? t('trash.empty')
+            : ws.trashCount != null && t('tabs.trashCount', { count: ws.trashCount })}
         </p>
-        <button
-          type="button" className="btn btn-danger btn-sm" data-testid="ws-empty-trash"
-          disabled={empty || ws.busy} onClick={() => onPurge({ all: true })}
-        >
-          <Icon name="trash" /> {t('trash.emptyAll')}
-        </button>
+        <Button variant="danger" size="sm" icon="trash" data-testid="ws-empty-trash" onClick={() => onPurge({ all: true })}>
+          {t('trash.emptyAll')}
+        </Button>
       </div>
       {ws.purged && (
         <div className="ws-notice ws-trash__done" role="status" data-testid="ws-trash-done">
@@ -137,29 +136,65 @@ function TrashList({ ws, t, onPurge }) {
       )}
       {ws.trash.length > 0 && (
         <ul className="ws-list" aria-label={t('tabs.trash')}>
-          {ws.trash.map((e) => (
-            <li key={e.rev} className="ws-row" data-testid="ws-trash-row">
-              <Icon name="trash" className="ws-row__icon" />
-              <span className="ws-row__name ws-row__name--static">{e.paths.join(', ')}</span>
-              <span className="ws-row__size" data-testid="ws-trash-size">{whatText(e, t)}</span>
-              <span className="ws-row__size">{new Date(e.at).toLocaleString()}</span>
-              <span className="ws-row__actions">
-                <button type="button" className="btn btn-secondary btn-sm" disabled={ws.busy} onClick={() => ws.restore(e.rev)}>
-                  <Icon name="undo" /> {t('trash.restore')}
-                </button>
-                <button
-                  type="button" className="btn btn-danger-ghost btn-sm" data-testid="ws-purge" disabled={ws.busy}
-                  aria-label={t('trash.purgeNamed', { name: e.paths.join(', ') })} onClick={() => onPurge({ entry: e })}
-                >
-                  <Icon name="trash" /> {t('trash.purge')}
-                </button>
-              </span>
-            </li>
-          ))}
+          {ws.trash.map((e) => {
+            const working = ws.restoring.has(e.rev)
+            return (
+              <li key={e.rev} className="ws-row" data-testid="ws-trash-row" aria-busy={working || undefined}>
+                <Icon name="trash" className="ws-row__icon" />
+                <span className="ws-row__name ws-row__name--static">{e.paths.join(', ')}</span>
+                {working && <span className="ws-managed-tag" role="status" data-testid="ws-trash-working">{t('trash.restoring')}</span>}
+                <span className="ws-row__size">{new Date(e.at).toLocaleString()}</span>
+                <span className="ws-row__actions">
+                  <Button size="sm" icon="undo" disabled={working} onClick={() => ws.restore(e.rev)}>
+                    {t('trash.restore')}
+                  </Button>
+                  <Button variant="danger-ghost" size="sm" icon="trash" data-testid="ws-purge" disabled={working} aria-label={t('trash.purgeNamed', { name: e.paths.join(', ') })} onClick={() => onPurge({ entry: e })}>
+                    {t('trash.purge')}
+                  </Button>
+                </span>
+              </li>
+            )
+          })}
         </ul>
+      )}
+      {page.error && <LoadError error={page.error} onRetry={() => ws.loadPage(page.retryBefore)} />}
+      {page.next != null && !page.error && (
+        <Button size="sm" disabled={page.loading} onClick={() => ws.loadPage(page.next)}>{t('trash.loadMore')}</Button>
       )}
     </section>
   )
+}
+
+function PurgeDialog({ target, t, onConfirm, onCancel }) {
+  const [preview, setPreview] = useState(null)
+  const [error, setError] = useState(null)
+  const [attempt, setAttempt] = useState(0)
+  const rev = target.entry?.rev
+  useEffect(() => {
+    let live = true
+    filesApi.trashPreview(rev).then(totals => {
+      if (![totals?.files, totals?.folders, totals?.bytes].every(n => Number.isInteger(n) && n >= 0)) {
+        throw new Error(t('trash.previewFailed'))
+      }
+      if (live) setPreview(totals)
+    }).catch(e => { if (live) setError(e) })
+    return () => { live = false }
+  }, [rev, attempt, t])
+
+  // Undoing a creation can leave purgeable nodes without a restorable entry.
+  const canPurge = preview && (preview.files > 0 || preview.folders > 0)
+  const message = error ? <>
+    <p role="alert">{error.message}</p>
+    <Button size="sm" onClick={() => { setError(null); setAttempt(n => n + 1) }}>{t('common:actions.retry')}</Button>
+  </> : !preview ? <span role="status">{t('common:status.loading')}</span> : !canPurge ? t('trash.nothingToPurge') : target.all
+    ? t('trash.confirmAll.message', { what: whatText(preview, t) })
+    : t('trash.confirmOne.message', { path: target.entry.paths.join(', '), what: whatText(preview, t) })
+
+  return <ConfirmDialog open danger
+    title={target.all ? t('trash.confirmAll.title') : t('trash.confirmOne.title')}
+    confirmLabel={target.all ? t('trash.emptyAll') : t('trash.purge')}
+    message={message} confirmDisabled={!canPurge || !!error} onConfirm={onConfirm} onCancel={onCancel}
+  />
 }
 
 function HistoryList({ ws, t }) {
@@ -177,9 +212,9 @@ function HistoryList({ ws, t }) {
           <span className="ws-row__size">{new Date(h.at).toLocaleString()}</span>
           <span className="ws-row__actions">
             {h.kind !== 'undo' && (
-              <button type="button" className="btn btn-secondary btn-sm" onClick={() => ws.restore(h.rev)}>
-                <Icon name="undo" /> {t('history.undo')}
-              </button>
+              <Button size="sm" icon="undo" onClick={() => ws.restore(h.rev)}>
+                {t('history.undo')}
+              </Button>
             )}
           </span>
         </li>
@@ -238,6 +273,12 @@ function SearchHits({ hits, indexing, limited, query, onOpenHit, onClear, t }) {
 }
 
 export default function Workspace() {
+  const { sessionEpoch, user } = useAuth()
+  // Rows, selections and open destructive dialogs all belong to one session.
+  return <WorkspaceSession key={`${sessionEpoch}:${user?.id ?? ''}`} />
+}
+
+function WorkspaceSession() {
   const { t, i18n } = useTranslation('workspace')
   const { addToast = noop } = useOutletContext() || {}
   const { user, authEnabled, hasFeature } = useAuth()
@@ -245,9 +286,9 @@ export default function Workspace() {
   // ?path= opens a folder, for example from "Show its files" of a page.
   const [params, setParams] = useSearchParams()
   const urlPath = params.get('path') || '/'
-  const ws = useWorkspace(urlPath)
   const upState = useUploads()
   const [tab, setTab] = useState(params.get('tab') === 'shared' ? 'shared' : 'files')
+  const ws = useWorkspace(urlPath, tab)
   const [prefs, setPrefs] = useViewPrefs(user?.id || 'local')
   // The folders of the home that are shared, by path, and whether folders
   // can be shared here at all. Without accounts nothing is shown.
@@ -326,7 +367,11 @@ export default function Workspace() {
 
   // The URL follows the open folder, so Back goes to the folder before.
   useEffect(() => {
-    if (urlPath !== ws.path) ws.open(urlPath)
+    if (urlPath !== ws.path) {
+      setTab('files')
+      setPurging(null)
+      ws.open(urlPath)
+    }
   }, [urlPath])  // eslint-disable-line react-hooks/exhaustive-deps
 
   const openFolder = useCallback((p) => {
@@ -488,10 +533,12 @@ export default function Workspace() {
   })
 
   const doDelete = async (list) => {
-    const revs = await ws.removeMany(list)
-    if (!revs) return
+    // The entries leave the list at once, so the selection and the preview go
+    // now; the toast comes when the server is done.
     setSelected(new Set())
     if (list.some(e => e.path === previewPath)) setPreviewPath(null)
+    const revs = await ws.removeMany(list)
+    if (!revs) return
     undoToast(list.length === 1 ? t('toast.deletedOne', { name: list[0].name }) : t('toast.deleted', { count: list.length }), revs, t('toast.restored'))
   }
   const remove = (list) => {
@@ -532,9 +579,9 @@ export default function Workspace() {
     setMoving(null)
     const items = list.filter(e => parentOf(e.path) !== dest && e.path !== dest && !dest.startsWith(`${e.path}/`))
     if (!items.length) return
+    setSelected(new Set())
     const revs = await ws.move(items, dest)
     if (!revs) return
-    setSelected(new Set())
     const folder = dest === '/' ? t('home') : dest.split('/').pop()
     undoToast(items.length === 1 ? t('toast.movedOne', { name: items[0].name, folder }) : t('toast.moved', { count: items.length, folder }), revs, t('toast.moveUndone'))
   }
@@ -614,7 +661,7 @@ export default function Workspace() {
   const paths = order.map(e => e.path)
   const selectOnly = (p) => { setSelected(new Set([p])); setAnchor(p); setCursor(p) }
   const ctx = {
-    t, locale: i18n.language, now, taken, touch, menuItems, agentMark, shareMark, projectMark,
+    t, locale: i18n.language, now, taken, touch, extracting: ws.extracting, menuItems, agentMark, shareMark, projectMark,
     onOpen: openEntry,
     onRowClick: (entry, e) => {
       if (e.target.closest('button, a, input')) return
@@ -764,17 +811,17 @@ export default function Workspace() {
           </div>
         </header>
 
-        <div className="ws-tabs" role="tablist" aria-label={t('tabs.label')}>
-          {['files', 'trash', 'history', 'shared'].map((k) => (
-            <button
-              key={k} type="button" role="tab" aria-selected={tab === k} id={`ws-tab-${k}`}
-              className={`ws-tab${tab === k ? ' ws-tab--on' : ''}`} onClick={() => setTab(k)}
-            >
-              {t(`tabs.${k}`)}
-              {k === 'trash' && ws.trash.length > 0 && <span className="ws-tab__count" aria-label={t('tabs.trashCount', { count: ws.trash.length })}>{ws.trash.length}</span>}
-            </button>
-          ))}
-        </div>
+        <Tabs
+          label={t('tabs.label')}
+          idPrefix="ws"
+          value={tab}
+          onChange={setTab}
+          items={['files', 'trash', 'history', 'shared'].map(k => ({
+            id: k,
+            label: t(`tabs.${k}`),
+            ...(k === 'trash' && ws.trashCount != null ? { count: ws.trashCount, countLabel: t('tabs.trashCount', { count: ws.trashCount }) } : {}),
+          }))}
+        />
 
         {ws.error && (
           <Callout
@@ -786,7 +833,7 @@ export default function Workspace() {
         )}
 
         {tab === 'files' && (
-          <section className="ws-files" aria-labelledby="ws-tab-files" data-drop={dropActive || undefined}>
+          <section className="ws-files" role="tabpanel" id="ws-panel-files" aria-labelledby="ws-tab-files" data-drop={dropActive || undefined}>
             <div className="ws-bar">
               {picked.length > 0 ? (
                 <div className="ws-selbar" role="toolbar" aria-label={t('select.bar')} data-testid="ws-selection-bar">
@@ -804,11 +851,10 @@ export default function Workspace() {
                 <>
                   <Breadcrumb path={ws.path} onOpen={openFolder} drop={dropTarget} t={t} />
                   <form className="ws-search" role="search" onSubmit={(e) => { e.preventDefault(); if (query.trim()) { setSearched(query.trim()); ws.search(query) } }}>
-                    <Icon name="search" className="ws-search__icon" />
-                    <input
-                      ref={searchRef} className="input ws-search__input" type="search" aria-label={t('search.label')} placeholder={t('search.placeholder')}
+                    <SearchField
+                      ref={searchRef} label={t('search.label')} placeholder={t('search.placeholder')}
                       value={query}
-                      onChange={(e) => { setQuery(e.target.value); if (!e.target.value) { ws.clearSearch(); setSearched('') } }}
+                      onChange={(text) => { setQuery(text); if (!text) { ws.clearSearch(); setSearched('') } }}
                       onKeyDown={(e) => { if (e.key === 'Escape' && query) { e.preventDefault(); setQuery(''); ws.clearSearch(); setSearched('') } }}
                     />
                   </form>
@@ -904,9 +950,13 @@ export default function Workspace() {
             )}
           </section>
         )}
-        {tab === 'trash' && <TrashList ws={ws} t={t} onPurge={(p) => { ws.clearPurged(); setPurging(p) }} />}
-        {tab === 'history' && <HistoryList ws={ws} t={t} />}
-        {tab === 'shared' && <SharedFolders />}
+        {tab !== 'files' && (
+          <TabPanel idPrefix="ws" value={tab} flush>
+            {tab === 'trash' && <TrashList ws={ws} t={t} onPurge={(p) => { ws.clearPurged(); setPurging(p) }} />}
+            {tab === 'history' && <HistoryList ws={ws} t={t} />}
+            {tab === 'shared' && <SharedFolders />}
+          </TabPanel>
+        )}
       </div>
 
       {preview && tab === 'files' && !searching && (
@@ -944,15 +994,10 @@ export default function Workspace() {
       <div className="ws-dragchip" ref={chipRef} aria-hidden="true">
         <Icon name="file" /> {t('select.count', { count: dragCount || 1 })}
       </div>
-      <ConfirmDialog
-        open={!!purging} danger
-        title={purging?.all ? t('trash.confirmAll.title') : t('trash.confirmOne.title')}
-        message={!purging ? '' : purging.all
-          ? t('trash.confirmAll.message', { what: whatText(ws.trashTotals, t) })
-          : t('trash.confirmOne.message', { path: purging.entry.paths.join(', '), what: whatText(purging.entry, t) })}
-        confirmLabel={purging?.all ? t('trash.emptyAll') : t('trash.purge')}
-        onConfirm={confirmPurge} onCancel={() => setPurging(null)}
-      />
+      {purging && tab === 'trash' && (
+        <PurgeDialog key={purging.entry?.rev ?? 'all'} target={purging} t={t}
+          onConfirm={confirmPurge} onCancel={() => setPurging(null)} />
+      )}
       <ConfirmDialog
         open={!!guarded} danger
         title={guarded ? t(guarded.action === 'delete' ? 'managed.confirm.deleteTitle' : 'managed.confirm.renameTitle', { name: guarded.guard.name }) : ''}

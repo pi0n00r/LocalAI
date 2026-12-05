@@ -11,8 +11,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/mudler/LocalAI/core/services/notify"
 	"github.com/mudler/LocalAI/core/services/studio/hostmsg"
-	"github.com/mudler/LocalAI/core/services/studio/notify"
 	"github.com/mudler/LocalAI/core/services/studio/proposals"
 	"github.com/mudler/LocalAI/core/services/studio/triggers"
 	"github.com/mudler/LocalAI/pkg/addons/contract"
@@ -459,7 +459,8 @@ func (h *Triggers) report(ctx context.Context, t triggers.Trigger, run triggers.
 		}
 	}
 	if t.Route.TargetOrDefault() == triggers.TargetChannel {
-		return h.deliverChannel(ctx, t, t.Name+"\n\n"+reportText(text), func() {
+		actions, hint := h.reminderActions(ctx, t, run)
+		return h.deliverChannelWith(ctx, t, t.Name+"\n\n"+reportText(text), actions, hint, func() {
 			h.tell(context.WithoutCancel(ctx), t, run.ChatID, notify.KindRunEnded, notify.StatusOK, t.Name+" finished", text)
 		})
 	}

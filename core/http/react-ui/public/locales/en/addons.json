@@ -118,6 +118,9 @@
     "emptyBody": "This list is empty.",
     "emptyFiltered": "Nothing matches the search. Change the words or the library.",
     "emptyTitle": "Nothing to show",
+    "failedBody": "The libraries that loaded are listed below.",
+    "failedTitle_one": "A library could not be read.",
+    "failedTitle_other": "{{count}} libraries could not be read.",
     "libraries": "Libraries",
     "loading": "Loading results",
     "next": "Next page",
@@ -155,7 +158,10 @@
     "unavailable": "Add-ons are not available right now. Try again in a moment.",
     "unknownOutcome": "The result could not be confirmed. Check the status before you try again.",
     "busy": "The add-on server is busy and did not answer in time. Try again in a moment.",
-    "needsNewerHost": "This add-on needs a newer LocalAI. Update LocalAI, then try again. Nothing was installed."
+    "needsNewerHost": "This add-on needs a newer LocalAI. Update LocalAI, then try again. Nothing was installed.",
+    "requiredByDeployment": "This server requires this add-on. Nothing was changed.",
+    "identityChanged": "This file comes from another library, channel or signer than the add-on that is installed or has data on this server. Uninstall it and delete its data first.",
+    "incompatibleData": "This version cannot read the data that the add-on has on this server."
   },
   "installed": {
     "disabled": "Off",
@@ -183,6 +189,7 @@
       "urlCredentials": "The address must not contain a user name or password.",
       "urlQuery": "The address must not contain a query string or fragment.",
       "either": "Use the exact identity or the pattern, not both.",
+      "sourceRepository": "Enter an https address, such as https://github.com/owner/repo.",
       "urlEmpty": "Enter the address of the index.",
       "mirrors": "Each mirror must start with https://, http://, github:, oci:// or file://, and at most 8 are allowed."
     },
@@ -196,6 +203,7 @@
       "requireSignature": "Require a signature",
       "url": "Catalog URL",
       "identityRegex": "Signer identity pattern (optional)",
+      "sourceRepository": "Source repository (optional)",
       "kind": "Kind",
       "format": "Index format",
       "mirrors": "Mirrors"
@@ -209,7 +217,8 @@
       "id": "Lowercase letters, digits and hyphens. It cannot change later.",
       "reference": "The name of a credential an administrator configured on this server. Never paste a token or password here.",
       "url": "An https address without credentials or a query string.",
-      "identityRegex": "An anchored pattern, from ^ to $, used instead of the exact identity. Backend libraries use it so builds from master and from tags both verify.",
+      "identityRegex": "An anchored pattern, from ^ to $, used instead of the exact identity. Backend libraries use it so builds from master and from tags both verify. An add-on verifies against a pattern only when the source repository is also set.",
+      "sourceRepository": "The https address of the repository the signature must be made for, such as https://github.com/owner/repo. LocalAI compares it exactly with the signing certificate.",
       "format": "A library index uses the shared library entry shape. A gallery index is a model or backend gallery, as the gallery flags name it.",
       "mirrors": "Fallback addresses, one per line, tried in order when the main address cannot be fetched."
     },
@@ -225,10 +234,12 @@
       "backend": "Backends",
       "model": "Models"
     },
+    "lastGood": "Last loaded {{when}}",
     "lastRefresh": "Refreshed {{when}}, {{count}} entries",
     "lead": "A library is an index that lists add-ons, backends or models. Credentials are never typed here: a private add-on library names a credential an administrator configured on this server.",
     "listLabel": "Libraries",
     "loading": "Loading libraries",
+    "neverLoaded": "Never loaded",
     "notRefreshed": "Not refreshed yet",
     "officialOff": "Official libraries are off in Settings. The default libraries stay listed, shown as off, and are not read. Libraries you added are not affected.",
     "reference": "Credential reference: {{name}}",
@@ -377,7 +388,8 @@
     "browse": "Find add-ons",
     "label": "Add-ons sections",
     "libraries": "Sources",
-    "access": "Host access"
+    "access": "Host access",
+    "plugins": "Plugins"
   },
   "title": "Add-ons",
   "trust": {
@@ -394,6 +406,7 @@
     "platform": "Platform",
     "selection": "Selected as",
     "signatureRequired": "Signature required",
+    "sourceRepository": "Source repository",
     "verification": "Verification",
     "version": "Version"
   },
@@ -546,7 +559,8 @@
       "auth": "Sign in again.",
       "denied": "Only administrators can do this, from their own browser session.",
       "network": "The add-on service could not be reached.",
-      "unavailable": "The add-on service is not available."
+      "unavailable": "The add-on service is not available.",
+      "required_by_deployment": "This server requires this add-on, so its data can be purged only when it needs recovery."
     }
   },
   "updates": {
@@ -621,7 +635,32 @@
       "denied": "Only an administrator can do this from their own browser session.",
       "operationNotFound": "The status of this update is no longer available. Check the add-on version.",
       "network": "The network is not reachable.",
-      "unavailable": "The add-on service is not available. Try again."
+      "unavailable": "The add-on service is not available. Try again.",
+      "download": "The new version could not be downloaded",
+      "verify": "The new version did not pass its integrity check",
+      "swap": "The new version could not be put in place",
+      "start": "The new version did not start",
+      "not_installed": "It is not installed any more",
+      "no_update": "There is no newer version any more",
+      "stale": "A newer version came out after the review. Check for updates again",
+      "held": "The update waits for your approval",
+      "unknown": "The update failed",
+      "unconfirmed": "The result of the update could not be confirmed",
+      "run_active": "An update run is in progress. This page shows it",
+      "source_unchecked": "The update check is unavailable. Check again",
+      "run_not_finished": "The run has not finished yet",
+      "nothing_to_retry": "Nothing in this run can be retried",
+      "not_cancellable": "This update can no longer be cancelled",
+      "run_finished": "The run has already finished",
+      "invalid": "The request was not valid",
+      "not_found": "The server does not know this run any more",
+      "edited_keys": "You edited settings of this model. Use Upgrade on its row to choose what to keep",
+      "run_not_human_surface": "This update needs you to confirm it in the browser.",
+      "forbidden": "Your account cannot update add-ons.",
+      "run_unavailable": "Update runs are not available on this server.",
+      "in_run": "It is already in the update run in progress",
+      "installs_disabled": "Installing backends is turned off on this server",
+      "interrupted": "The update was interrupted by a restart. Check again"
     },
     "upgradeNamed": "Update {{name}}",
     "why": {
@@ -644,7 +683,9 @@
     },
     "waitingService": "The add-on service is starting. LocalAI asks about the update again in {{seconds}} s.",
     "checkAgain": "Check now",
-    "open": "Open Updates"
+    "open": "Open Updates",
+    "cancelledNote": "The update of {{name}} was canceled. Version {{version}} keeps running.",
+    "cancelling": "Canceling…"
   },
   "install": {
     "stepsLabel": "Install steps",
@@ -701,6 +742,7 @@
     "updateTitle": "Update to {{version}}"
   },
   "flow": {
+    "background": "This runs in the background. You can close this window; closing does not stop it.",
     "installAndTurnOn": "Install and turn on",
     "installing": "Installing {{name}}...",
     "turningOn": "Turning on {{name}}...",
@@ -782,11 +824,16 @@
     }
   },
   "hostAccess": {
+    "credentialHosts": {
+      "body": "This add-on asks to set the user name and password for these registries:",
+      "title": "Registry passwords"
+    },
     "addonsTitle": "Add-ons",
     "approve": {
       "action": "Approve and update",
       "body": "Version {{current}} of {{name}} keeps running. If you approve, the new version can run these actions. New ones are marked.",
       "done": "{{name}} was updated.",
+      "running": "The update runs in the background. You can close this window; closing does not stop it. Choose Cancel to stop it.",
       "title": "Approve host access for {{name}} {{version}}"
     },
     "asksNothing": "This add-on asks for no host access.",
@@ -827,6 +874,8 @@
       "typeLabel": "To confirm, type: {{phrase}}",
       "withOptional": "Optional operations are included."
     },
+    "requiredNotAllowed": "Required host access has not been granted: {{ops}}.",
+    "existingGrants": "This install uses existing grants only. It will not grant any new host access.",
     "cannotInstallBlocked": "This add-on needs {{ops}}, which your administrator policy blocks. It cannot be installed.",
     "cannotInstallUnsupported": "This add-on needs {{ops}}, which this LocalAI does not support. It cannot be installed.",
     "chip": "Waiting for approval",
@@ -864,13 +913,17 @@
     "emptyTitle": "No add-on is installed",
     "errors": {
       "approval_required": "This add-on needs host access. Approve it in the install dialog in the browser.",
+      "unsigned_not_acknowledged": "Nothing was installed. Review the add-on again and confirm that you trust it.",
       "approval_stale": "The package changed since you looked at it. Review the new list and approve again.",
       "blocked_by_policy": "The administrator policy blocks an operation this add-on needs. Nothing was changed.",
-      "locked_by_deployment": "The deployment locked host access. You cannot change it here.",
+      "locked_by_deployment": "Host access is locked. You cannot change it here.",
+      "install_locked_deployment": "Install not queued. The server administrator disabled host permission changes in the browser.",
+      "install_locked_no_auth": "Install not queued. User sign-in is off, so this server does not allow host permission changes in the browser.",
       "not_human_surface": "An administrator must make this change in this browser. An API key or a tool cannot.",
       "revision_conflict": "Host access changed elsewhere. The page was read again. Check it and try again."
     },
     "family": {
+      "credentials": "Registry credentials",
       "connector": "Connectors",
       "egress": "Network checks",
       "finetune": "Fine-tuning",
@@ -891,6 +944,7 @@
     "newOptional": "The new version also asks for {{ops}}. These are optional and not allowed.",
     "noLongerRequested": "This version no longer asks for it. You can turn it off.",
     "notOfficialWarning": "This add-on comes from {{library}}, not the official library. It runs as trusted code on this server and can use the credentials it is given. Install it only if you trust its author.",
+    "signedNotReviewed": "Signed by {{signer}}. Not reviewed by LocalAI. It runs as trusted code on this server and can use the credentials it is given. Install it only if you trust the signer.",
     "op": {
       "alreadyAllowed": "Already allowed",
       "blocked": "Blocked by the administrator policy",
@@ -922,9 +976,14 @@
     "tabWaiting": "Approvals waiting: {{count}}",
     "waiting": {
       "body": "The new version asks for host access that the current one does not have. Version {{current}} keeps running until you approve. Operations it adds: {{count}}.",
+      "cancellingTitle": "Canceling the update of {{name}}",
+      "failedTitle": "The update of {{name}} to {{version}} failed",
+      "queuedBody": "It is queued and runs in the background.",
       "review": "Review and approve",
+      "reviewAgain": "Review again",
       "reviewNamed": "Review and approve the host access of {{name}}",
-      "title": "{{name}} {{version}} waits for your approval"
+      "title": "{{name}} {{version}} waits for your approval",
+      "updatingTitle": "Updating {{name}} to {{version}}"
     }
   },
   "oauthClient": {
@@ -980,7 +1039,7 @@
   "file": {
     "button": "Install from file",
     "checking": "Checking the file…",
-    "pick": "Choose an add-on zip file",
+    "pick": "Choose an add-on zip or signed bundle file",
     "rejected": "The file was not accepted.",
     "gone": "The file is gone. A file waits for one hour after the upload. Upload it again.",
     "installTitle": "Install {{name}} from a file?",
@@ -991,6 +1050,8 @@
     "upgraded": "{{name}} now runs version {{version}}.",
     "unsignedTitle": "Local file, unsigned",
     "unsignedNotice": "Nothing signs this file, so LocalAI cannot tell who made it. Install it only if you trust where it came from.",
+    "unsignedControlAck": "I trust this file and want to give it this control.",
+    "unsignedControlNotice": "Nothing signs this file, so LocalAI cannot tell who made it. It asks for control of this instance, including its download credentials.",
     "unsignedShort": "Local file, unsigned",
     "badge": "Local file, unsigned",
     "sourceValue": "Local file, unsigned",
@@ -1008,6 +1069,18 @@
       "downgradeTitle": "Older version",
       "downgrade": "This installs version {{version}}, which is older than the installed version {{installed}}. An older version may not read data that a newer one wrote.",
       "downgradeConfirm": "I want to install the older version"
+    },
+    "progress": "Installing {{name}} from a file. It runs in the background.",
+    "failedTitle": "Installing {{name}} from a file failed",
+    "failedHint": "The file is kept for one hour. Choose Try again to use it once more.",
+    "signed": {
+      "title": "Signed file",
+      "signer": "Signer",
+      "issuer": "Signed in through",
+      "library": "Library address",
+      "official": "The official LocalAI library",
+      "newLibrary": "The signature was checked. It does not cover the library address, which is what the file states. This server does not have the library {{library}}: a completed install adds it. The library then serves only the add-ons that you install from its files, here their updates, which must come from this signer. To browse it, add it yourself: remove it from the libraries and add it again.",
+      "knownLibrary": "The signature was checked. This server already has the library {{library}}, which gives the later updates."
     }
   },
   "notice": {
@@ -1058,5 +1131,363 @@
       "off": "Off",
       "attention": "Needs setup"
     }
+  },
+  "queue": {
+    "title": "Install queue",
+    "select": "Add to queue",
+    "selectNamed": "Add {{name}} to the install queue",
+    "inQueue": "In queue",
+    "selectionLabel": "Add-ons selected for install",
+    "selected": "Selected: {{count}}",
+    "reviewPicked": "Review and queue",
+    "clear": "Clear",
+    "position": "Add-on {{number}} of {{total}}.",
+    "batchNote": "Nothing is queued until you finish the last one.",
+    "confirmBody": "Version {{version}} from the source {{library}} is added to the install queue. It downloads in the background and is checked before it is installed. It is not turned on.",
+    "add": "Add to queue",
+    "acceptNext": "Accept and next",
+    "acceptLast": "Accept and queue all",
+    "skip": "Skip",
+    "unpinned": "This development entry is not pinned to one package. It installs whatever the source serves now.",
+    "reviewTitle": "Review needed.",
+    "reviewBody": "The package asks for more host access than you approved. Check the list again before it is installed.",
+    "refused": "{{name}} was not queued. {{reason}}",
+    "noAnswer": "The server gave no answer for it.",
+    "notInLibrary": "This add-on is no longer in your libraries."
+  },
+  "plugins": {
+    "views": {
+      "label": "Plugins views",
+      "browse": "Browse",
+      "installed": "Installed",
+      "marketplaces": "Marketplaces"
+    },
+    "queued": "Installing {{name}}. It is ready in a moment.",
+    "dismiss": "Dismiss",
+    "adds": {
+      "skills_one": "{{count}} skill",
+      "skills_other": "{{count}} skills",
+      "commands_one": "{{count}} command",
+      "commands_other": "{{count}} commands",
+      "agents_one": "{{count}} agent",
+      "agents_other": "{{count}} agents",
+      "hooks_one": "{{count}} hook",
+      "hooks_other": "{{count}} hooks",
+      "connects": "Connects to {{host}}",
+      "connectsTitle": "A remote MCP server of this plugin connects to {{host}}.",
+      "runsCode": "Runs code",
+      "sandbox": "Needs an isolated sandbox",
+      "sandboxTitle": "Its code runs only in the chat's isolated sandbox, never on the host.",
+      "unchecked": "Not checked yet",
+      "uncheckedTitle": "LocalAI checks the files when someone reviews or installs this plugin. Then it shows whether the plugin runs code.",
+      "noCode": "No code",
+      "curatedHint": "Per the curated list",
+      "curatedHintTitle": "The curated marketplace says whether this plugin runs code. The review checks the version it fetches before anything is installed."
+    },
+    "browse": {
+      "label": "Plugins",
+      "search": "Search plugins",
+      "marketplace": "Marketplace",
+      "allMarketplaces": "All marketplaces",
+      "category": "Category",
+      "allCategories": "All categories",
+      "kind": "Show plugins",
+      "all": "All",
+      "textOnly": "Hide code plugins",
+      "loading": "Loading plugins",
+      "loadFailed": "Could not load the plugins.",
+      "noMatch": "No plugin matches these filters",
+      "clear": "Clear filters",
+      "emptyTitle": "No plugins to show",
+      "emptyAdmin": "The marketplaces list no plugins yet. Add a marketplace or refresh one on the Marketplaces view.",
+      "emptyUser": "The marketplaces list no plugins yet. An administrator adds marketplaces.",
+      "curated": "Curated by LocalAI",
+      "by": "by {{author}}",
+      "install": "Install",
+      "installNamed": "Install {{name}}",
+      "installing": "Installing",
+      "installed": "Installed",
+      "update": "Update",
+      "updateNamed": "Update {{name}}",
+      "unsupported": "LocalAI cannot fetch this plugin.",
+      "adminOnly": "This plugin runs code. An administrator can install it.",
+      "userInstallsOff": "An administrator can install this plugin.",
+      "more": "Show more ({{shown}} of {{total}})"
+    },
+    "review": {
+      "title": "Install {{name}}",
+      "checking": "Fetching the plugin and checking its files…",
+      "failed": "Could not review this plugin.",
+      "retry": "Try again",
+      "again": "Review again",
+      "cancel": "Cancel",
+      "install": "Install",
+      "unsigned": "Community plugin, not signed",
+      "unsignedBody": "LocalAI pins it to the commit below and installs exactly the files you review here. Read what it adds before you install it.",
+      "adds": "What it adds",
+      "skipped": "Not supported",
+      "code": "Code files",
+      "codeTitle": "This plugin runs code",
+      "codeBody": "The code runs only in the isolated sandbox of a chat that uses the plugin, never on the host.",
+      "read": "I read the code files, and I accept that this code runs in the sandbox of every chat that uses the plugin.",
+      "fileFailed": "Could not load this file: {{error}}",
+      "scope": "Install for",
+      "scopeOnly": {
+        "user": "It is installed for you only, and starts on.",
+        "instance": "It is installed for everyone. Each person turns it on for themselves."
+      }
+    },
+    "scope": {
+      "instance": "Everyone",
+      "user": "Only me"
+    },
+    "facts": {
+      "plugin": "Plugin",
+      "version": "Version",
+      "commit": "Commit",
+      "digest": "Digest",
+      "size": "Size",
+      "sizeValue_one": "{{size}}, {{count}} file",
+      "sizeValue_other": "{{size}}, {{count}} files",
+      "scope": "Installed for",
+      "installedBy": "Installed by",
+      "approvedBy": "Approved by",
+      "updateTo": "Update available",
+      "versionValue": "Version {{version}}",
+      "more": "Package details"
+    },
+    "components": {
+      "skills": "Skills",
+      "commands": "Commands",
+      "agents": "Agents",
+      "mcpServers": "MCP servers",
+      "hooks": "Hooks",
+      "none": "This plugin adds nothing that LocalAI uses.",
+      "tier": "model: {{tier}}"
+    },
+    "skipped": {
+      "unsupported": "LocalAI does not support this part.",
+      "ignored": "The plugin format ignores this part.",
+      "invalid": "This part could not be read."
+    },
+    "reasons": {
+      "hook-command": "command hook",
+      "mcp-stdio": "local MCP server",
+      "bin": "bin/ files",
+      "lsp": "LSP server",
+      "monitor": "monitor",
+      "shell-injection": "shell command in a skill or command",
+      "hook-http": "http hook",
+      "mcp-headers-helper": "headers command of an MCP server"
+    },
+    "installed": {
+      "loading": "Loading the installed plugins",
+      "loadFailed": "Could not load the installed plugins.",
+      "emptyTitle": "No plugins installed",
+      "emptyBody": "A plugin adds skills, commands and connectors to your chats. Find one in Browse.",
+      "browse": "Browse plugins",
+      "group": {
+        "instance": "For everyone",
+        "user": "Only for me"
+      },
+      "instanceNote": "Each person turns these on for themselves.",
+      "open": "Open the details of {{name}}",
+      "toggle": "Use {{name}} in my chats",
+      "menu": "Actions for {{name}}",
+      "details": "Details",
+      "settings": "Settings",
+      "rollback": "Roll back",
+      "remove": "Remove",
+      "update": "Update",
+      "working": "Working",
+      "state": {
+        "update": "Update available",
+        "blocked": "Update blocked",
+        "needsReenable": "Turned off"
+      },
+      "reenableTitle": "This plugin now runs code in your chats' sandbox",
+      "reenableBody": "An update added code to it, so it is off in your chats until you turn it on again.",
+      "reenable": "Turn on again",
+      "reenableConfirmTitle": "Turn on {{name}} again?",
+      "reenableConfirm": "This plugin now runs code in the sandbox of your chats. Turn it on only if you accept that code in your chats.",
+      "removeTitle": "Remove {{name}}?",
+      "removeEveryone": "The plugin goes for everyone, with each person's switch and the connectors it made. Files it wrote in people's homes stay.",
+      "removeMine": "The plugin and the connectors it made go. Files it wrote in your home stay.",
+      "removed": "Removed {{name}}.",
+      "rollbackTitle": "Roll back {{name}}?",
+      "rollbackBody": "The version installed before this one comes back. Chats use it from their next message.",
+      "rolledBack": "Rolled back {{name}}."
+    },
+    "details": {
+      "loadFailed": "Could not load this plugin."
+    },
+    "settings": {
+      "title": "Settings of {{name}}",
+      "description": "Your own settings of this plugin. They apply when you save.",
+      "loadFailed": "Could not load the settings.",
+      "none": "This plugin has no settings.",
+      "required": "(required)",
+      "unset": "Not set",
+      "save": "Save",
+      "saved": "Saved.",
+      "secretTitle": "Secret settings come in a later version",
+      "secretBody": "LocalAI cannot store these yet: {{names}}. The parts of the plugin that need them are skipped."
+    },
+    "update": {
+      "title": "Update {{name}}",
+      "checking": "Fetching the new version and comparing the files…",
+      "failed": "Could not prepare this update.",
+      "confirm": "Update",
+      "gainsCode": "The new version runs code",
+      "gainsCodeBody": "After the update, the plugin is off for each person until they turn it on again.",
+      "files_one": "{{count}} file changes",
+      "files_other": "{{count}} files change",
+      "noFiles": "No file changes.",
+      "change": {
+        "added": "new, {{new}} lines",
+        "removed": "removed, {{old}} lines",
+        "changed": "{{old}} → {{new}} lines"
+      },
+      "codeFile": "Code",
+      "diffs": "Changes to code files",
+      "tickEach": "Read each change, then tick each file below.",
+      "truncated": "Some changes are too long to show here. Open the files from the details of the plugin after the update.",
+      "approve": "Approve each code file",
+      "reviewed": "I reviewed",
+      "newCodeFiles": "Files that become code",
+      "newCodeFilesBody": "These files did not change, but the new version runs them. Read each one in full.",
+      "codeItems": "Code the new version adds",
+      "codeItemsBody": "Hooks, servers and programs that run in the chat's sandbox. Some come from the marketplace entry and are in no file.",
+      "reviewedItems": "I reviewed the code the new version adds"
+    },
+    "marketplaces": {
+      "intro": "The places plugins come from. An administrator adds and refreshes them.",
+      "introAdmin": "The places plugins come from. LocalAI reads each one every 6 hours and never installs anything by itself.",
+      "add": "Add marketplace",
+      "addTitle": "Add a marketplace",
+      "addDescription": "A git repository with .claude-plugin/marketplace.json, or the https address of that file. LocalAI reads it at once.",
+      "addConfirm": "Add and read",
+      "source": "Source",
+      "sourceHelp": "owner/repo on GitHub, an https git address, or an https address of a marketplace.json file.",
+      "ref": "Branch or tag",
+      "refHelp": "Empty follows the default branch.",
+      "id": "Name",
+      "idHelp": "Empty takes the name from marketplace.json. Plugin IDs end with it: name@marketplace.",
+      "added": "Added {{name}}.",
+      "loadFailed": "Could not load the marketplaces.",
+      "emptyTitle": "No marketplaces",
+      "emptyAdmin": "Add a marketplace to browse its plugins.",
+      "emptyUser": "An administrator adds the marketplaces that plugins come from.",
+      "refresh": "Refresh",
+      "refreshNamed": "Refresh {{name}}",
+      "refreshed": "Read {{name}} again.",
+      "refreshedAt": "read {{when}}",
+      "lastError": "Last refresh failed: {{code}}",
+      "toggle": "Use {{name}}",
+      "menu": "Actions for {{name}}",
+      "remove": "Remove",
+      "removeTitle": "Remove {{name}}?",
+      "removeBody": "Its plugins leave Browse. Plugins installed from it stay installed.",
+      "removed": "Removed {{name}}.",
+      "state": {
+        "ready": "Ready",
+        "pending": "Not read yet",
+        "off": "Off",
+        "suspended": "Suspended",
+        "error": "Refresh failed"
+      }
+    },
+    "errors": {
+      "generic": "Something went wrong. Nothing was changed.",
+      "network": "The server did not answer. Check the connection and try again.",
+      "invalid_token": "This review expired or was used already. Review the plugin again.",
+      "needs_admin": "Only an administrator can install this plugin.",
+      "code_for_everyone": "A plugin that runs code is installed for everyone only.",
+      "blocked": "This version runs code. An administrator must install it.",
+      "not_human_surface": "This change needs your own browser session. Sign in from your browser and try again.",
+      "forbidden": "You may not do this.",
+      "not_found": "This plugin or marketplace no longer exists.",
+      "conflict": "This plugin is installed already, or it changed meanwhile.",
+      "instance_installed": "This plugin is installed for everyone already. Turn it on in Installed.",
+      "no_update": "This plugin is at the latest version.",
+      "needs_reenable": "This plugin now runs code. Turn it on again to accept it.",
+      "unsupported": "LocalAI does not support this yet.",
+      "content_refused": "A file of this plugin failed the checks, so LocalAI refused it.",
+      "limit_reached": "The limit of marketplaces or installs is reached.",
+      "fetch_failed": "LocalAI could not read the plugin or the marketplace. The server log has the cause.",
+      "plugins_unavailable": "Plugins are not available on this server.",
+      "rate_limited": "Too many plugin reviews right now. Wait a moment and try again."
+    },
+    "job": {
+      "installed": "{{name}} is installed.",
+      "updated": "{{name}} is updated.",
+      "unknown": "{{name}} is not in the list yet. The change may still run, or it failed: your notifications say how it ended."
+    }
+  },
+  "required": {
+    "note": "This server requires this add-on, so it cannot be turned off or removed.",
+    "noPurge": "This server requires this add-on, so its data can be purged only when it needs recovery.",
+    "restoreRestarts": "The add-on stops for the restore and starts again."
+  },
+  "setupPage": {
+    "bar": "This is the setup page of this {{appName}} server. You can leave it and finish later.",
+    "skip": "Skip for now"
+  },
+  "delegation": {
+    "title": "Your choices for this add-on",
+    "intro": "This add-on asks to act for you when you are not using it. Choose what it may use. It sees only the names, and you can stop it at any time.",
+    "connection": "Connection it may message you on",
+    "model": "Model it may run for you",
+    "none": "None",
+    "noConnections": "You have no connections yet. Add one in Chats > Connections.",
+    "modelNote": "Its calls count against your usage and quota.",
+    "agent": "Agent it may run for you",
+    "agentTools": "Tools it may use in these runs",
+    "agentToolsNote": "Only the tools you tick run. Tools that only read start ticked; a tool that may write, send or spend stays off until you tick it. A tool you add to the agent later stays off until you tick it here.",
+    "toolWrites": "may write or act",
+    "noTools": "This agent has no tools.",
+    "noAgents": "You have no saved agents yet. Create one in Agents.",
+    "agentGone": "The agent you chose no longer exists, so its runs are refused. Choose another or none.",
+    "reconfirm": "Something changed since you chose: the agent's tools or what it is allowed to do. Its runs keep only what you confirmed. Check the tools and save again.",
+    "toolsChanged": "These tools changed and are off now:",
+    "stale": "The agent changed while this page was open: its tools or what it is allowed to do. Nothing was saved. Review the tools and save again.",
+    "agentNote": "It runs as you, with the agent's own model and instructions. Its runs count against your usage and quota and show in the agent's run history, where you can stop them.",
+    "save": "Save",
+    "stop": "Stop",
+    "saved": "Saved.",
+    "loadFailed": "Could not load your choices.",
+    "saveFailed": "Could not save your choices.",
+    "ownSession": "Open this page in your own browser session to change your choices.",
+    "note": {
+      "off": "This connection is off: messages wait until you turn it on.",
+      "noChat": "This connection has no chat for notifications yet: set one before the add-on can message you."
+    }
+  },
+  "blocked": {
+    "label": "Shared with you in add-ons you cannot use",
+    "shared_one": "{{owner}} shared {{count}} item with you.",
+    "shared_other": "{{owner}} shared {{count}} items with you.",
+    "someone": "Someone",
+    "fix": "You do not have access to this add-on; ask an administrator."
+  },
+  "manual": {
+    "title": "Publisher unverified",
+    "question": "There is no verified transparency entry. Allow only this file?",
+    "metadata": "File-supplied ID and version",
+    "expires": "Review expires",
+    "required": "required",
+    "optional": "optional",
+    "hosts": "Requested credential hosts",
+    "approve": "Approve these permissions",
+    "install": "Confirm install",
+    "cancel": "Cancel",
+    "allow": "Allow this file once",
+    "installed": "File already installed.",
+    "cancelled": "Review cancelled.",
+    "missing": "This review outcome is no longer available. Check installed add-ons before taking any action.",
+    "unknown": "The outcome is not confirmed. Read the review status; do not resubmit.",
+    "stale": "This review is no longer valid. Review the file again.",
+    "strict": "Deployment policy requires a verified publisher.",
+    "refused": "This file could not be verified."
   }
 }
