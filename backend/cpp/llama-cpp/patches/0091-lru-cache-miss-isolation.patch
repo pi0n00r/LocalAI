@@ -1,0 +1,291 @@
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -438,9 +438,9 @@
+         return true;
+     }
+ 
+-    bool prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens, const std::vector<common_adapter_lora_info> & lora_new) {
+-        bool res = prompt_cache.load(prompt, tokens, lora_new, ctx_tgt, ctx_dft, id, n_ctx);
+-        if (!res) {
++    server_prompt_cache_load_result prompt_load(server_prompt_cache & prompt_cache, const server_tokens & tokens, const std::vector<common_adapter_lora_info> & lora_new) {
++        const auto res = prompt_cache.load(prompt, tokens, lora_new, ctx_tgt, ctx_dft, id, n_ctx);
++        if (res == SERVER_PROMPT_CACHE_LOAD_RESULT_FAILED) {
+             SLT_WRN(*this, "%s", "failed to load prompt from cache\n");
+         }
+ 
+@@ -2043,7 +2043,7 @@
+     }
+ 
+     // call only when the task is sure to launch on the slot
+-    void update_prompt_cache(server_slot & slot, const server_task & task) {
++    void update_prompt_cache(server_slot & slot, const server_task & task, bool selected_by_lru) {
+         SRV_TRC("%s", "updating prompt cache\n");
+ 
+         const int64_t t_start = ggml_time_us();
+@@ -2052,7 +2052,9 @@
+ 
+         const auto lora = get_task_lora(task);
+ 
+-        if (!slot.prompt_load(*prompt_cache, task.tokens, lora)) {
++        auto load_result = slot.prompt_load(*prompt_cache, task.tokens, lora);
++
++        if (load_result == SERVER_PROMPT_CACHE_LOAD_RESULT_FAILED) {
+             slot.prompt_clear();
+ 
+             // with a unified KV cache, the restore can fail because idle slots still hold the cells it needs
+@@ -2062,12 +2064,17 @@
+ 
+                 SLT_INF(slot, "%s", "retrying prompt restore after clearing idle slots\n");
+ 
+-                if (!slot.prompt_load(*prompt_cache, task.tokens, lora)) {
++                load_result = slot.prompt_load(*prompt_cache, task.tokens, lora);
++                if (load_result == SERVER_PROMPT_CACHE_LOAD_RESULT_FAILED) {
+                     slot.prompt_clear();
+                 }
+             }
+         }
+ 
++        if (selected_by_lru && load_result == SERVER_PROMPT_CACHE_LOAD_RESULT_NO_MATCH) {
++            slot.prompt_clear();
++        }
++
+         prompt_cache->update();
+ 
+         SRV_TRC("prompt cache update took %.2f ms\n", (ggml_time_us() - t_start) / 1000.0);
+@@ -2429,7 +2436,7 @@
+                 if (slot.paged_cache_load && prompt_cache) {
+                     // the cache load was held back at launch, so a waiting request holds no cells
+                     slot.paged_cache_load = false;
+-                    if (!slot.prompt_load(*prompt_cache, slot.task->tokens, get_task_lora(*slot.task))) {
++                    if (slot.prompt_load(*prompt_cache, slot.task->tokens, get_task_lora(*slot.task)) != SERVER_PROMPT_CACHE_LOAD_RESULT_RESTORED) {
+                         slot.prompt_clear();
+                     }
+                     prompt_cache->update();
+@@ -3994,6 +4001,9 @@
+                     }
+ 
+                     // the task is not deferred past this point
++                    if (plan.selected_by_lru && !prompt_cache && task.type == SERVER_TASK_TYPE_COMPLETION) {
++                        slot->prompt_clear();
++                    }
+                     if (plan.update_cache && prompt_cache) {
+                         if (params_base.paged_serving) {
+                             // LocalAI paged serving: save the slot's prompt now, load the cache at admission
+@@ -4004,7 +4014,7 @@
+                             prompt_cache->update();
+                             slot->paged_cache_load = true;
+                         } else {
+-                            update_prompt_cache(*slot, task);
++                            update_prompt_cache(*slot, task, plan.selected_by_lru);
+                         }
+                     }
+ 
+--- a/tools/server/server-slot-sched.cpp
++++ b/tools/server/server-slot-sched.cpp
+@@ -1248,7 +1248,7 @@
+     }
+ }
+ 
+-bool server_prompt_cache::load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t n_ctx_slot) {
++server_prompt_cache_load_result server_prompt_cache::load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t n_ctx_slot) {
+     if (disk) {
+         load_from_disk(prompt, tokens_new, lora_new, n_ctx_slot);
+     }
+@@ -1271,7 +1271,7 @@
+             if (n != size) {
+                 SRV_ERR("failed to restore state with size %zu\n", size);
+ 
+-                return false;
++                return SERVER_PROMPT_CACHE_LOAD_RESULT_FAILED;
+             }
+         }
+ 
+@@ -1286,7 +1286,7 @@
+                 if (n != size) {
+                     SRV_WRN("failed to restore state with size %zu\n", size);
+ 
+-                    return false;
++                    return SERVER_PROMPT_CACHE_LOAD_RESULT_FAILED;
+                 }
+             }
+         }
+@@ -1303,9 +1303,11 @@
+         states.erase(it_best);
+ 
+         SRV_TRC("slot %d: prompt cache restore took %.2f ms\n", id_slot, (ggml_time_us() - t_start) / 1000.0);
++
++        return SERVER_PROMPT_CACHE_LOAD_RESULT_RESTORED;
+     }
+ 
+-    return true;
++    return SERVER_PROMPT_CACHE_LOAD_RESULT_NO_MATCH;
+ }
+ 
+ void server_prompt_cache::update() {
+@@ -1377,6 +1379,7 @@
+ server_slot_plan server_slot_sched::select(const std::vector<server_slot_info> & slots, const server_task & task, const std::vector<common_adapter_lora_info> & lora, const server_prompt_cache * prompt_cache) const {
+     const server_slot_info * ret = nullptr;
+ 
++    bool selected_by_lru = false;
+     bool update_cache = false;
+ 
+     // if a specific slot is requested, use it (still goes through cache update logic below)
+@@ -1470,6 +1473,7 @@
+ 
+             SLT_INF(*ret, "selected slot by LRU, n_tokens = %d, t_last = %" PRId64 "\n", ret->prompt->n_tokens(), ret->t_last_used);
+ 
++            selected_by_lru = true;
+             update_cache = true;
+         }
+     }
+@@ -1480,12 +1484,12 @@
+ 
+     // cache prompts only for the tasks that reuse them
+     if (prompt_cache == nullptr || task.is_stateless()) {
+-        return { ret->id, false };
++        return { ret->id, false, selected_by_lru };
+     }
+ 
+     // the checks above only tell if the outgoing state is worth saving
+     // the cache can still hold a better start for this task, so ask it
+     update_cache = update_cache || prompt_cache->has_better(*ret->prompt, task.tokens, lora);
+ 
+-    return { ret->id, update_cache };
++    return { ret->id, update_cache, selected_by_lru };
+ }
+--- a/tools/server/server-slot-sched.h
++++ b/tools/server/server-slot-sched.h
+@@ -273,6 +273,12 @@
+ // id of everything that makes a saved state unusable when it changes
+ std::string server_prompt_cache_disk_compat(const common_params & params);
+ 
++enum server_prompt_cache_load_result {
++    SERVER_PROMPT_CACHE_LOAD_RESULT_RESTORED,
++    SERVER_PROMPT_CACHE_LOAD_RESULT_NO_MATCH,
++    SERVER_PROMPT_CACHE_LOAD_RESULT_FAILED,
++};
++
+ struct server_prompt_cache {
+     server_prompt_cache(int32_t limit_size_mib, size_t limit_tokens) {
+         this->limit_size   = 1024ull*1024ull*(limit_size_mib < 0 ? 0 : limit_size_mib);
+@@ -305,7 +311,7 @@
+ 
+     // restore the result of find_better into the slot `id_slot`
+     // n_ctx_slot: longer prompts are not loaded from the disk
+-    bool load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t n_ctx_slot);
++    server_prompt_cache_load_result load(server_prompt & prompt, const server_tokens & tokens_new, const std::vector<common_adapter_lora_info> & lora_new, llama_context * ctx_tgt, llama_context * ctx_dft, int32_t id_slot, int32_t n_ctx_slot);
+ 
+     void update();
+ 
+@@ -348,6 +354,9 @@
+ 
+     // save the slot state to the prompt cache, then load the best match for the task
+     bool update_cache = false;
++
++    // the slot was selected as an LRU victim rather than a verified cache hit
++    bool selected_by_lru = false;
+ };
+ 
+ // decides only, the caller applies the plan
+--- a/tools/server/tests/unit/test_kv_keep_only_active.py
++++ b/tools/server/tests/unit/test_kv_keep_only_active.py
+@@ -151,3 +151,99 @@
+     })
+     assert res.status_code == 200
+     assert "__TEST_TAG_CACHE_IDLE_SLOT__" not in log.drain()
++
++
++@pytest.mark.parametrize("cache_ram", [0, 100])
++def test_lru_cache_miss_clears_victim(cache_ram):
++    global server
++    server.cache_ram = cache_ram
++    server.kv_unified = False
++    server.start()
++    log = LogReader(server.log_path)
++    log.drain()
++
++    res = server.make_request("POST", "/completion", data={
++        "prompt": LONG_PROMPT,
++        "id_slot": 0,
++        "cache_prompt": True,
++    })
++    assert res.status_code == 200
++    log.drain()
++
++    res = server.make_request("POST", "/completion", data={
++        "prompt": (
++            "A database transaction must remain atomic when two clients "
++            "update unrelated account records at the same time."
++        ),
++        "id_slot": 1,
++        "cache_prompt": True,
++    })
++    assert res.status_code == 200
++    log.drain()
++
++    request = {
++        "prompt": (
++            "Quantum mechanics describes particles with wave functions "
++            "and predicts measurement probabilities from their amplitudes."
++        ),
++        "cache_prompt": True,
++        "return_tokens": True,
++        "n_predict": 4,
++        "seed": 42,
++        "temperature": 0.0,
++    }
++    res = server.make_request("POST", "/completion", data=request)
++    assert res.status_code == 200
++    assert res.body["id_slot"] == 0
++    assert res.body["timings"]["cache_n"] == 0
++    lru_prompt_n = res.body["timings"]["prompt_n"]
++    lru_tokens = res.body["tokens"]
++    lru_content = res.body["content"]
++
++    output = log.drain()
++    assert "selected slot by LRU" in output
++    assert "clearing prompt with" in output
++
++    server.stop()
++    server = ServerPreset.tinyllama2()
++    server.n_slots = 1
++    server.n_predict = 4
++    server.temperature = 0.0
++    server.kv_unified = False
++    server.start()
++
++    res = server.make_request("POST", "/completion", data=request)
++    assert res.status_code == 200
++    assert res.body["timings"]["cache_n"] == 0
++    assert res.body["timings"]["prompt_n"] == lru_prompt_n
++    assert res.body["tokens"] == lru_tokens
++    assert res.body["content"] == lru_content
++
++
++def test_live_lcp_cache_miss_keeps_slot():
++    global server
++    server.n_slots = 1
++    server.kv_unified = False
++    server.start()
++    log = LogReader(server.log_path)
++    log.drain()
++
++    res = server.make_request("POST", "/completion", data={
++        "prompt": " ".join([LONG_PROMPT] * 2) + " Extra words ensure a prompt-cache update.",
++        "cache_prompt": True,
++    })
++    assert res.status_code == 200
++    log.drain()
++
++    res = server.make_request("POST", "/completion", data={
++        "prompt": LONG_PROMPT,
++        "cache_prompt": True,
++    })
++    assert res.status_code == 200
++    assert res.body["timings"]["cache_n"] > 0
++    assert res.body["timings"]["prompt_n"] == 1
++
++    output = log.drain()
++    assert "selected slot by LCP similarity" in output
++    assert "updating prompt cache" in output
++    assert "clearing prompt with" not in output
