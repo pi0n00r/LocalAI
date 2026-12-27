@@ -108,7 +108,7 @@ download_files:
 
 #### Direct URLs and single-file backends
 
-Backends that open one local file named by `model` cannot use a plain `http://` or `https://` URL there. These are llama.cpp and its builds and forks (`ik-llama-cpp`, `turboquant`, `bonsai`, `ds4`), `whisper`, `stablediffusion-ggml`, and the other native backends that load a GGUF, ONNX or ggml file, such as `piper`, `silero-vad`, `parakeet-cpp` and the `*-tts-cpp` backends. LocalAI does not download such a URL, so the config is refused when it is loaded, with an error that shows the form to use:
+Backends that open one local file named by `model` cannot use a plain `http://` or `https://` URL there. These are llama.cpp and its builds and forks (`ik-llama-cpp`, `ds4`), `whisper`, `stablediffusion-ggml`, and the other native backends that load a GGUF, ONNX or ggml file, such as `piper`, `silero-vad`, `parakeet-cpp` and the `*-tts-cpp` backends. LocalAI does not download such a URL, so the config is refused when it is loaded, with an error that shows the form to use:
 
 ```yaml
 # Refused: backend llama-cpp loads a local file
@@ -176,7 +176,7 @@ Configurations without `artifacts` keep the existing lazy repository-ID
 behavior.
 
 The initially migrated backend families are `transformers` and its aliases,
-`diffusers`, `qwen-asr`, `fish-speech`, `nemo`, `voxcpm`, `qwen-tts`,
+`diffusers`, `qwen-asr`, `fish-speech`, `nemo`, `voxcpm`,
 `vllm`, `vllm-omni`, and `sglang`. Automatic imports add
 artifact declarations only for this set. Compatible external backends may opt
 in by declaring the artifact explicitly.
@@ -247,17 +247,40 @@ These settings will be used as defaults for all the API calls to the model.
 | `n` | int | `1` | Number of completions to generate |
 | `logprobs` | bool/int | `false` | Return log probabilities of tokens |
 | `top_logprobs` | int | `0` | Number of top logprobs to return per token (0-20) |
-| `logit_bias` | map | `{}` | Map of token IDs to bias values (-100 to 100) |
+| `logit_bias` | map | `{}` | Map of token IDs to bias values (-100 to 100), applied to every request. See [Logit bias](#logit-bias) |
 | `typical_p` | float | `1.0` | Typical sampling parameter |
 | `tfz` | float | `1.0` | Tail free z parameter |
 | `keep` | int | `0` | Number of tokens to keep from the prompt |
 
+#### Logit bias
+
+`logit_bias` changes the score of single tokens before the backend picks the next
+one. `-100` removes a token in practice, and a positive value makes it more likely.
+
+```yaml
+parameters:
+  model: my-model.gguf
+  logit_bias:
+    1234: -100
+    5678: 2.5
+```
+
+LocalAI sends the value of the model config with every request for the model, on
+all APIs. A request can set its own `logit_bias`. LocalAI merges the two, and for
+a token ID that both name, the value of the request wins.
+
+Token IDs belong to the vocabulary of one model. The backend must support
+`logit_bias`: a backend that does not can ignore it or reject the request.
+
+With the `llama-cpp` backend, put a long list in a [bias file](#bias-file). To
+keep a whole writing system out of the output, use
+[`ban_scripts`](#banned-scripts), which needs no token IDs.
+
 {{% callout style="note" %}}
-The DS4 backend preserves its legacy behavior for omitted or non-positive
-`max_tokens` values by generating at most 256 tokens. Set `max_tokens` to a
-positive value when you need a specific DS4 output limit. After processing the
-prompt, DS4 clamps that limit to the available context space and reserves one
-context slot for safe generation.
+A request to the DS4 backend with an omitted or non-positive `max_tokens`
+generates at most 256 tokens. Set `max_tokens` to a positive value when you
+need a specific DS4 output limit. `ds4-server` clamps the limit to the context
+left after the prompt.
 {{% /callout %}}
 
 ### Language and Translation
@@ -311,9 +334,12 @@ These settings apply to most LLM backends (llama.cpp, vLLM, etc.):
 
 ### Placement
 
-The model page's **Configuration** tab and the model editor have a **Placement**
-section for the keys above. It edits `gpu_layers`, `tensor_split`, `main_gpu`
-and `context_size` and nothing else.
+For llama.cpp and ik-llama-cpp models, open **Configuration** on the model
+page to adjust **Placement**. It also appears when the backend is unset
+and LocalAI defaults to llama.cpp. The full model editor keeps the individual
+configuration fields, including the context size and its VRAM estimate.
+Other backends, including cloud proxies, keep the configuration preview and
+link to the full editor without local GPU controls.
 
 - **CPU only** writes `gpu_layers: 0`.
 - **Auto** leaves `gpu_layers` unset. LocalAI keeps it unset in the loaded
@@ -336,17 +362,19 @@ and `context_size` and nothing else.
   `llama-cpp`). A slider appears when the memory
   estimate reports the model's layer count (`block_count`); today it does not, so
   you enter a number.
-- With two or more GPUs, **Split across GPUs** writes `tensor_split` as
-  percentages (for example `65,35`; llama.cpp reads them as proportions) and
-  **Main GPU** writes `main_gpu`. **Split by free memory** sets the shares from
-  the memory each card has free now.
+- With two or more GPUs, **Split across GPUs** defaults to **Auto** when
+  `tensor_split` is unset. The backend chooses the split. **Custom** starts
+  from each card's free memory and lets you edit the percentages (for example
+  `65,35`). **Split by free memory** recalculates them. Returning to **Auto**
+  clears `tensor_split` on save. **Main GPU** sets `main_gpu` independently.
 
 The bars show, for each GPU and for system memory, what other programs use, what
 this model needs (weights and working memory, and the KV cache that grows with
 `context_size`) and what is left. They come from the device list in
 `/api/resources` and from `POST /api/models/vram-estimate`, which returns one
 total for the chosen context size and layer count. The per-device split of that
-total follows `tensor_split`, so it is an approximation. The page says what the
+total follows `tensor_split` or, on Auto, estimates shares from free memory.
+The bars do not report the actual allocation. The page says what the
 choice means in words ("Fits in GPU", "Spills to CPU", "Too many layers for the
 GPU") and does not state a speed. A usable limit is 95 percent of the free
 memory.
@@ -403,7 +431,7 @@ This option applies to the main model's expert weights.
 To keep experts from only the first 12 layers on CPU, replace `cpu_moe:true` with `n_cpu_moe:12`.
 Use one of these options at a time.
 
-In the web UI, the Placement section of the model editor and of the model page has an "Experts (MoE)" block that writes these entries for you.
+On the model page, **Configuration → Placement → Experts (MoE)** writes these entries for you.
 It appears for models whose file reports an expert count, on a machine with a GPU.
 It changes only `cpu_moe`, `n_cpu_moe` and `moe_cache_mib` in the `options` list and keeps every other entry.
 The memory bars in that section do not include expert placement.
@@ -419,13 +447,14 @@ options:
 ```
 
 The value is a size in MiB.
-It is off by default (`0`).
+When it is unset, the cache is off, except when [`fit_stream`](#gpu-auto-fit-mode) is on, `gpu_layers` is on auto and experts stay in host memory.
+Then `fit_stream` reserves a cache of a quarter of the host weights, at most 4 GiB, in steps of 256 MiB.
+`0` does not stop that cache: set `fit_stream:off` for that.
 It helps only when expert weights are in host memory, that is with `cpu_moe`, `n_cpu_moe` or a spill from [GPU auto-fit](#gpu-auto-fit-mode).
 The cache uses GPU memory, so lower `gpu_layers` or the auto-fit result may change when you turn it on.
 The feature is experimental upstream.
 A cache that is too small can thrash, because every token evicts its own experts.
-A rough starting point is about 10% of the total expert size.
-LocalAI sets no value on its own.
+A rough starting point for a size of your own is about 10% of the total expert size.
 
 Once the cache is full, every miss is uploaded to the GPU by default.
 You can let the CPU compute a share of the misses from the host experts instead, with `moe_cache_cpu_share`:
@@ -501,7 +530,7 @@ The option needs a llama.cpp build that has `--lazy-mode`.
 | `n_draft` | int32 | Maximum number of draft tokens per speculative step (default: 16) |
 | `quantization` | string | Quantization format |
 | `load_format` | string | Model load format |
-| `numa` | bool | Enable NUMA (Non-Uniform Memory Access) support. On the llama.cpp-family backends (`llama-cpp`, `ik-llama-cpp`, `turboquant`) `true` sets the `distribute` strategy, which spreads threads evenly over the NUMA nodes, as llama.cpp's `--numa` flag does. For best results drop the page cache before the first load. |
+| `numa` | bool | Enable NUMA (Non-Uniform Memory Access) support. On the llama.cpp-family backends (`llama-cpp`, `ik-llama-cpp`) `true` sets the `distribute` strategy, which spreads threads evenly over the NUMA nodes, as llama.cpp's `--numa` flag does. For best results drop the page cache before the first load. |
 | `rms_norm_eps` | float32 | RMS normalization epsilon |
 | `ngqa` | int32 | Natural question generation parameter |
 | `rope_scaling` | string | RoPE scaling configuration |
@@ -588,14 +617,14 @@ These are set via the `options:` array in the model configuration (format: `key:
 
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
-| `spec_type` / `speculative_type` | string | `none` | Speculative decoding type, or comma-separated list to chain multiple (see table below) |
+| `spec_type` / `speculative_type` | string | unset | Speculative decoding type, or comma-separated list to chain multiple (see table below). Unset, a model with no draft model and no MTP drafts from the text by itself ([`localai_ngram_auto`]({{%relref "/models/engine-settings#drafting" %}})). `none` turns that off: no drafting at all. |
 | `spec_n_max` / `draft_max` | int | 3 | Maximum number of tokens to draft per step |
 | `spec_n_min` / `draft_min` | int | 0 | Minimum draft tokens required to use speculation |
 | `spec_p_min` / `draft_p_min` | float | 0 | Minimum probability threshold for greedy acceptance |
 | `spec_p_split` | float | 0.1 | Split probability for tree-based branching |
 | `spec_vocab_trim` | `auto`, `off`, number or file | `auto` | For an MTP head: how many token ids it scores for each drafted token. Without a shortlist the head scores the whole vocabulary, which is the largest weight a drafting step reads on a model with a vocabulary of about 250,000 tokens. `auto` scores a shortlist of the common ids (an eighth of the vocabulary) and keeps whichever of the shortlist and the full head is faster on the running server, so text the shortlist does not cover (another language) goes back to the full vocabulary. `off` scores every id. A number is the size of the shortlist, and a file name is a list of token ids (a JSON array, or one id per line). The model still checks every drafted token over the whole vocabulary, so the output does not change: only how many drafts are accepted can change. |
-| `spec_mode` | `auto`, `adaptive`, `fixed` or `off` | `auto` | How LocalAI uses the drafter. `auto`: it chooses among plain decoding, drafts of the limit and drafts of half the limit, whichever is fastest for the current load, from step times and acceptance measured while serving. If the model does not set `spec_n_max`, the backend picks that limit (draft model 16, MTP 6 with `spec_p_min` 0.75, DFlash family 16 but at most the block size minus 1; n-gram keeps its own limits). `adaptive`: always draft, and pick each draft length up to `spec_n_max`. `fixed`: always draft `spec_n_max` tokens, as upstream llama.cpp does. `off`: do not draft, even with a drafter set. |
-| `spec_max_streams` | int | see notes | Drafting pauses while more than this many requests generate, and resumes when the count drops by a quarter. `0` never pauses. With `spec_mode` `auto` (the default): `1` for MTP and `0` for the other drafters, which Automatic already switches per number of requests. With `adaptive` or `fixed`: `4`. Read only by builds with paged serving. |
+| `spec_mode` | `auto`, `adaptive`, `fixed` or `off` | `auto` | How LocalAI uses the drafter. `auto`: it chooses among plain decoding, drafts of the limit and drafts of half the limit, whichever is fastest for the current load, from step times and acceptance measured while serving. With MTP, EAGLE3 or a DFlash drafter, a request that arrives alone starts with drafts, so it is judged on its own text. If the model does not set `spec_n_max`, the backend picks that limit (draft model 16, MTP 6 with `spec_p_min` 0.75, DFlash family 16 but at most the block size minus 1; n-gram keeps its own limits). `adaptive`: always draft, and pick each draft length up to `spec_n_max`. `fixed`: always draft `spec_n_max` tokens, as upstream llama.cpp does. `off`: do not draft, even with a drafter set. On NVIDIA Jetson Thor the default for a draft model (not EAGLE3) is `fixed`, which was faster there. |
+| `spec_max_streams` | int | see notes | Drafting pauses while more than this many requests generate, and resumes when the count drops by a quarter. `0` never pauses. With `spec_mode` `auto` (the default): `0` for every drafter, which Automatic already switches per number of requests. The one exception is the text drafter that LocalAI adds on its own to a mixture-of-experts model (no `spec_type`, no draft model, no MTP): its default is `1`. That text drafter also resumes as soon as the count is back at the limit. With `adaptive` or `fixed`: `4`. Read only by builds with paged serving. |
 | `spec_adaptive` | bool | unset | Older form of `spec_mode`: `true` is `adaptive` and `false` is `fixed`. `spec_mode` wins when both are set. |
 
 **Draft-model options** (apply when `spec_type=draft`, i.e. a `draft_model` is configured)
@@ -693,7 +722,7 @@ options:
   - spec_type:draft-mtp
 ```
 
-LocalAI sets no draft length. With `spec_mode` left at `auto`, the backend drafts up to 6 tokens with `spec_p_min` 0.75, and only when drafting is faster than plain decoding for the current load. It drafts for one request at a time: while two or more requests generate, MTP pauses (`spec_max_streams` 1), because on a GB10 with a 35B-A3B model drafting for more requests was slower than plain decoding. Set `spec_n_max` or `spec_p_min` to change these limits, `spec_max_streams` to a higher number (or `0`) to let more requests draft, or `spec_mode:off` to turn drafting off.
+LocalAI sets no draft length. With `spec_mode` left at `auto`, the backend drafts up to 6 tokens with `spec_p_min` 0.75, and only when drafting is faster than plain decoding for the current load. With one request it chooses among plain decoding and two draft lengths. While two or more requests generate, MTP and the DFlash-family drafters draft 3 tokens (your `spec_n_max` when you set one), and only while the measured step time with drafts is lower than the time without them per token gained (it tests plain steps now and then and backs off when drafting loses). Set `spec_n_max` or `spec_p_min` to change these limits, `spec_max_streams` to pause drafting above a number of requests (a model that sets `spec_p_min` above 0 keeps MTP at one request unless it sets this), or `spec_mode:off` to turn drafting off.
 
 Detection runs both at **import time** (the import page (`/app/import-model`) / `POST /models/import-uri` flow range-fetches the GGUF header and writes the options into the generated YAML before you save it) and at **load time** (every llama-cpp model start re-checks the local header and appends the options if `spec_type` isn't already set). To opt out, set an explicit `spec_type:` / `speculative_type:` in your YAML - auto-detection always preserves the user value, including `spec_type:none`.
 
@@ -709,7 +738,7 @@ Detection runs both at **import time** (the import page (`/app/import-model`) / 
 | `spec_type` | `draft-mtp` | Activates MTP. Can be chained with other types (see below). |
 | `spec_n_max` / `draft_max` | `2`-`6` | Maximum number of draft tokens per step. Upstream's PR suggests 2-3 for the tightest acceptance window. When it is not set, the automatic mode uses 6. |
 | `spec_p_min` | `0.75` | Minimum drafter probability to continue a draft. When it is not set, the automatic mode uses 0.75. |
-| `spec_max_streams` | `1` | Drafting pauses while more requests than this generate. When it is not set, the automatic mode uses 1 for MTP. Set a higher number, or `0` (never pause), to let more requests draft. |
+| `spec_max_streams` | `1` | Drafting pauses while more requests than this generate. When it is not set, the automatic mode never pauses (0). Set a number to pause drafting above it. |
 | `mmproj_use_gpu` | `true` for vision | MTP does not require disabling the projector. Keep `mmproj` configured for image input; set this option to `false` to keep the projector on CPU when VRAM is tight. Remove `mmproj` only for text-only use when vision is not needed. |
 
 **Minimal config** (override-only, since auto-detection already covers this for MTP-capable GGUFs):
@@ -781,7 +810,7 @@ Before this change both names wrote the on/off switch, so `reasoning_budget:N` w
 
 This is the load-time reasoning configuration. The orthogonal per-request `enable_thinking` chat-template kwarg toggles thinking on/off per call without restarting the model. It can be driven either by the YAML `reasoning.disable` field (model default) or per request via the OpenAI `reasoning_effort` field on `/v1/chat/completions`:
 
-- `reasoning_effort: "none"` disables thinking for that request (`enable_thinking=false`) - useful to run a single reasoning model like Qwen3 for low-latency tasks while still enabling reasoning on other requests.
+- `reasoning_effort: "none"` (or its llama.cpp spelling `"off"`) disables thinking for that request (`enable_thinking=false`) - useful to run a single reasoning model like Qwen3 for low-latency tasks while still enabling reasoning on other requests.
 - `reasoning_effort: "minimal" | "low" | "medium" | "high" | "xhigh" | "max"` enables thinking, unless the model config explicitly set `reasoning.disable: true` (an operator's explicit disable wins and is never re-enabled by a request).
 {{% /callout %}}
 
@@ -801,11 +830,24 @@ It also forwards request `metadata` to the backend, including `enable_thinking` 
 
 `reasoning_effort` is also forwarded to the backend as a `chat_template_kwarg`, so models whose **jinja chat template** keys on it - e.g. gpt-oss (Harmony) or LFM2.5 - honor the **level**, not just the on/off `enable_thinking` flag. This matters for models that ignore `enable_thinking` entirely (LFM2.5 keeps emitting `<think>` for `enable_thinking=false`, but respects `reasoning_effort`).
 
-Set a per-model default in the config so every request inherits it (a per-request `reasoning_effort` still overrides):
+The llama.cpp backend handles it as the OpenAI `reasoning_effort` field: `none` and `off` turn thinking off, and a level that the chat template does not support is rejected with an error that names the supported levels.
+
+Set a per-model default in the config so every request inherits it (a per-request `reasoning_effort` still overrides). A request that sends `enable_thinking: "true"` in `metadata` and no effort of its own also overrides a default of `none`:
 
 ```yaml
 name: my-model
 reasoning_effort: none   # none | minimal | low | medium | high | xhigh | max
+```
+
+Some chat templates accept only their own set of levels and raise an error on any other (for example a template that knows only `xhigh`, `high`, `low` and `off`, so `none`, `minimal` or `medium` fail the request). `reasoning_effort_map` translates the effective effort - from the request, from the request `metadata`, or the model default - into that vocabulary before it reaches the backend. Keys match case-insensitively and unmapped levels pass through unchanged. Thinking on/off is still decided by the requested level, so `none` mapped to `off` sends `enable_thinking=false` together with `reasoning_effort=off`:
+
+```yaml
+name: my-model
+reasoning_effort: low
+reasoning_effort_map:
+  none: off
+  minimal: low
+  medium: high
 ```
 
 For [realtime pipelines]({{%relref "/api/openai-realtime" %}}), set it on the pipeline so it applies to the pipeline's LLM without editing that model's own config:
@@ -897,7 +939,145 @@ These llama.cpp options are passed through the `options:` array.
 | `prefill_long` | int | `1024` | The prefill budget applies only to prompts longer than this; `0` applies it to every prompt. No effect while the budget is off. |
 | `kv_output_reserve` | int | `256` | With paged serving: free cells a request needs beyond its prompt to start, capped at its max tokens. |
 | `paged_preempt` | bool | `true` | With paged serving: preempt and later resume a request when the pool runs out. Keep it on: with `false`, an overflow fails every in-flight stream with HTTP 500. |
+| `logit_bias_file` | string | "" | JSON file of token biases in the models directory, applied to every request. See [Bias file](#bias-file). |
 | `yarn_orig_ctx` | int | 0 (model value) | Original context size of the model for YaRN scaling (upstream `--yarn-orig-ctx`). |
+| `ban_scripts` | string | "" | Comma-separated Unicode scripts (`han`, `hiragana`, `katakana`, `hangul`, `cyrillic`) and code point ranges (`U+0E00-U+0E7F`) that the model cannot write. See [Banned scripts](#banned-scripts). |
+
+#### Banned scripts
+
+`ban_scripts` stops a model from writing in a Unicode script, without a list of
+token IDs. Use it for a model that switches to another language in the middle of
+an answer.
+
+```yaml
+name: my-model
+backend: llama-cpp
+parameters:
+  model: my-model.gguf
+options:
+  - "ban_scripts:han"                  # one script
+  # - "ban_scripts:hiragana,katakana"  # or a list
+  # - "ban_scripts:han,U+0E00-U+0E7F,U+3002"  # with code point ranges
+```
+
+An entry is a script name, a range `U+XXXX-U+YYYY` with both ends included, or
+one code point `U+XXXX`. Use a range for a script without a name here, for
+example `U+0E00-U+0E7F` for Thai.
+
+At model load, the backend reads the vocabulary and finds each token that writes
+a banned character. It gives these tokens a logit bias of minus infinity in
+every request. The log shows the number of banned tokens. An unknown script name
+or an invalid range (for example a reversed one) gives a warning and is ignored.
+
+{{% callout style="warning" %}}
+The model cannot produce a banned script, even when the user asks for it. A
+request to translate into Chinese, to quote a Chinese name or to repeat Chinese
+input gives an answer without Han characters, and that answer can be wrong or
+make no sense. The ban applies to all generated text, which includes reasoning
+and tool call arguments. A request cannot turn it off.
+{{% /callout %}}
+
+Limits:
+
+- The script names cover letters and ideographs. Punctuation that languages
+  share, such as `。` and `，`, stays allowed unless you add it as a code point.
+  `han` also covers the Han characters in Japanese and Korean text.
+- A tokenizer can split one character into two or more tokens. The backend also
+  bans a partial token when every character that it can become is banned. Some
+  first bytes are shared with characters that are not banned, so a rare
+  character can still get through, for example kana or a CJK Extension A
+  ideograph that the model builds byte by byte.
+- A grammar or JSON schema that requires a character of a banned script cannot
+  be completed.
+- Input is not changed. The model can read banned scripts.
+- While a ban, a bias file or a `logit_bias` is active, the backend does not use
+  its shortcuts for faster sampling. It samples from the full vocabulary as upstream llama.cpp
+  does.
+- The option works with the `llama-cpp` backend.
+
+#### Bias file
+
+`logit_bias_file` reads token biases from a file, for a list that is too long
+for the model YAML. It works with the `llama-cpp` backend.
+
+```yaml
+name: my-model
+backend: llama-cpp
+parameters:
+  model: my-model.gguf
+options:
+  - "logit_bias_file:my-model-ban.json"
+```
+
+The file is a JSON object in the same shape as the `logit_bias` of the API: each
+key is a token ID and each value is a number. `false` removes the token.
+
+```json
+{
+  "1234": false,
+  "5678": -100,
+  "9012": 2.5
+}
+```
+
+**Make a file.** Ask the loaded model for the token IDs of the text, then write
+them to a `.json` file in the models directory:
+
+```bash
+curl http://localhost:8080/v1/tokenize \
+  -H "Content-Type: application/json" \
+  -d '{"model": "my-model", "content": " Paris"}'
+# {"tokens":[12095]}
+```
+
+The same word has other token IDs at the start of a text, after a space and with
+a capital letter. Tokenize each form that you want to affect. A word of several
+tokens gives several IDs, and a bias on one of them also changes other words
+that use it.
+
+**The path** is relative to the models directory. An absolute path and `..` are
+not allowed.
+
+**Load.** The backend reads the file once, when it loads the model. To apply a
+change, stop the model or restart LocalAI. The model does not load when the file
+is missing, is not valid JSON, has a key that is not a token ID, or has a value
+that is not a number or `false`. IDs outside the vocabulary are skipped, and one
+warning gives their number. The log shows the number of entries, never the
+entries.
+
+**Order.** For a token ID that more than one source names, one value applies, in
+this order:
+
+1. [`ban_scripts`](#banned-scripts): a banned token stays banned.
+2. The `logit_bias` of the request.
+3. `parameters.logit_bias` of the model config.
+4. The bias file.
+
+A request can therefore change a value of the file, a `false` also. Do not ban
+the end-of-turn token in the file: requests with a grammar or a JSON schema then
+fail.
+
+**Ship it with a gallery entry.** A [model gallery]({{%relref "/models" %}})
+entry can download the file with the model and set the option:
+
+```yaml
+- name: my-model
+  url: "github:mudler/LocalAI/gallery/virtual.yaml@master"
+  overrides:
+    backend: llama-cpp
+    parameters:
+      model: my-model.gguf
+    options:
+      - "logit_bias_file:my-model-ban.json"
+  files:
+    - filename: my-model.gguf
+      uri: https://example.com/my-model.gguf
+    - filename: my-model-ban.json
+      uri: https://example.com/my-model-ban.json
+```
+
+In [distributed mode]({{%relref "/administration/distributed-mode" %}}), LocalAI
+copies the file to the worker with the model.
 
 #### Generic option passthrough
 
@@ -1015,7 +1195,7 @@ vLLM's default random seed behavior.
 | `disable_log_stats` | bool | Disable logging statistics |
 | `dtype` | string | Data type (e.g., `float16`, `bfloat16`) |
 | `flash_attention` | string | Flash attention configuration |
-| `cache_type_k` | string | Key cache quantization type. Maps to llama.cpp's `-ctk`. Accepted values for llama.cpp-family backends (`llama-cpp`, `ik-llama-cpp`, `turboquant`): `f16`, `f32`, `q8_0`, `q4_0`, `q4_1`, `q5_0`, `q5_1`. The `turboquant` backend additionally accepts `turbo2`, `turbo3`, `turbo4` - the fork's TurboQuant KV-cache schemes. `turbo3`/`turbo4` auto-enable flash_attention. |
+| `cache_type_k` | string | Key cache quantization type. Maps to llama.cpp's `-ctk`. Accepted values for llama.cpp-family backends (`llama-cpp`, `ik-llama-cpp`): `f16`, `f32`, `q8_0`, `q4_0`, `q4_1`, `q5_0`, `q5_1`. |
 | `cache_type_v` | string | Value cache quantization type. Maps to llama.cpp's `-ctv`. Same accepted values as `cache_type_k`. Note: any quantized V cache requires flash_attention to be enabled. |
 | `limit_mm_per_prompt` | object | Limit multimodal content per prompt: `{image: int, video: int, audio: int}` |
 

@@ -7,7 +7,10 @@ import (
 
 	"github.com/mudler/LocalAI/core/http/auth"
 	"github.com/mudler/LocalAI/core/schema"
+	"github.com/mudler/LocalAI/core/services/nodes"
+	"github.com/mudler/LocalAI/core/services/reclaim"
 	"github.com/mudler/LocalAI/core/services/voiceprofile"
+	"github.com/mudler/LocalAI/core/services/workerctl"
 	"github.com/mudler/LocalAI/pkg/modelsearch"
 )
 
@@ -375,6 +378,22 @@ type ImportModelURIResponse struct {
 	Modality            string   `json:"modality,omitempty"`
 	BackendCandidates   []string `json:"backend_candidates,omitempty"`
 	Hint                string   `json:"hint,omitempty"`
+}
+
+// InstallModelFileRequest is the input for install_model_file.
+type InstallModelFileRequest struct {
+	URI       string `json:"uri"                 jsonschema:"https URL of the file. A Hugging Face resolve URL works, for example https://huggingface.co/owner/repo/resolve/main/lora.safetensors."`
+	Path      string `json:"path"                jsonschema:"Target path relative to the models directory, for example loras/style.safetensors. Never absolute, never with ... Must end in .safetensors, .gguf, .bin, .pt, .pth, .ckpt or .onnx."`
+	SHA256    string `json:"sha256,omitempty"    jsonschema:"Optional expected SHA-256 of the file, 64 hex characters."`
+	MaxBytes  int64  `json:"max_bytes,omitempty" jsonschema:"Optional size cap in bytes. Default 2 GiB, at most 8 GiB."`
+	Overwrite bool   `json:"overwrite,omitempty" jsonschema:"Set true to replace an existing file. Default false: an existing file is an error."`
+}
+
+// InstallModelFileResponse is what install_model_file returns.
+type InstallModelFileResponse struct {
+	Path   string `json:"path"`
+	Bytes  int64  `json:"bytes"`
+	SHA256 string `json:"sha256"`
 }
 
 // Branding is the LLM-facing view of the instance's whitelabel settings.
@@ -1087,6 +1106,7 @@ type UpgradeRunItem struct {
 	QueuedReason string `json:"queued_reason,omitempty"`
 	Cancellable  bool   `json:"cancellable"`
 	Retryable    bool   `json:"retryable"`
+	Resolved     bool   `json:"resolved,omitempty"`
 }
 
 // UpgradeRun is an upgrade run (REST upgraderun.Run).
@@ -1207,4 +1227,43 @@ type SetUserAddonsResult struct {
 	// Warning says what of taking the removed add-ons away did not finish.
 	// The saved access stands.
 	Warning string `json:"warning,omitempty"`
+}
+
+// StorageStatus is the answer of storage_status: the storage reclaim state of
+// every category and the last deletions. It is the JSON of GET /api/storage.
+type StorageStatus = reclaim.StatusView
+
+// StoragePlan is the answer of storage_status with action plan and of
+// reclaim_storage: the items in deletion order, the protected items and what
+// was freed. It is the JSON of POST /api/storage/reclaim.
+type StoragePlan = reclaim.PlanView
+
+// StorageReclaimRequest is the input of reclaim_storage.
+type StorageReclaimRequest struct {
+	Category string `json:"category" jsonschema:"models, outputs or staging."`
+}
+
+// NodeStorage is the storage reclaim of one worker node, the JSON of GET
+// /api/nodes/:id/reclaim.
+type NodeStorage = nodes.NodeStorageView
+
+// NodeStoragePlan is the plan or run of one worker node, the JSON of POST
+// /api/nodes/:id/reclaim/run.
+type NodeStoragePlan = nodes.NodeStorageRunView
+
+// SetNodeStorageLimitsRequest is the input of set_node_storage_limits.
+type SetNodeStorageLimitsRequest struct {
+	NodeID      string                              `json:"node_id" jsonschema:"The node ID."`
+	Models      *workerctl.ReclaimLimitsPatch       `json:"models,omitempty" jsonschema:"Changes to the override for staged models: enabled, max_size, min_free, ttl. Merged into the override: an omitted field keeps its value, null removes it."`
+	Staging     *workerctl.ReclaimLimitsPatch       `json:"staging,omitempty" jsonschema:"Changes to the override for staged output files, with the same fields."`
+	PromptCache *workerctl.PromptCacheOverridePatch `json:"prompt_cache,omitempty" jsonschema:"Low free space mark of the disk prompt cache of this node: {low_free_mib: N} in MiB, or null to use the cluster setting."`
+	Reset       bool                                `json:"reset,omitempty" jsonschema:"Clear the override instead. Not together with settings."`
+	// Category limits a reset to one category.
+	Category string `json:"category,omitempty" jsonschema:"With reset: models, staging or prompt_cache. Empty clears all."`
+}
+
+// ReclaimNodeStorageRequest is the input of reclaim_node_storage.
+type ReclaimNodeStorageRequest struct {
+	NodeID   string `json:"node_id" jsonschema:"The node ID."`
+	Category string `json:"category" jsonschema:"models or staging."`
 }

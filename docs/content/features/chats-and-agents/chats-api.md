@@ -34,6 +34,13 @@ curl -s -X PATCH localhost:8080/api/chats/3f1c... \
   -d '{"title": "Trip plans"}'
 ```
 
+The send returns as soon as the message is stored and the turn is taken. The
+server builds the tools of the chat and starts the model loop inside the turn,
+so a `200` with `"started": true` does not mean that the loop started. When the
+start fails, the turn ends as failed: the event stream has an `error` event, the
+transcript keeps your message and a failure line, and the next turn gives the
+model the message it did not get. A stop works while the loop starts.
+
 The reply is not in that response. Read it from the event stream or from the
 transcript:
 
@@ -69,6 +76,14 @@ go on: the `resync` event carries the id of the newest event known, when there
 is one, and the live events follow it. A gap in the numbers of the live events
 is filled from the ring in the same way.
 
+The transcript gets the line of a tool call when the call ends. So a stream with
+no resume point (a page that was opened or reloaded), and one after a `resync`,
+first gets the `tool_start` and the latest `tool_progress` of each running call.
+These copies have no id, and a `tool_start` can arrive twice for one `call_id`:
+ignore the second. In a cluster the server that serves the stream asks the server
+that runs the turn; if that one does not answer, the running call shows only when
+it ends.
+
 A user can have 8 event streams open on one chat on one server; one more gets
 HTTP 429 until one closes. The counter `localai_chat_event_resyncs_total` counts
 the reconnects that got a `resync`, by `reason`: `local` (the ring of this server
@@ -91,6 +106,22 @@ empty, because the turn's changes are already kept call by call.
 
 A chat is named after the first line of its first message, unless you gave it a
 title. To rename it, see [Settings, rename and model change](#settings-rename-and-model-change).
+
+### Start a chat with its sandbox profile and network
+
+`POST /api/chats` takes `sandbox_profile` and `network`, so that no other
+request comes before the first message. They take the values of
+`PUT /api/chats/{id}/sandbox-profile` and `PUT /api/chats/{id}/egress`, with the
+same checks and errors. A value that the server refuses refuses the whole
+request, and no chat is created.
+
+```bash
+curl -s localhost:8080/api/chats -H 'Content-Type: application/json' -d '{
+  "model": "my-model",
+  "sandbox_profile": "media",
+  "network": "off"
+}'
+```
 
 ### Start a chat with its switches
 
@@ -184,8 +215,36 @@ curl -X PATCH  .../api/chats/3f1c.../pending/p2 -H 'Content-Type: application/js
 curl -X DELETE .../api/chats/3f1c.../pending/p2
 ```
 
-Once a message has reached the model, both calls answer `409`. A
-`pending_delivered` event tells you when that happened.
+To let a person edit a waiting message, hold it first. The model takes neither
+the held message nor the messages after it until the hold ends:
+
+```bash
+curl -X POST .../api/chats/3f1c.../pending/p2/hold
+```
+
+```json
+{"hold": "9b2e...", "expires_in": 90, "message": {"id": "p2", "text": "Use euros.", "seq": 12, "held": true}}
+```
+
+- To save the edit, send `PATCH .../pending/p2` with `{"text": "...", "hold": "9b2e..."}`.
+  This also ends the hold.
+- To end the hold with no change, send `DELETE .../pending/p2/hold?hold=9b2e...`.
+- To keep the hold, send the `POST` again with `{"hold": "9b2e..."}` before
+  `expires_in` seconds pass. A hold that is not renewed ends by itself, and the
+  message goes as it is.
+
+If the turn ends while a message is held, the next turn starts when the hold
+ends. `starts_after_edit` on the message says so. A message that waited for you
+after a stop still waits for you after the edit. A second editor, or a `PATCH`
+without the hold, gets `409` with the type `message_held`. `DELETE` on the
+message always works.
+
+In the chat of a messaging bot, the message of a sender that waits runs with that
+sender's rights, so only the web page can change it: an API request gets `400`.
+
+Once a message has reached the model, these calls answer `409` with the type
+`conflict`. A `pending_delivered` event tells you when that happened. A `pending`
+event says that a waiting message was held, changed or removed.
 
 If the turn ends normally before a waiting message was delivered, that message
 starts the next turn. After a **stop** or a **failed turn**, nothing starts by
@@ -195,6 +254,15 @@ itself: the messages stay, and you decide.
 curl -X POST .../api/chats/3f1c.../stop       # end the running turn
 curl -X POST .../api/chats/3f1c.../send-now   # start a turn from the waiting messages
 ```
+
+A new message also starts a turn, and the messages that wait go with it. While
+the first waiting message is held, `send-now` answers `{"sent": false, "held": true}`
+and the turn starts when the hold ends.
+
+When the chat's agent already has as many runs going as it may (see
+[Runs at once]({{% relref "/features/chats-and-agents/chats-agents#runs-at-once" %}})), a send answers
+`waiting: true` and the chat waits in line. `GET /api/chats/{id}` then has a
+`waiting` object, and `POST .../stop-waiting` leaves the line.
 
 ## Talk to a chat (Live)
 
@@ -366,6 +434,36 @@ does not keep them, so they are empty after a reload until the next request.
 On a phone the line shows the word, the bar, the percentage and the tokens
 left, and the details open in a sheet.
 
+## Answer and approve a sub-agent
+
+`GET /api/chats/{id}/agents` adds `handover` to a run that is a [job of a saved
+agent]({{% relref "/features/chats-and-agents/chats-sub-agents#background-saved-agents-of-a-web-chat" %}}):
+
+```json
+{"code": "K7QF", "state": "waiting_answer", "requests": [
+  {"code": "M4PX", "kind": "question", "text": "Only 2025?", "status": "open", "expires": "2026-12-12T10:00:00Z"}
+]}
+```
+
+`state` is `running`, `waiting_answer`, `waiting_approval`, `done`, `failed`,
+`stopped` or `expired`. `kind` is `question`, `approval` or `web` (a change that
+no messaging chat can decide). `text` comes from the agent or the add-on: show it
+as text only. A `handover` event on the chat's stream says that a job changed.
+
+```bash
+curl -X POST localhost:8080/api/chats/$ID/agents/$AGENT/answer \
+  -H 'Content-Type: application/json' -d '{"request":"M4PX","text":"Yes."}'
+```
+
+`POST .../approve` takes `{"request": "...", "approve": true}`; `false` denies.
+It is accepted only from your own browser session: a same-origin fetch with
+`X-LocalAI-Confirm` equal to the request code, and no API key or tool marker.
+
+Both calls answer 404 for a run that is not a job of your chat and 409 when the
+request is closed. `approve` also answers 409 when the change differs from the
+one that was asked, 502 when the change was not applied or its outcome is not
+known, and 503 when it could not be checked and the request is still open.
+
 ## Regenerate, edit, fork, search, export
 
 ```bash
@@ -396,6 +494,38 @@ curl -X POST .../api/chats/import -H 'Content-Type: application/json' -d "{\"cha
   name the files of a message, not their paths. An import
   makes a new chat of yours with the model of the file, or the one named in
   `model`, which you must be allowed to use.
+
+### Export the trace of a chat
+
+The export of a chat holds the transcript. The trace holds what each turn sent to the model: the tool schemas, the messages of the request, the tool calls with their arguments, the tool results and the replies. Use it to find out why a model called, or did not call, a tool.
+
+LocalAI records a trace only while the setting `chat_trace_capture` is on. It is off by default. See [Chat trace capture]({{% relref "/administration/runtime-settings" %}}).
+
+```bash
+curl .../api/chats/3f1c.../trace
+```
+
+```json
+{"version":1,"chat_id":"3f1c...","model":"my-model","captured":true,"reason":"",
+ "turns":[{"turn":1,"segments":[{"tools":[],"messages":[]}]}]}
+```
+
+- `tools` and `messages` use the format of the [OpenAI chat API]({{% relref "/models/capabilities/text/text-generation" %}}).
+- A turn has more than one segment only when its history was rewritten during the turn, for example by a summary.
+- `incomplete: true` on a segment means that its last message, the reply, failed or was cut short.
+- `truncated: true` on a turn means that the turn was larger than 4 MiB. The later requests of that turn are not in the record. Each request holds the history of the chat, so once the history passes 4 MiB every later turn is marked truncated and has no segments.
+- There is no limit on the total size of the traces of a chat.
+- `captured: false` comes with an empty `turns` list, and `reason` says why. A turn that ran while the setting was off is not recorded later. [Incognito chats]({{% relref "/features/chats-and-agents/incognito" %}}) are never recorded.
+- The trace is for one chat id. A sub-agent is a chat of its own: get its id from `GET /api/chats/{id}/agents` and ask for its trace. When you delete a chat, the traces of its sub-agents are removed too. When you edit or regenerate a turn, the same happens to the sub-agents that the removed turns started. The transcripts of the sub-agents do not change.
+- With more than one frontend, turn `chat_trace_capture` on only after you have upgraded all of them. A chat that is deleted or edited on an older release keeps its trace records.
+- Base64 data URLs, such as inline images, are not kept. A link to an image stays as it is.
+- Calls that the loop makes without tools, such as the summary of a compaction, and a compaction between turns are not recorded.
+- When a chat runs with a saved agent of which you are neither the owner nor a viewer, the export leaves out every system message, because the instructions of the agent are in them. The same applies when the agent was deleted or is no longer shared with you, and to the sub-agent chats of such a chat. The check uses your access at the time of the export. The replies of the model are kept, so a reply that repeats an instruction still shows it.
+- The answer is written one turn at a time. If something fails on the way, it ends early and is not valid JSON.
+
+{{% notice warning %}}
+A trace holds prompts, file contents and tool results, so it can hold private data and secrets that a tool read. Only the owner of the chat can read it: an administrator has no API route to the traces of other users, and an API key of a paired client is refused. Check a trace before you share it.
+{{% /notice %}}
 
 ### Search your chats
 

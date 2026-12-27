@@ -7,7 +7,7 @@ description = "Browse and install models from the model gallery, with the web in
 keywords = ["models","gallery","install model"]
 +++
 
-The model gallery is a curated collection of models configurations for [LocalAI](https://github.com/go-skynet/LocalAI) that enables one-click install of models directly from the LocalAI Web interface.
+The model gallery is a curated collection of models configurations for [LocalAI](https://github.com/mudler/LocalAI) that enables one-click install of models directly from the LocalAI Web interface.
 
 To see what the models can do, such as text, speech, images and video, see [What models can do]({{% relref "/models/capabilities" %}}). For engines with their own page, see [Engines]({{% relref "/models/engines" %}}). To fine-tune or quantize a model, see [Train and quantize]({{% relref "/models/training" %}}).
 
@@ -157,6 +157,9 @@ is installed). The tabs are:
 - **Overview**: the description, backend, licence, largest context, tags, links
   and a memory bar. For an installed model it also shows its state, the pages it
   opens in, and which agents, agent tasks, failover chains and aliases name it.
+  In a cluster it also lists the workers that run the model, with a link to each,
+  and the model's placement rule with **Edit rule**, or **Add rule** when it has
+  none. A single-node install shows neither.
 - **Fit and memory**: the verdict in words, a context size selector, the memory
   bar split into weights and the part that grows with context, and a chart of the
   memory needed at each context size against the memory this machine offers.
@@ -168,7 +171,7 @@ is installed). The tabs are:
   each model, so the usage tab lists what it cannot show yet instead of an empty
   chart. The same tab lists the files the model uses on disk, with their size,
   the other models that use them, and any file the configuration names that is
-  not on disk (see [Disk and cleanup](#disk-and-cleanup)). Configuration holds the [Placement]({{% relref "/models/model-configuration" %}}#placement)
+  not on disk (see [Disk and cleanup](#disk-and-cleanup)). For llama.cpp and ik-llama-cpp, Configuration includes the [Placement]({{% relref "/models/model-configuration" %}}#placement)
   section. Logs is the backend log viewer of the Admin section.
 
 The page reads the same lists as the table, so it works for a model the gallery
@@ -233,7 +236,7 @@ nothing is deleted.
 A delete is a job in the same queue as installs and upgrades. When the model
 operations that run now take every slot (a long download, for example), the
 delete waits for them, and the files stay on disk until it runs. The page then
-says that the delete is queued, not that the model was deleted, and **Activity**
+says that the delete is queued, not that the model was deleted, and **Admin → Changes**
 shows the queued delete until it ends. A delete that fails shows its error.
 
 ## LFM2.5-24B-A2B
@@ -376,6 +379,48 @@ To select a specific build, use `local-ai models install hemmingway-1 --variant 
 The configurations default to 32,768 context tokens. Increase the context size only if available memory permits.
 The [model license](https://huggingface.co/Altworld/Hemmingway-1) is CC BY-NC 4.0; commercial use requires a separate agreement.
 
+## Sandflow Dust 3D generation
+
+Install `dust-research-v1-9b` (or `dust-research-v1-2b` / `dust-research-v1-4b`) to generate 3D models from images or text with vLLM.
+The Dust models are post-trained from Qwen3.5 with the stock architecture, so they load without remote code.
+The reply is a [Sand3D](https://github.com/Sandflow-ai/sand3d) Python program.
+LocalAI only serves the model: running the Sand3D program (it needs Blender's `bpy`) is up to the client, for example Sandflow's ComfyUI node.
+
+```bash
+local-ai models install dust-research-v1-9b
+```
+
+The weights are licensed [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), which excludes commercial use. The Qwen3.5 base is Apache 2.0.
+The 9B model needs about 40 GB of GPU memory. The entries set `limit_mm_per_prompt: {image: 4}`, since Dust takes up to four images per prompt, and a 32,768-token context.
+The client builds the prompt:
+
+- The system message is exactly `You are a Sandflow 3D model.`
+- The user message is a one-line JSON header (`task`, `lang`, `version`, `form`, `joints`, and optionally `bbox` or `largest_dimension`), a blank line, then up to four images or a text description.
+
+The field values are defined by the [Sand3D](https://github.com/Sandflow-ai/sand3d) project and the model card; the values below are placeholders.
+
+```bash
+curl http://localhost:8080/v1/chat/completions \
+  -H "Content-Type: application/json" \
+  -d '{
+    "model": "dust-research-v1-9b",
+    "messages": [
+      {"role": "system", "content": "You are a Sandflow 3D model."},
+      {"role": "user", "content": [
+        {"type": "text", "text": "{\"task\": \"image_to_3d\", \"lang\": \"sand3d\", \"version\": \"1\", \"form\": \"mesh\", \"joints\": false}\n\n"},
+        {"type": "image_url", "image_url": {"url": "https://example.com/front.png"}},
+        {"type": "image_url", "image_url": {"url": "https://example.com/side.png"}}
+      ]}
+    ]
+  }'
+```
+
+Image position: the position of the images relative to the text differs between backends. vLLM places the images before the text, and llama.cpp places them after it.
+Which order Dust expects has not been verified on a GPU with 40 GB or more, so treat it as an open point and compare outputs if the result looks wrong.
+
+llama.cpp also works as an alternative backend with an mmproj GGUF: set `backend: llama-cpp` and `mmproj` in a custom model configuration.
+The gallery entries use vLLM.
+
 ## Qwen-Image 2.1
 
 For image generation, install `qwen-image-2.1-q4_k-ggml` or its `qwen-image-2.1-q8_0-ggml` variant.
@@ -397,6 +442,7 @@ The search asks several sources at the same time and merges the answers. If one 
 |---|---|---|
 | Hugging Face | `huggingface` | Repositories from the Hugging Face model search, with downloads, likes, license and tags. The result `uri` is `huggingface://owner/repo`. Built in. |
 | Ollama | `ollama` | Models of the public Ollama library, with downloads, last update, capability and size tags. The result `uri` is `ollama://name`. To choose a size, import `ollama://name:tag` yourself; the Models page does not list the tags yet. It comes from the Ollama search add-on, which an administrator installs. It reads the HTML pages of the site, so one search gives a dozen results at most. |
+| [NostrFace search]({{% relref "/addons/catalogue/models-and-media/nostrface-search" %}}) | `nostrface` | Models and datasets from the NostrFace add-on, with formats, size, seeders and a magnet link. Use `format=any` to include non-GGUF archives. |
 | Pirate Face | `pirateface` | Open-weight models offered as torrents, with size and seeders. The result `uri` is `pirateface://owner/repo`, and the `magnet` field holds the magnet link. It comes from the Pirate Face search add-on, which an administrator installs. |
 
 ```bash
@@ -835,6 +881,14 @@ curl http://localhost:8080/models/available | jq '.[] | .name | select(contains(
 curl http://localhost:8080/models/available | jq '.[] | .urls | select(. != null) | add | select(contains("orca"))'
 ```
 
+If one of several configured galleries cannot be read, it is skipped and the
+others are still listed. The answer is still `200`. The skipped galleries are
+named in the `X-Gallery-Warnings` response header, a JSON list of `source` and
+`reason`; the web UI shows them as "Could not read: name" on the Models and
+Backends pages (`/api/models` and `/api/backends` carry the same list in a
+`warnings` field). The call fails only when every gallery failed and nothing
+was found. The same holds for `/backends/available`.
+
 ### How to install a model from the repositories
 
 Models can be installed by passing the full URL of the YAML config file, or either an identifier of the model in the gallery. The gallery is a repository of models that can be installed by passing the model name.
@@ -1025,7 +1079,7 @@ installation. Their operation progresses through these phases:
 resolving -> downloading -> verifying -> committing -> persisting
 ```
 
-The **Activity** tab of the notification panel, the [Activity]({{% relref "/administration/activity" %}})
+The **Activity** tab of the notification panel, the [Changes]({{% relref "/administration/activity" %}})
 page and `GET /api/operations` expose `currentBytes` and `totalBytes` as raw
 transport bytes. Cancelling an active download leaves its partial files in
 place so a retry can resume. A verification failure never
@@ -1128,6 +1182,8 @@ YAML:
 You can find already some open licensed models in the [LocalAI gallery](https://github.com/mudler/LocalAI/tree/master/gallery).
 
 If the model is not in the gallery, write a model configuration file and install it with the `config_url` or `url` parameter. See [Model configuration]({{% relref "/models/model-configuration" %}}).
+
+The preload also accepts an `id` that no gallery has, if the models directory already holds a configuration of that name (a hand-written configuration, for example). It installs nothing for that `id`, and the start continues. A gallery model is installed again as before, also when its configuration exists.
 
 {{% /callout %}}
 

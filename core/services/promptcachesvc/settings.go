@@ -24,9 +24,28 @@ func WireSettings(c config.PromptCacheConfig, authOn bool, users int) workerctl.
 		Shared:          c.Shared,
 		LowFreeMiB:      c.LowFreeMiB,
 		CriticalFreeMiB: c.CriticalFreeMiB,
+		ReclaimOff:      c.ReclaimDisabled,
+		ReclaimDryRun:   c.ReclaimDryRun,
 		AuthOn:          authOn,
 		Users:           users,
 	}
+	return versioned(s)
+}
+
+// ForNode is the cluster settings as one worker gets them: lowFreeMiB, when
+// above 0, is the low mark an administrator set for that worker. The version
+// covers it, so a change reaches the worker like any change of settings, and
+// a worker of an older version applies it with no change.
+func ForNode(s workerctl.PromptCacheSettings, lowFreeMiB int) workerctl.PromptCacheSettings {
+	if lowFreeMiB <= 0 {
+		return s
+	}
+	s.LowFreeMiB = lowFreeMiB
+	return versioned(s)
+}
+
+func versioned(s workerctl.PromptCacheSettings) workerctl.PromptCacheSettings {
+	s.Version = ""
 	b, _ := json.Marshal(s)
 	sum := sha256.Sum256(b)
 	s.Version = hex.EncodeToString(sum[:8])
@@ -49,5 +68,7 @@ func ConfigOf(s workerctl.PromptCacheSettings) config.PromptCacheConfig {
 	c.Shared = s.Shared
 	c.LowFreeMiB = s.LowFreeMiB
 	c.CriticalFreeMiB = s.CriticalFreeMiB
+	c.ReclaimDisabled = s.ReclaimOff
+	c.ReclaimDryRun = s.ReclaimDryRun
 	return c
 }

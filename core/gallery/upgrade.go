@@ -94,7 +94,7 @@ func CheckUpgradesAgainst(ctx context.Context, galleries []config.Gallery, syste
 	// reported an upgrade. Every name we look up here is already installed
 	// somewhere in the cluster, so hardware compatibility has been decided at
 	// install time and re-deciding it against the controller is wrong.
-	galleryBackends, err := AvailableBackendsUnfiltered(galleries, systemState)
+	galleryBackends, err := AvailableBackendsUnfilteredComplete(galleries, systemState)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list available backends: %w", err)
 	}
@@ -284,6 +284,7 @@ func summarizeNodeDrift(nodes []NodeBackendRef) (majority struct{ version, diges
 // UpgradeBackend upgrades a single backend to the latest gallery version using
 // an atomic swap with backup-based rollback on failure.
 func UpgradeBackend(ctx context.Context, systemState *system.SystemState, modelLoader *model.ModelLoader, galleries []config.Gallery, backendName string, downloadStatus func(string, string, string, float64), requireIntegrity bool, opts ...UpgradeOption) error {
+	backendName = model.ResolveBrandName(backendName)
 	if systemState.DisableBackendInstall {
 		return fmt.Errorf("%w: %s", ErrBackendInstallDisabled, backendName)
 	}
@@ -355,7 +356,7 @@ func UpgradeBackend(ctx context.Context, systemState *system.SystemState, modelL
 	// Find the gallery entry. Unfiltered for the same reason as the check
 	// above: backendName is already installed here, so the capability filter
 	// can only reject an entry we must be able to resolve.
-	galleryBackends, err := AvailableBackendsUnfiltered(galleries, systemState)
+	galleryBackends, err := AvailableBackendsUnfilteredComplete(galleries, systemState)
 	if err != nil {
 		return fmt.Errorf("failed to list available backends: %w", err)
 	}
@@ -486,7 +487,7 @@ func settleUpgrade(ctx context.Context, systemState *system.SystemState, modelLo
 	check := newUpgradeStartCheck(modelLoader, backendName)
 	if err := check(ctx, filepath.Join(backendPath, runFile)); err != nil {
 		// The code says that the new build did not start; the readers word
-		// the code (the Updates page, the inbox), so the text is the bare
+		// the code (the Changes page, the inbox), so the text is the bare
 		// cause and no reader says it twice.
 		return rollback(UpgradeFailureStart, err)
 	}

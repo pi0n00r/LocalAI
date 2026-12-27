@@ -1,12 +1,14 @@
 package galleryop
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
 	"github.com/google/uuid"
 
 	"github.com/mudler/LocalAI/core/gallery"
+	"github.com/mudler/LocalAI/pkg/model"
 	"github.com/mudler/xlog"
 )
 
@@ -48,7 +50,29 @@ func (g *GalleryService) EnqueueModelOp(op ManagementOp[gallery.GalleryModel, ga
 		g.requested[op.ID] = op.Req.Name
 		g.Unlock()
 	}
-	g.markQueued(op.ID, op.GalleryElementName, op.Delete, op.Upgrade)
+	if op.ModelUpgrade != nil && op.Origin == (Origin{}) {
+		op.Origin = op.ModelUpgrade.Origin
+	}
+	if op.Context == nil && op.ID != "" {
+		// Queued operations say that they can be cancelled; this is what
+		// makes it true.
+		op.Context, op.CancelFunc, op.PauseFunc = NewUserCancellableContext(context.Background())
+		g.storeCancellation(op.ID, op.CancelFunc, op.PauseFunc)
+	}
+	g.rememberInstallRequest(op)
+	if !op.resumed {
+		c := changeOf(&op, ChangeModel)
+		c.InstalledAs = op.Req.Name
+		if c.Element == "" {
+			// An install from the URL of a model file, by the API.
+			c.Element, c.Imported = cmp.Or(op.Req.Name, op.Req.URL), true
+		}
+		if op.GalleryElement != nil && op.GalleryElement.Name != "" {
+			c.InstalledAs = op.GalleryElement.Name
+		}
+		g.StartChange(c)
+	}
+	g.markQueued(op.ID, op.GalleryElementName, op.Delete, op.Upgrade, pausable(&op, g.changeStore()))
 	go func() {
 		select {
 		case g.ModelGalleryChannel <- op:
@@ -61,7 +85,13 @@ func (g *GalleryService) EnqueueModelOp(op ManagementOp[gallery.GalleryModel, ga
 // EnqueueBackendOp is the BackendGalleryChannel sibling of EnqueueModelOp.
 // Same rationale — see that comment.
 func (g *GalleryService) EnqueueBackendOp(op ManagementOp[gallery.GalleryBackend, any]) {
-	g.markQueued(op.ID, op.GalleryElementName, op.Delete, op.Upgrade)
+	resolveBrandNames(&op)
+	if op.Context == nil && op.ID != "" {
+		op.Context, op.CancelFunc, op.PauseFunc = NewUserCancellableContext(context.Background())
+		g.storeCancellation(op.ID, op.CancelFunc, op.PauseFunc)
+	}
+	g.StartChange(changeOf(&op, ChangeBackend))
+	g.markQueued(op.ID, op.GalleryElementName, op.Delete, op.Upgrade, false)
 	go func() {
 		select {
 		case g.BackendGalleryChannel <- op:
@@ -94,7 +124,7 @@ func enqueueContext(ctx context.Context) context.Context {
 // becomes impossible, because DeleteModel and DeleteBackend take no context.
 // Reporting a queued removal as uncancellable hid the Cancel button in the one
 // window where it would have worked.
-func (g *GalleryService) markQueued(id, elementName string, deletion, upgrade bool) {
+func (g *GalleryService) markQueued(id, elementName string, deletion, upgrade, pausable bool) {
 	if id == "" {
 		return
 	}
@@ -105,6 +135,7 @@ func (g *GalleryService) markQueued(id, elementName string, deletion, upgrade bo
 		Deletion:           deletion,
 		Upgrade:            upgrade,
 		Cancellable:        true,
+		Pausable:           pausable,
 	})
 }
 
@@ -152,4 +183,47 @@ func (g *GalleryService) EnqueueModelUpgrade(name string, opts ModelUpgradeOptio
 		ModelUpgrade: &opts,
 	})
 	return uid, nil
+}
+
+// rememberInstallRequest keeps what an install asked for, so RetryRequest can
+// replay it. Deletes and upgrades have their own retry paths and are not kept.
+// The cancellation context belongs to the run, not the request, and is dropped.
+func (g *GalleryService) rememberInstallRequest(op ManagementOp[gallery.GalleryModel, gallery.ModelConfig]) {
+	if op.ID == "" || op.Delete || op.Upgrade {
+		return
+	}
+	op.Context, op.CancelFunc, op.PauseFunc = nil, nil, nil
+	g.Lock()
+	g.installRequests[op.ID] = op
+	g.Unlock()
+}
+
+// RetryRequest returns the install request stored for a failed model
+// operation, ready to enqueue under a new ID: the gallery element or name, the
+// variant, the overrides and, for a URL or URI import, the config it resolved
+// with the URLs it downloads from. ok is false when nothing is stored (the
+// operation is not a model install, has not failed, or predates the request).
+func (g *GalleryService) RetryRequest(jobID string) (op ManagementOp[gallery.GalleryModel, gallery.ModelConfig], ok bool) {
+	g.Lock()
+	defer g.Unlock()
+	if s := g.statuses[jobID]; s == nil || !s.Processed || s.Error == nil {
+		return op, false
+	}
+	op, ok = g.installRequests[jobID]
+	return op, ok
+}
+
+// ForgetInstallRequest drops the request stored for jobID.
+func (g *GalleryService) ForgetInstallRequest(jobID string) {
+	g.Lock()
+	delete(g.installRequests, jobID)
+	g.Unlock()
+}
+
+// resolveBrandNames makes a queued backend operation name the backend id: the
+// name is kept in the operation status and sent to workers.
+func resolveBrandNames(op *ManagementOp[gallery.GalleryBackend, any]) {
+	op.GalleryElementName = model.ResolveBrandName(op.GalleryElementName)
+	op.ExternalName = model.ResolveBrandName(op.ExternalName)
+	op.ExternalAlias = model.ResolveBrandName(op.ExternalAlias)
 }

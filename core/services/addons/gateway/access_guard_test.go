@@ -25,6 +25,9 @@ import (
 // method fails the guard until it is added here, so no door to an add-on can
 // skip the check by accident.
 var actorMethods = map[string]string{
+	"Publishers":     "exempt: host policy only; the owner checks the named administrator",
+	"publisherLocal": "exempt: the owner checks the named administrator and human surface",
+	"checkPublisher": "exempt: the publisher administration check itself",
 	"Dispatch":       "H3: allowAddon before dispatchLocal (read, progress, preparation, act behind it)",
 	"Act":            "H3: allowAddon before actLocal",
 	"Relay":          "H3: allowAddon on the owner for status, json, asset, icon and glyph (status and json also pass Dispatch; asset, icon and glyph also H1); file: the request names no add-on, Artifacts asks with the record's add-on",
@@ -82,6 +85,7 @@ var actorMethods = map[string]string{
 	"DropFile":             "exempt: package upload for installation, administrators only (host grants)",
 	"AccessRemoved":        "exempt: administrators only (HostSettingsAdmin on the owner); it stops a user's work and reaches no add-on",
 	"OAuth":                "H3: allowAddon in oauthLocal for a call that names an add-on; the connector service checks the add-on of a binding or login",
+	"TestReminder":         "H3: allowAddon in reminderTestLocal on the owner",
 
 	// Unexported. The owner's wire handler calls the *Local methods
 	// directly for a forwarded call, so each needs its own answer.
@@ -122,6 +126,10 @@ var actorMethods = map[string]string{
 	"accessRemovedLocal":      "exempt: as AccessRemoved",
 	"accessRemovedLocalReply": "exempt: as AccessRemoved; called by the owner's wire handler",
 	"oauthLocalReply":         "H3: as OAuth; also called by the owner's wire handler",
+	"reminderTestLocal":       "H3: allowAddon, then the actor's own saved setting; a named person on a local-owner host is checked by the reminders",
+	"reminderTestReply":       "H3: as reminderTestLocal; called by the owner's wire handler",
+	"reminderPerson":          "exempt: reads the actor's mode only, to pick its account check",
+	"checkReminderPerson":     "exempt: account check; the add-on list is the reminders' access check before a send",
 	"libraryLocal":            "exempt: backend library, not an add-on; also called by the owner's wire handler",
 }
 

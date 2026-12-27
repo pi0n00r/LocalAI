@@ -117,6 +117,7 @@
     "editMessage": "Edit message",
     "editHelp": "Sending the edit removes everything after this message and runs the chat again.",
     "editSend": "Send edit",
+    "editResend": "Resend",
     "editCancel": "Cancel",
     "branch": "Branch from here"
   },
@@ -132,7 +133,8 @@
     "placeholderNoModel": "Install a model to start chatting",
     "selectModelFirst": "Select a model first",
     "placeholderPick": "Pick a model to start",
-    "placeholderQueue": "The model is working. A message sent now waits for its next step."
+    "placeholderQueue": "The model is working. A message sent now waits for its next step.",
+    "agentPaused": "{{name}} is paused, so it takes no new messages."
   },
   "deleteAllDialog": {
     "title": "Delete All Chats",
@@ -250,7 +252,8 @@
   "message": {
     "you": "You",
     "assistant": "Assistant",
-    "loopRun": "Loop run {{run}}"
+    "loopRun": "Loop run {{run}}",
+    "wake": "A wait ended"
   },
   "error": {
     "title": "The reply failed",
@@ -293,7 +296,7 @@
       "timeout": "Retry, or use a smaller or faster model.",
       "cancelled": "Retry when you are ready.",
       "model_backend_outdated": "Ask an administrator to update the backend, then retry.",
-      "model_backend_outdated_admin": "Update the backend from the Updates page, then retry."
+      "model_backend_outdated_admin": "Update the backend from the Changes page, then retry."
     },
     "openBackends": "Open Backends",
     "titleInterrupted": "The reply was interrupted",
@@ -308,7 +311,7 @@
     "updateBackendBusy": "Updating...",
     "updateBackendStarted": "The update of {{backend}} has started. Retry when it is done.",
     "updateBackendFailed": "The update could not be started.",
-    "openUpdates": "Open Updates"
+    "openUpdates": "Open Changes"
   },
   "slash": {
     "group": {
@@ -607,6 +610,7 @@
       "write": "Saved",
       "create": "Created",
       "change": "Changed",
+      "proposed": "Proposed",
       "move": "Moved",
       "delete": "Deleted",
       "search": "Searched",
@@ -629,6 +633,7 @@
     "minutes": "{{min}} min {{sec}} s",
     "tool": "Tool",
     "input": "Input",
+    "confirmed": "confirmed",
     "showLess": "Show less",
     "running": "Running",
     "failed": "Failed",
@@ -814,7 +819,8 @@
       "filter": "Filter files",
       "none": "No file matches.",
       "showMore": "Show more files"
-    }
+    },
+    "expand": "Full screen"
   },
   "goal": {
     "label": "Goal",
@@ -829,7 +835,8 @@
       "turn_limit": "It used all its automatic turns. Resume to give it more.",
       "step_limit": "It used all its steps. Resume to give it more.",
       "error": "A turn failed. Resume to try again.",
-      "interrupted": "The server stopped during a turn. Resume to go on."
+      "interrupted": "The server stopped during a turn. Resume to go on.",
+      "agent_paused": "The agent was paused. Resume the agent, then resume the goal."
     },
     "blockedNote": "Needs from you: {{note}}",
     "doneNote": "{{note}}",
@@ -987,6 +994,7 @@
       "hold_cancelled": "Cancelled in the chat",
       "hold_expired": "Not confirmed in time",
       "hold_failed": "Could not be done",
+      "handover": "Handed-over work ended",
       "other": "Note",
       "why": "Why"
     }
@@ -1009,16 +1017,10 @@
     "noneOff": "Default tools",
     "toolsOff_one": "{{count}} switch off",
     "toolsOff_other": "{{count}} switches off",
-    "effort": "Effort {{level}}",
     "saveAs": "Save current setup as…",
     "manage": "Manage setups",
     "agentReason": "A saved agent decides the model and tools of this chat.",
     "modelMissing": "The model “{{model}}” of this setup is not installed. The current model stays.",
-    "line": {
-      "noTools": "No tools",
-      "toolCount_one": "{{count}} tool",
-      "toolCount_other": "{{count}} tools"
-    },
     "update": "Update “{{name}}”",
     "saveNew": "Save as new…",
     "reset": "Reset",
@@ -1233,5 +1235,12 @@
       "noToolsDetail": "Web search, add-ons and MCP servers are off.",
       "other": "Another reason"
     }
+  },
+  "addonMessage": {
+    "from": "From the add-on {{name}}",
+    "answered": "You chose: {{label}}",
+    "closed": "These actions have ended.",
+    "gone": "This action is no longer available.",
+    "failed": "The choice could not be saved."
   }
 }

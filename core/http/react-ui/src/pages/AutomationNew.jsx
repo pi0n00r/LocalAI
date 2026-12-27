@@ -26,7 +26,7 @@ import AdvancedSettings from '../components/automations/AdvancedSettings'
 import { Choices, CopyRow, Section } from '../components/automations/WizardBits'
 import { CallerSetup, Reach } from '../components/automations/WebhookHelp'
 import Icon from '../components/Icon'
-import { Button, Callout, LoadError, Page, PageHeader, SkeletonRows, Switch } from '../components/ui'
+import { Button, Callout, LoadError, Page, PageHeader, PageLoading, Switch } from '../components/ui'
 import { templateDraft } from '../utils/automationTemplates'
 import './agents.css'
 import './agent-jobs.css'
@@ -51,7 +51,7 @@ export default function AutomationNew() {
   const [saving, setSaving] = useState(false)
   const [problem, setProblem] = useState('')
   const [created, setCreated] = useState(null)
-  const { agents, projects } = useAgentProjects()
+  const { agents, projects, reloadAgents } = useAgentProjects()
   const icons = useAddonIcons()
   const set = (patch) => { setTouched(true); setProblem(''); setD((p) => ({ ...p, ...patch })) }
   const setTask = (task) => set({ task })
@@ -186,18 +186,18 @@ export default function AutomationNew() {
 
   const back = <Link className="ag-back" to="/app/automations"><Icon name="arrow-left" /> {t('automations.title')}</Link>
   if (created) {
-    return <Page className="ag-page aj-page" data-testid="au-created"><Created made={created} who={d.hook.who} sample={sample} /></Page>
+    return <Page width="medium" className="ag-page aj-page" data-testid="au-created"><Created made={created} who={d.hook.who} sample={sample} /></Page>
   }
 
   return (
-    <Page className="ag-page aj-page" data-testid="au-new">
+    <Page width="medium" className="ag-page aj-page" data-testid="au-new">
       <UnsavedChangesGuard when={touched && !saving} />
       <form className="au-wizard" onSubmit={save} noValidate>
         {back}
         <PageHeader title={t('automations.new')} />
         <p className="au-sentence" data-testid="au-sentence">{sentence}</p>
         {catalogError && <LoadError title={t('automations.catalogFailed')} error={catalogError} onRetry={() => setAttempt((n) => n + 1)} />}
-        {!catalog && !catalogError && <SkeletonRows count={3} />}
+        {!catalog && !catalogError && <PageLoading />}
 
         <StartFields d={d} set={set} starts={catalog} sources={sources} folders={folders} allowed={allowed} folderIssue={folderIssue} fields={fields} noFiles={!!picked && filesOff(picked)} describe={describe} />
 
@@ -253,7 +253,7 @@ export default function AutomationNew() {
         <details data-testid="au-advanced">
           <summary>{t('automations.advanced')}</summary>
           <AdvancedSettings d={d} set={set} picked={picked} delivery={delivery} onDelivery={setDelivery} options={options}
-            destinations={destinations} destError={destError} icons={icons} answer={does === 'ask'} />
+            destinations={destinations} destError={destError} icons={icons} answer={does === 'ask'} onAgentAllowed={reloadAgents} />
         </details>
 
         {problem && <p className="dk-field-error" role="alert" data-testid="au-problem">{problem}</p>}

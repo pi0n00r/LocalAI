@@ -48,11 +48,13 @@ var toolToHTTPRoute = map[string]string{
 	ToolPreviewEngineCommand:      "POST /api/engines/:engine/command-preview",
 	ToolGetBranding:               "GET /api/branding",
 	ToolGetUsageStats:             "GET /api/usage (or /api/usage/all when all=true)",
+	ToolGetWorkerHistory:          "GET /api/nodes/history/daily, /api/nodes/:id/history/daily or /api/resources/history/daily",
 	ToolGetPIIEvents:              "GET /api/pii/events",
 	ToolGetMiddlewareStatus:       "GET /api/middleware/status",
 	ToolGetRouterDecisions:        "GET /api/router/decisions",
 	ToolGetRouterCorpusStats:      "GET /api/router/:name/corpus/stats",
 	ToolGetPromptCache:            "GET /api/prompt-cache",
+	ToolStorageStatus:             "GET /api/storage (action status), POST /api/storage/reclaim with dry_run true (action plan)",
 	ToolListAliases:               "GET /api/aliases",
 	ToolListUserAddons:            "GET /api/auth/admin/users + GET /api/auth/admin/features",
 	ToolListSharedFolders:         "GET /api/chats/admin/shared-folders",
@@ -80,6 +82,7 @@ var toolToHTTPRoute = map[string]string{
 	ToolInstallModel:             "POST /models/apply",
 	ToolSetUserAddons:            "PUT /api/auth/admin/users/:id/addons",
 	ToolImportModelURI:           "POST /models/import-uri",
+	ToolInstallModelFile:         "POST /api/models/files",
 	ToolDeleteModel:              "POST /models/delete/:name",
 	ToolEditModelConfig:          "PATCH /api/models/config-json/:name",
 	ToolReloadModels:             "POST /models/reload",
@@ -98,6 +101,10 @@ var toolToHTTPRoute = map[string]string{
 	ToolSeedRouterCorpus:         "POST /api/router/:name/corpus",
 	ToolClearRouterCorpus:        "DELETE /api/router/:name/corpus",
 	ToolClearPromptCache:         "POST /api/prompt-cache/clear",
+	ToolReclaimStorage:           "POST /api/storage/reclaim (dry_run false)",
+	ToolNodeStorageStatus:        "GET /api/nodes/:id/reclaim (action status), POST /api/nodes/:id/reclaim/run with dry_run true (action plan)",
+	ToolSetNodeStorageLimits:     "PUT /api/nodes/:id/reclaim/settings (values), DELETE /api/nodes/:id/reclaim/settings (reset)",
+	ToolReclaimNodeStorage:       "POST /api/nodes/:id/reclaim/run (dry_run false)",
 	ToolCreateSharedFolder:       "POST /api/chats/admin/shared-folders",
 	ToolRenameSharedFolder:       "PATCH /api/chats/admin/shared-folders/:id",
 	ToolDeleteSharedFolder:       "DELETE /api/chats/admin/shared-folders/:id",
@@ -152,13 +159,17 @@ func init() {
 // must not be wrapped by a tool too (the spec below checks it); to add a tool
 // for one, move it to toolToHTTPRoute.
 var adminRoutesWithoutTool = map[string]string{
+	// The add-on routes are not assistant tools (the assistant is one
+	// process-wide server with no per-call principal); a person pins for
+	// everyone in the add-on menu.
+	"PUT /api/addons/pins/global": "add-on routes are not assistant tools; an administrator pins for everyone in the add-on menu",
 	// Upgrade runs: the assistant starts, reads and cancels runs of backends
-	// and models. The preview is the Updates page's list (backend_updates and
+	// and models. The preview is the Changes page's list (backend_updates and
 	// model_updates give the same facts), and retry and dismiss are clicks on
 	// a finished run there; add-on items need the browser session anyway.
 	"POST /api/updates/runs/preview":   "backend_updates and model_updates give the assistant the same list",
 	"POST /api/updates/runs/:id/retry": "a retry may include add-on items, which need the administrator's own browser session",
-	"DELETE /api/updates/runs/:id":     "hiding a finished run is a click on the Updates page",
+	"DELETE /api/updates/runs/:id":     "hiding a finished run is a click on the Changes page",
 	// Remotes hold the address and API key of another server. The
 	// key is write-only and credential handling for a remote does
 	// not belong in the always-sent assistant tool budget: a person manages
@@ -179,6 +190,8 @@ var adminRoutesWithoutTool = map[string]string{
 	// P2P: an invite link and a relay claim code are credentials that must
 	// not pass through a chat; a new identity unpairs every device; the
 	// relay admin and the mode are set on the Swarm, P2P page.
+	"GET /api/p2p/lan":                   "live confirmation words for the people comparing two screens",
+	"POST /api/p2p/lan/decision":         "only a person who compared both screens can authorize the pair",
 	"POST /api/p2p/invites":              "the link is a credential shown once: a person mints it and passes it on",
 	"PATCH /api/p2p/devices/:id":         "a label edited in the device list",
 	"POST /api/p2p/relays":               "adding a relay may carry its claim code, a credential",
@@ -256,6 +269,7 @@ var adminRoutesWithoutTool = map[string]string{
 	// Settings of every user's chats. A chat about the instance has no need
 	// to change them, and the first one is a limit a model must not raise
 	// for itself. A person sets them in Settings.
+	"POST /api/settings (chats_tool_budget_percent)":  "a model must not raise its own tool budget; set in Settings > Tools",
 	"POST /api/settings (chats_addon_tool_limit)":     "the most add-on tools every chat is offered, which costs model context: a model must not raise its own limit; set in Settings > Tools",
 	"POST /api/settings (chats_max_iterations)":       "the step limit of every chat turn: a model must not raise its own limit; set in Settings > Tools",
 	"POST /api/settings (chats_loop_*)":               "the limits of the loops and waits of every chat (interval, runs, counts, daily runs and daily script checks): a model must not raise the limits of its own loops; set in Settings > Tools",
@@ -271,6 +285,10 @@ var adminRoutesWithoutTool = map[string]string{
 	"POST /api/settings (chats_vision_model)":         "the helper model of describe_image: set in Settings > Agents, with the model picker",
 	"POST /api/settings (chats_transcription_model)":  "the helper model of transcribe_audio: set in Settings > Agents, with the model picker",
 	"GET /api/nodes/:id/limits":                       "the effective limits of a node: set_node_limits returns them after a change; read on the Nodes page",
+	"GET /api/nodes/:id/history":                      "a chart series of one node (up to 7 days of points): read on the Nodes page; the daily figures are the get_worker_history tool",
+	"GET /api/nodes/summary":                          "cluster totals of the live telemetry: read on the Nodes page",
+	"POST /api/settings (worker_history_*)":           "how long the worker history is kept: a shorter value deletes data at the next cleanup; set in Settings > Debugging and traces",
+	"GET /api/resources/history":                      "a chart series of this machine: read on the Operate page; the daily figures are the get_worker_history tool",
 }
 
 // allKnownTools is the union of expectedFullCatalog (defined in

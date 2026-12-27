@@ -123,7 +123,8 @@
       "refused": "Relay: refused",
       "pending": "Relay: pending",
       "notNeeded": "Relay: not needed"
-    }
+    },
+    "dismiss": "Dismiss"
   },
   "state": {
     "healthy": "Healthy",
@@ -171,7 +172,9 @@
     "downFilter": "Not answering",
     "lowVramFilter": "Low GPU memory",
     "lowRamFilter": "Low system memory",
-    "lowDiskFilter": "Low models disk"
+    "lowDiskFilter": "Low models disk",
+    "connection": "Connection problem",
+    "connectionFilter": "Connection problem"
   },
   "nodes": {
     "title": "Workers",
@@ -193,7 +196,8 @@
   },
   "first": {
     "title": "No workers registered yet",
-    "sub": "Run one command on a machine to add compute. It registers with this instance and appears here by itself."
+    "sub": "Run one command on a machine to add compute. It registers with this instance and appears here by itself.",
+    "poolSub": "This machine runs your models until a worker joins. Add a worker to run models on another machine: it joins with a one-time token and waits for your approval."
   },
   "table": {
     "caption": "Nodes with their state, memory and models",
@@ -203,15 +207,14 @@
     "models": "Models",
     "lastSeen": "Last seen",
     "version": "Version",
-    "open": "Open node",
     "selectPage": "Select page",
     "selectPageTitle": "Select nodes on this page",
     "select": "Select {{name}}",
     "selectGroup": "Select {{name}} group",
     "noMatch": "No nodes match the current view.",
     "approve": "Approve {{name}}",
-    "noReading": "No reading",
-    "memoryAria": "{{used}} of {{total}} used, {{percent}} percent"
+    "memoryAria": "{{used}} of {{total}} used, {{percent}} percent",
+    "memoryShort": "Memory"
   },
   "bulk": {
     "label": "Selected nodes",
@@ -238,8 +241,8 @@
     "named_other": "Update {{backend}} on {{count}} nodes",
     "many_one": "Update backends on {{count}} node",
     "many_other": "Update backends on {{count}} nodes",
-    "started_one": "Updating backends on {{count}} node. Progress is in Activity.",
-    "started_other": "Updating backends on {{count}} nodes. Progress is in Activity.",
+    "started_one": "Updating backends on {{count}} node. Progress is in Changes.",
+    "started_other": "Updating backends on {{count}} nodes. Progress is in Changes.",
     "partial": "{{failed}} of {{total}} updates could not be started."
   },
   "map": {
@@ -341,7 +344,7 @@
     "blockedDrain": "keeps serving here until the drain deadline, then stops: its rule only allows {{selector}} and no other healthy node has those labels."
   },
   "detail": {
-    "back": "All nodes",
+    "back": "All workers",
     "notFound": "Node not found",
     "notFoundSub": "It may have been removed from the cluster.",
     "loadFailed": "Could not load this node",
@@ -365,10 +368,11 @@
     "inFlight": "In flight",
     "tabs": "Node sections",
     "tab": {
-      "models": "Models",
       "backends": "Backends",
       "logs": "Logs",
-      "config": "Capacity and labels"
+      "settings": "Settings",
+      "history": "History",
+      "storage": "Storage"
     },
     "runningModels": "Running models",
     "noModels": "No models loaded yet. Replicas appear here when they are scheduled to this node.",
@@ -376,8 +380,6 @@
     "state": "State",
     "actions": "Actions",
     "replicaTitle": "Replica {{n}} on this node",
-    "viewLogs": "View logs",
-    "unload": "Unload model…",
     "placementNote": "Where models go is decided by the scheduler and by",
     "placementLink": "placement rules",
     "installedBackends": "Installed backends",
@@ -464,7 +466,7 @@
     "unsatisfiable": "Unsatisfiable until {{time}}",
     "unsatisfiableTitle": "The reconciler could not satisfy this rule (capacity exhausted). It retries by {{when}}, or sooner when a node joins or leaves.",
     "edit": "Edit rule",
-    "delete": "Delete rule",
+    "delete": "Delete rule…",
     "saved": "Placement rule saved",
     "saveFailed": "Failed to save rule: {{message}}",
     "removed": "Placement rule removed",
@@ -487,6 +489,19 @@
         "betweenAny": "{{model}} keeps {{min}} to {{max}} replicas on any healthy node.",
         "betweenLabels": "{{model}} keeps {{min}} to {{max}} replicas on nodes with {{labels}}."
       }
+    },
+    "loadFailed": "Could not load the placement rules.",
+    "editNamed": "Edit {{name}}",
+    "deleteNamed": "Delete {{name}}",
+    "filter": {
+      "all": "All",
+      "search": "Search rules by model",
+      "kind": "Filter rules by kind",
+      "attention": "Needs attention ({{n}})",
+      "showing": "Showing {{shown}} of {{total}}",
+      "noneTitle": "No rules match",
+      "none": "No rule matches this search and these filters.",
+      "clear": "Clear filters"
     }
   },
   "matrix": {
@@ -502,6 +517,9 @@
     "more": "Showing {{shown}} of {{total}} nodes."
   },
   "sheet": {
+    "replace": "Replace rule",
+    "editExisting": "Edit that rule",
+    "exists": "{{name}} already has a rule. Saving replaces its labels, replica counts and routing.",
     "newTitle": "New rule",
     "editTitle": "Edit rule",
     "desc": "Choose the model, how many replicas, and where.",
@@ -558,7 +576,11 @@
       "shortfall": "{{count}} more replicas than these nodes can hold under their replica cap.",
       "placement": "would load on demand on one of {{count}} matching nodes: {{nodes}}.",
       "how": "Worked out in this browser from the node list and labels. The scheduler also checks free memory and disk when it loads a model."
-    }
+    },
+    "selectorAria": "Node selector",
+    "selectorKeyAria": "Selector key",
+    "selectorValueAria": "Selector value",
+    "selectorAdd": "Add selector"
   },
   "failover": {
     "lede": "A failover chain serves one model name from an ordered list of targets and moves requests to the next healthy one. When a worker stops answering, the router and the health monitor already reroute around it.",
@@ -594,7 +616,8 @@
     "singleSub": "If its node goes away, it stops until that node returns or a load lands elsewhere.",
     "addRule": "Run 2 replicas",
     "singleMore": "and {{count}} more.",
-    "lostConnection": "Connection:"
+    "lostConnection": "Connection:",
+    "chainsFailed": "Could not load the failover chains."
   },
   "add": {
     "distributed": {
@@ -614,52 +637,23 @@
     "noneTitle": "No node or model selected",
     "noneBefore": "Open the logs of a replica from the",
     "noneLink": "Nodes page",
-    "backNode": "Node",
-    "replica": "replica {{n}}",
-    "merged": "merged · {{count}} replicas",
-    "supporting": "Backend logs from node {{node}}",
-    "scope": "Replica scope",
-    "replicaN": "Replica {{n}}",
-    "allMerged": "All merged",
-    "mergedTitle": "An interleaved timeline of every replica, to compare them side by side"
+    "supporting": "Backend logs from node {{node}}"
   },
   "row": {
     "noHeartbeat": "No heartbeat",
     "idle": "No models loaded",
     "agent": "Agent worker",
-    "cpuNode": "CPU · {{ram}} RAM",
-    "vram": "VRAM {{percent}}%",
-    "ram": "RAM {{percent}}%",
     "selectAll": "Select all on this page",
     "groupNodes_one": "{{count}} node",
     "groupNodes_other": "{{count}} nodes",
     "groupAttention_one": "{{count}} needs attention",
     "groupAttention_other": "{{count}} need attention",
-    "groupSelected": "{{count}} selected"
+    "groupSelected": "{{count}} selected",
+    "modelCount_one": "{{count}} model",
+    "modelCount_other": "{{count}} models"
   },
   "inspector": {
-    "label": "Selected node",
-    "empty": "Choose a node to see its details.",
-    "vram": "VRAM",
-    "ram": "RAM",
-    "cpu": "CPU",
-    "cores_one": "{{count}} core busy",
-    "cores_other": "{{count}} cores busy",
-    "models": "Running models",
-    "noModels": "No models loaded.",
-    "inFlight_one": "{{count}} request",
-    "inFlight_other": "{{count}} requests",
-    "details": "Details",
-    "gpu": "GPU",
-    "version": "Version",
-    "heartbeat": "Last heartbeat",
-    "labels": "Labels",
-    "logs": "Logs",
-    "open": "Open full page",
-    "close": "Close details",
-    "peer": "Peer ID",
-    "leaving": "Models still here",
-    "drainDeadline": "Drain deadline"
+    "peer": "Peer ID"
   },
   "splitServer": {
     "label": "Split server",
@@ -701,7 +695,13 @@
       "label": "Placement views",
       "rules": "Rules",
       "failover": "Failover"
-    }
+    },
+    "loading": "Loading",
+    "retry": "Try again",
+    "rosterFailed": "Could not read the node list",
+    "rosterFailedWhy": "Where models run now and the placement preview are not shown until the nodes load.",
+    "single": "This is a single install",
+    "singleWhy": "There are no other nodes to place models on, so the placement preview is not shown."
   },
   "limits": {
     "title": "Limits",
@@ -794,5 +794,17 @@
       "never_other": "{{count}} never do",
       "review": "Review per node"
     }
+  },
+  "localMachine": {
+    "name": "This machine",
+    "running_one": "runs {{count}} model now.",
+    "running_other": "runs {{count}} models now.",
+    "idle": "runs no model now.",
+    "rule": "It loads a model only when no worker can serve it.",
+    "workers_one": "{{healthy}} of {{count}} worker healthy",
+    "workers_other": "{{healthy}} of {{count}} workers healthy",
+    "noWorkers": "No worker is connected",
+    "openWorkers": "Open workers",
+    "addWorker": "Add a worker"
   }
 }

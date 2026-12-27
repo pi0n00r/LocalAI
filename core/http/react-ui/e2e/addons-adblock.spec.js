@@ -23,6 +23,8 @@ test.describe('Add-ons page under an ad blocker', () => {
     await page.route('**/api/features', route => route.fulfill({ json: { addon_navigation: true } }))
     await page.route('**/api/addons/builtin', route => route.fulfill({ json: { builtin: [] } }))
     await page.route('**/api/addons/pins', route => route.fulfill({ json: [] }))
+    await page.route('**/api/addons/pins/global', route => route.fulfill({ json: [] }))
+    await page.route('**/api/addons/pins/dismissed', route => route.fulfill({ json: [] }))
     await mockAddons(page, { apps: [app({ id: 'notes', title: 'Notes', description: 'Keep notes.', state: 'running', mainPage: '/app/addons/notes/home', tools: ['add'], toolCount: 1 })] })
   })
 
@@ -39,10 +41,13 @@ test.describe('Add-ons page under an ad blocker', () => {
     await expect(page.getByRole('tabpanel')).toBeVisible()
   })
 
-  test('no element of the page has a class or an id that such a filter hides', async ({ page }) => {
-    await page.goto('/app/addons?detail=notes')
+  test('no element of the list or of a page has a class or an id that such a filter hides', async ({ page }) => {
+    const hidden = () => page.evaluate(() => Array.from(document.querySelectorAll('[class^="ad-"], [class*=" ad-"], [id^="ad-"]')).map(el => el.className || el.id))
+    await page.goto('/app/addons')
     await expect(page.locator('[data-testid="addon-tile"][data-app="notes"]')).toBeVisible()
-    const hidden = await page.evaluate(() => Array.from(document.querySelectorAll('[class^="ad-"], [class*=" ad-"], [id^="ad-"]')).map(el => el.className || el.id))
-    expect(hidden).toEqual([])
+    expect(await hidden()).toEqual([])
+    await page.goto('/app/addons/notes')
+    await expect(page.getByTestId('addon-detail')).toBeVisible()
+    expect(await hidden()).toEqual([])
   })
 })

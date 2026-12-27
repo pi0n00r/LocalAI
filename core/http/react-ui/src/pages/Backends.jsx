@@ -14,7 +14,7 @@ import { useUpdates } from '../contexts/UpdatesContext'
 import { galleryUpdateMap, withMetaUpdates } from '../utils/updates'
 import { isClusterRow } from '../utils/nodeUpdates'
 import { CANCEL_UNDO_MS, useUndoableCancel } from '../hooks/useUndoableCancel'
-import { backendState, libraryOrigin, opForBackend, shortDigest, sortInstalled, versionLabel } from '../utils/backendRows'
+import { backendDisplayName, backendState, libraryOrigin, opForBackend, shortDigest, sortInstalled, versionLabel } from '../utils/backendRows'
 import { addonsApi } from '../utils/addonsClient'
 import { backendDependents, recommendedBackend } from '../utils/operateStatus'
 import { renderMarkdown, stripMarkdown } from '../utils/markdown'
@@ -28,7 +28,7 @@ import BackendFilters from '../components/operate/BackendFilters'
 import SideSheet from '../components/SideSheet'
 import { InstallSteps } from '../components/addons/AddonBits'
 import HomeUndoToast from '../components/home/HomeUndoToast'
-import { Button, EmptyState, LoadError, SkeletonRows, Tag } from '../components/ui'
+import { Button, Callout, EmptyState, LoadError, PageLoading, Tag } from '../components/ui'
 import Icon from '../components/Icon'
 import CatalogSearchBox from '../components/catalog/CatalogSearchBox'
 import CatalogPager from '../components/catalog/CatalogPager'
@@ -68,6 +68,7 @@ export default function Backends() {
   const { addToast } = useOutletContext()
   const { t } = useTranslation('operate')
   const { t: tu } = useTranslation('updates')
+  const { t: tc } = useTranslation('common')
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const activeView = searchParams.get('view') === 'installed' ? 'installed' : 'catalog'
@@ -80,6 +81,8 @@ export default function Backends() {
   // Installed list waits for it rather than flashing rows it then hides.
   const [catalogReady, setCatalogReady] = useState(false)
   const [loadError, setLoadError] = useState(null)
+  // Galleries the server could not read. The rest of the catalog is still shown.
+  const [sourceWarnings, setSourceWarnings] = useState([])
   const [search, setSearch] = useState(() => searchParams.get('q') || '')
   const [sortBy, setSortBy] = useState('name')
   const [sortOrder, setSortOrder] = useState('asc')
@@ -213,6 +216,7 @@ export default function Backends() {
       if (started.token !== gate.current.latest) { applies = false; return true }
       const list = Array.isArray(data?.backends) ? data.backends : Array.isArray(data) ? data : []
       setAllBackends(list)
+      setSourceWarnings(Array.isArray(data?.warnings) ? data.warnings : [])
       setLoadError(null)
       // On first load, use the server's preference for development builds.
       if (!preferDevLoaded && data?.preferDevelopmentBackends) {
@@ -294,7 +298,7 @@ export default function Backends() {
     [allBackends],
   )
   // The backends with a newer build come from the shell's UpdatesProvider, the
-  // one reader of that fact. Updating is done on the Updates page.
+  // one reader of that fact. Updating is done on the Changes page.
   const updates = useUpdates()
   const updateRows = updates && updates.rows
   const upgrades = useMemo(() => withMetaUpdates(galleryUpdateMap(updateRows), installed), [updateRows, installed])
@@ -508,11 +512,11 @@ export default function Backends() {
   }
 
   // A backend that nodes report is updated node by node, with a confirmation,
-  // on its own page; any other goes through the list of the Updates page. Both
+  // on its own page; any other goes through the list of the Changes page. Both
   // only open the page: nothing starts from here.
   const reviewPath = (name) => {
     const row = (updateRows || []).find(r => r.kind === 'gallery' && r.name === name)
-    return isClusterRow(row) ? `/app/updates/backend/${encodeURIComponent(name)}` : '/app/updates?filter=ready'
+    return isClusterRow(row) ? `/app/updates/backend/${encodeURIComponent(name)}` : '/app/changes?tab=available&filter=ready'
   }
   const reviewUpdate = (name) => (
     <Button size="sm" to={reviewPath(name)} aria-label={tu('row.reviewNamed', { name })} data-testid="backend-review-update">{tu('row.review')}</Button>
@@ -669,7 +673,7 @@ export default function Backends() {
       const f = catalogFilter.toLowerCase()
       result = result.filter(b => {
         const tags = (b.tags || []).map(x => x.toLowerCase())
-        return tags.some(x => x.includes(f)) || (b.name || '').toLowerCase().includes(f) || (b.description || '').toLowerCase().includes(f)
+        return tags.some(x => x.includes(f)) || (b.name || '').toLowerCase().includes(f) || backendDisplayName(b.name).includes(f) || (b.description || '').toLowerCase().includes(f)
       })
     }
     return result
@@ -861,6 +865,7 @@ export default function Backends() {
   const installedVisible = sortInstalled(visibleBase.filter(b => passesState(b) && (
     !normalizedQuery
     || b.Name.toLowerCase().includes(normalizedQuery)
+    || backendDisplayName(b.Name).includes(normalizedQuery)
     || (b.Metadata?.alias || '').toLowerCase().includes(normalizedQuery)
     || (b.Metadata?.meta_backend_for || '').toLowerCase().includes(normalizedQuery)
   )), upgrades)
@@ -1056,7 +1061,7 @@ export default function Backends() {
   // returns focus to it when it closes.
   const moreItems = [
     ...(installEnabled ? [
-      { key: 'check', icon: 'arrow-up', label: tu('title'), onClick: () => navigate('/app/updates') },
+      { key: 'check', icon: 'arrow-up', label: tu('title'), onClick: () => navigate('/app/changes') },
       { key: 'url', icon: 'plus', label: t('backends.installFromUrl'), onClick: (trigger) => { trigger?.focus(); setShowManualInstall(true) } },
       { divider: true },
     ] : []),
@@ -1196,7 +1201,7 @@ export default function Backends() {
                     <Icon name="arrow-up" /> {t('backends.updatesAvailable', { count: updateNames.length })}
                   </span>
                 )}
-                <Button variant="ghost" size="sm" to="/app/updates?filter=ready" data-testid="backends-review-updates">{t('backends.reviewUpdates')}</Button>
+                <Button variant="ghost" size="sm" to="/app/changes?tab=available&filter=ready" data-testid="backends-review-updates">{t('backends.reviewUpdates')}</Button>
               </span>
             )}
           </div>
@@ -1270,8 +1275,14 @@ export default function Backends() {
         </div>
       )}
 
+      {activeView === 'catalog' && sourceWarnings.length > 0 && (
+        <Callout tone="warn" testId="gallery-warnings" role="status">
+          {sourceWarnings.map(w => tc('galleryWarnings.unreadable', { source: w.source })).join(' · ')}
+        </Callout>
+      )}
+
       {showCatalogCold || showInstalledCold ? (
-        <SkeletonRows />
+        <PageLoading />
       ) : activeView === 'installed' ? (
         installedLoadFailed ? (
           <LoadError title={t('backends.installedLoadFailedTitle')} error={installedError} onRetry={fetchInstalled} />

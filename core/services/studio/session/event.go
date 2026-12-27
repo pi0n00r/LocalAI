@@ -44,6 +44,11 @@ const (
 	// KindSubAgentStarted says that a sub-agent run began. Event.IDs holds its
 	// conversation id and Text its title.
 	KindSubAgentStarted EventKind = "sub_agent_started"
+	// KindHandover says that the handover job of a sub-agent changed: it asked
+	// a person for something, it was answered or it goes on. Event.IDs holds
+	// the conversation id of the sub-agent and Text the name of its agent. Its
+	// start and end are KindSubAgentStarted and KindSubAgentDone.
+	KindHandover EventKind = "handover"
 	// KindTriggerProposed says that the chat proposed a trigger, which waits
 	// for the person to confirm, edit or dismiss it. Event.IDs holds the
 	// proposal id and Text the trigger's name.
@@ -76,6 +81,9 @@ const (
 	// transcript has a new marker and the next turn starts fresh. Read the
 	// transcript again.
 	KindCleared EventKind = "cleared"
+	// KindPosted says that an add-on posted a message into the chat, or that
+	// one of its actions was answered: read the transcript again.
+	KindPosted EventKind = "posted"
 	// KindGoal says that the chat's goal changed: it was set, replaced,
 	// cleared, paused, resumed, reached or blocked, or it counted a turn.
 	// Text is the state ("" when cleared). Read the chat again.
@@ -83,6 +91,10 @@ const (
 	// KindDock says that the chat's dock changed: a page was opened in it,
 	// here, in another tab or by the assistant. Read the chat again.
 	KindDock EventKind = "dock"
+	// KindPending says that the waiting messages changed other than by a
+	// delivery: one is held for an edit, was edited or was removed. Read the
+	// chat again.
+	KindPending EventKind = "pending"
 	// KindResync says that the stream cannot give what the client missed: the
 	// resume point is too old, of another run, or not known to this server.
 	// Read the transcript again. ID is the newest event the server knows of in
@@ -92,6 +104,12 @@ const (
 
 // Event is one thing that happened in a chat.
 type Event struct {
+	// To is where a turn of a connector chat answers; every event of the turn
+	// carries it.
+	To *Destination `json:"to,omitempty"`
+	// Outcome is how a turn of a connector chat ended (turn_end only): the
+	// status of the chat already belongs to the next turn when one started.
+	Outcome string `json:",omitempty"`
 	// ID names the event inside its run ("<run>.<n>", n from 1). The turn's
 	// owner sets it before the event reaches the bus, so every frontend sends
 	// the same id. Events that do not come from the turn have none.

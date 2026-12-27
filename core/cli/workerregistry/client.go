@@ -51,6 +51,9 @@ type RegistrationClient struct {
 	credLoaded  bool
 	nodeToken   string
 	workerToken string
+	// workerTokenHeld is set while the frontend holds the data plane token
+	// back, which it does for a node that waits for approval.
+	workerTokenHeld bool
 }
 
 // CredentialStore keeps the own credential of a node.
@@ -89,10 +92,64 @@ func (c *RegistrationClient) WorkerToken() string {
 	return c.workerToken
 }
 
+// WorkerTokenHeld reports that the last registration was told that the
+// frontend holds the data plane token until the node is approved.
+func (c *RegistrationClient) WorkerTokenHeld() bool {
+	c.credMu.Lock()
+	defer c.credMu.Unlock()
+	return c.workerTokenHeld
+}
+
+// WorkerTokenWait sets how often AwaitWorkerToken registers again. The zero
+// value registers after 2 seconds, then doubles the wait up to 15 seconds.
+type WorkerTokenWait struct {
+	First time.Duration
+	Max   time.Duration
+}
+
+// AwaitWorkerToken returns the token of the data plane of the worker: the one
+// that the frontend gave, else derived, the one that the worker derives from
+// its registration token.
+//
+// While the frontend holds the token, because the node waits for approval, it
+// registers again with register until the frontend gives it, and it returns
+// the error of ctx when the worker is told to stop first. It never returns
+// derived in that case: the frontend said that its token comes, and the
+// frontends will present that one. The caller must start no server, and no
+// backend, before it returns.
+func (c *RegistrationClient) AwaitWorkerToken(ctx context.Context, register RegisterFunc, derived string, wait WorkerTokenWait) (string, error) {
+	backoff := cmp.Or(wait.First, 2*time.Second)
+	limit := cmp.Or(wait.Max, 15*time.Second)
+	said := false
+	for {
+		if !c.WorkerTokenHeld() {
+			return cmp.Or(c.WorkerToken(), derived), nil
+		}
+		if !said {
+			said = true
+			xlog.Info("This node waits for approval: an admin approves it on the Nodes page of the frontend. The worker starts when it is approved")
+		}
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff = min(backoff*2, limit)
+		if _, err := register(ctx); err != nil {
+			xlog.Warn("Registration failed while the node waits for approval, retrying", "next_retry", backoff, "error", err)
+		}
+	}
+}
+
 func (c *RegistrationClient) adopt(res *RegisterResponse) {
 	c.credMu.Lock()
 	defer c.credMu.Unlock()
-	if res.WorkerToken != "" {
+	// The value of a held answer is not the token: a frontend sends it for
+	// workers that do not know worker_token_held.
+	c.workerTokenHeld = res.WorkerTokenHeld
+	if res.WorkerTokenHeld {
+		c.workerToken = ""
+	} else if res.WorkerToken != "" {
 		c.workerToken = res.WorkerToken
 	}
 	if res.NodeToken == "" {
@@ -173,6 +230,10 @@ type RegisterResponse struct {
 	// WorkerToken is the bearer token between the frontends and this worker for
 	// the data plane. Empty when the deployment has none.
 	WorkerToken string `json:"worker_token,omitempty"`
+	// WorkerTokenHeld says that WorkerToken is not the token: the node waits
+	// for approval, and the frontend gives the token to a registration after
+	// it. See RegistrationClient.AwaitWorkerToken.
+	WorkerTokenHeld bool `json:"worker_token_held,omitempty"`
 	// TunnelToken is the own credential of the node for the tunnel. It is sent
 	// once, and only to a registration that asks for the tunnel.
 	TunnelToken string `json:"tunnel_token,omitempty"`
@@ -492,6 +553,35 @@ func (c *RegistrationClient) GracefulShutdown(nodeID string, opts ShutdownOption
 // drainForShutdown drains the node and says that the worker shuts down.
 func (c *RegistrationClient) drainForShutdown(ctx context.Context, nodeID string, loadsEnded bool) error {
 	return c.postDrain(ctx, nodeID, map[string]bool{"shutdown": true, "loads_ended": loadsEnded})
+}
+
+// StagedModels asks the frontend about the models staged to this node
+// (POST /api/node/{id}/staged-models). An error means no answer, and the
+// storage reclaim of the node then deletes nothing.
+func (c *RegistrationClient) StagedModels(ctx context.Context, nodeID string, q workerctl.StagedModelsQuery) (*workerctl.StagedModelsAnswer, error) {
+	body, err := json.Marshal(q)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL()+"/api/node/"+nodeID+"/staged-models", bytes.NewReader(body))
+	if err != nil {
+		return nil, fmt.Errorf("creating staged models query: %w", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	c.setAuth(req)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, fmt.Errorf("staged models query refused with status %d", resp.StatusCode)
+	}
+	var out workerctl.StagedModelsAnswer
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 16<<20)).Decode(&out); err != nil {
+		return nil, fmt.Errorf("reading the staged models answer: %w", err)
+	}
+	return &out, nil
 }
 
 // SplitSync sends the split report of a node and returns the model-split

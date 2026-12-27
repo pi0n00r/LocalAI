@@ -58,16 +58,15 @@
     "settings": "Configuración",
     "api": "API",
     "middleware": "Middleware",
-    "activity": "Actividad",
     "overview": "Resumen",
     "thisMachine": "Esta máquina",
     "failover": "Failover",
     "p2p": "Compartir",
     "addons": "Complementos",
-    "voiceLibrary": "Voice Library",
+    "voiceLibrary": "Biblioteca de voz",
     "logs": "Logs",
     "trafficModels": "Models",
-    "gpuHost": "GPU and host",
+    "gpuHost": "GPU y host",
     "prometheus": "Prometheus",
     "chats": "Chats",
     "files": "Archivos",
@@ -77,7 +76,8 @@
     "pages": "Páginas",
     "allChats": "Todos los chats",
     "inbox": "Notificaciones",
-    "apiKeys": "Claves de API"
+    "apiKeys": "Claves de API",
+    "changes": "Cambios"
   },
   "footer": {
     "github": "GitHub",
@@ -88,8 +88,8 @@
   "console": {
     "automation": "Automatización",
     "training": "Entrenamiento",
-    "expandNavigation": "Expand {{section}} navigation",
-    "collapseNavigation": "Collapse {{section}} navigation"
+    "expandNavigation": "Expandir la navegación de {{section}}",
+    "collapseNavigation": "Contraer la navegación de {{section}}"
   },
   "hub": {
     "status": "Estado",
@@ -113,8 +113,7 @@
       "addons": "Instala complementos y abre las apps que ofrecen.",
       "triggers": "Inicia un chat por sí solo, con una programación o cuando llega un archivo."
     },
-    "operateSupporting": "Qué se ejecuta en este servidor, cómo se usa y cómo está configurado.",
-    "updates": "Actualizaciones"
+    "operateSupporting": "Qué se ejecuta en este servidor, cómo se usa y cómo está configurado."
   },
   "pinnedPages": "Páginas fijadas",
   "new": "Nuevo",
@@ -126,6 +125,8 @@
   "automatedRunning": "Chats automáticos en curso: {{count}}",
   "inboxUnread_one": "Notificaciones, {{count}} sin leer",
   "inboxUnread_other": "Notificaciones, {{count}} sin leer",
+  "inboxWaiting_one": "{{count}} cambio espera tu confirmación",
+  "inboxWaiting_other": "{{count}} cambios esperan tu confirmación",
   "inboxArrived": "Nueva notificación: {{title}}",
   "inboxArrivedMany_one": "{{count}} notificación nueva",
   "inboxArrivedMany_other": "{{count}} notificaciones nuevas",
@@ -150,10 +151,9 @@
       "crumbs": "Ruta de navegación"
     },
     "groups": {
-      "machine": "Esta máquina",
       "cluster": "Clúster",
-      "runtime": "Modelos y ejecución",
-      "access": "Acceso"
+      "access": "Acceso",
+      "server": "Servidor"
     },
     "palette": {
       "label": "Buscar en Administración",

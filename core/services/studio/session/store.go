@@ -74,6 +74,9 @@ type ChatRecord struct {
 	// chat that started a sub-agent run. Neither changes after CreateChat.
 	Kind     string
 	ParentID string
+	// ParentTurn is the turn of the parent that started the sub-agent run; 0
+	// when it is not known. It does not change after CreateChat either.
+	ParentTurn int `json:",omitempty"`
 	// Model is the model the chat talks to. It does not change after CreateChat.
 	Model string
 	// Status is the last turn outcome ("", "done", "stopped", "failed",
@@ -145,6 +148,9 @@ type ChatRecord struct {
 	// parent may use then, so the list survives a restart and works on
 	// every frontend. It is empty for any other chat.
 	AllowedTools []string
+	// SetBy says who set up a sub-agent of a messaging chat. It is set by
+	// CreateChat, does not change, and is nil for any other chat.
+	SetBy *SetBy
 	// Settings are the per-chat model settings. SetChatMeta sets them;
 	// UpdateChat leaves them alone, like the switches above.
 	Settings ChatSettings
@@ -299,11 +305,18 @@ type Entry struct {
 	// the person asked for with a slash command. The interface shows it as a
 	// chip; the instructions it gave the model are not stored.
 	Invoked *Invocation `json:",omitempty"`
+	// WebOnly marks the lines of a turn of a messaging chat that answers on
+	// the web page alone (see Destination.WebOnly). The messaging app never
+	// gets their text, and a turn that does that work again, such as a
+	// resume, stays on the web page too.
+	WebOnly bool `json:",omitempty"`
 	// Sender says who wrote a user message that a messaging connection
 	// delivered. It is nil for every other line and for lines stored before
 	// it existed. It is for display: the model never reads it.
 	Sender *Sender `json:",omitempty"`
-	At     time.Time
+	// Addon is set on a RoleAddon entry.
+	Addon *AddonMessage `json:",omitempty"`
+	At    time.Time
 }
 
 // Sender is the person behind a user message that came from a messaging
@@ -317,6 +330,42 @@ type Sender struct {
 	Username string `json:"username,omitempty"`
 	// Standing is one of the Standing* constants.
 	Standing string `json:"standing,omitempty"`
+	// To is where the answer to the message goes. It stays with a message that
+	// waits, so that no turn carries messages of two destinations. It is not
+	// part of the transcript (see Shown).
+	To *Destination `json:"to,omitempty"`
+}
+
+// Destination is where a turn's answer goes: a place in a messaging app, or
+// the web page alone.
+type Destination struct {
+	// WebOnly says that nothing of the turn goes to the messaging app, neither
+	// the answer nor a preview or a file of it: the turn does work that the
+	// owner typed at the web UI. Chat and Thread are then empty.
+	WebOnly bool   `json:"web_only,omitempty"`
+	Chat    string `json:"chat"`
+	Thread  string `json:"thread,omitempty"`
+	Direct  bool   `json:"direct,omitempty"`
+	// Sender is who asked, for the language of the host's sentences.
+	Sender string `json:"sender,omitempty"`
+}
+
+// SamePlace reports whether a and b are the same chat and thread.
+func (d Destination) SamePlace(o Destination) bool {
+	return d.WebOnly == o.WebOnly && d.Chat == o.Chat && d.Thread == o.Thread
+}
+
+// IsWebOnly reports whether d keeps a turn on the web page. A nil d does not.
+func (d *Destination) IsWebOnly() bool { return d != nil && d.WebOnly }
+
+// Shown is the sender as a transcript keeps it.
+func (s *Sender) Shown() *Sender {
+	if s == nil || s.To == nil {
+		return s
+	}
+	out := *s
+	out.To = nil
+	return &out
 }
 
 // How the host saw the sender of a connector message. The values are stable:
@@ -342,6 +391,19 @@ type LoopMark struct {
 	Run int    `json:"run"`
 	// SelfPaced is true when the model decides when the loop runs again.
 	SelfPaced bool `json:"self_paced,omitempty"`
+	// Wait is set on the message that ends a wait. A line stored before it
+	// existed has none. It is for display: the model never reads it.
+	Wait *WaitMark `json:"wait,omitempty"`
+}
+
+// WaitMark says how the wait ended that sent a user message.
+type WaitMark struct {
+	// End is how it ended: one of the End constants of package loops.
+	End string `json:"end"`
+	// Checks is how many checks the wait made.
+	Checks int `json:"checks"`
+	// Reason is the line the model gave for the wait.
+	Reason string `json:"reason,omitempty"`
 }
 
 // Invocation is the command a user message carried.
@@ -432,6 +494,9 @@ const (
 	HostNoteHoldCancelled = "hold_cancelled"
 	HostNoteHoldExpired   = "hold_expired"
 	HostNoteHoldFailed    = "hold_failed"
+	// HostNoteHandover is the end of a handover job, written in the chat that
+	// started it.
+	HostNoteHandover = "handover"
 )
 
 // MaxReasoningBytes is the size limit of a stored reasoning entry, including

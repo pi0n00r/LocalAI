@@ -51,6 +51,12 @@ func withApply(f fieldSpec, apply func(o *ApplicationConfig, s *RuntimeSettings)
 	return f
 }
 
+// withEnvSet replaces the test that says whether env or a flag set the field.
+func withEnvSet(f fieldSpec, envSet func(cur, base *ApplicationConfig) bool) fieldSpec {
+	f.envSet = envSet
+	return f
+}
+
 func restartRequired() fieldOpt { return func(f *fieldSpec) { f.requiresRestart = true } }
 func fromFileAlways() fieldOpt  { return func(f *fieldSpec) { f.fileAuthoritative = true } }
 
@@ -460,6 +466,14 @@ var runtimeSettingsFields = []fieldSpec{
 		func(s *RuntimeSettings) **bool { return &s.PromptCacheDisk },
 		func(o *ApplicationConfig) bool { return !o.PromptCache.DiskDisabled },
 		func(o *ApplicationConfig, v bool) { o.PromptCache.DiskDisabled = !v }),
+	field("prompt_cache_disk_reclaim",
+		func(s *RuntimeSettings) **bool { return &s.PromptCacheDiskReclaim },
+		func(o *ApplicationConfig) bool { return !o.PromptCache.ReclaimDisabled },
+		func(o *ApplicationConfig, v bool) { o.PromptCache.ReclaimDisabled = !v }),
+	field("prompt_cache_disk_reclaim_dry_run",
+		func(s *RuntimeSettings) **bool { return &s.PromptCacheDiskReclaimDryRun },
+		func(o *ApplicationConfig) bool { return o.PromptCache.ReclaimDryRun },
+		func(o *ApplicationConfig, v bool) { o.PromptCache.ReclaimDryRun = v }),
 	withApply(field("prompt_cache_disk_max_size_mib",
 		func(s *RuntimeSettings) **int { return &s.PromptCacheDiskMaxSizeMiB },
 		func(o *ApplicationConfig) int { return o.PromptCache.MaxSizeMiB },
@@ -597,6 +611,11 @@ var runtimeSettingsFields = []fieldSpec{
 		func(o *ApplicationConfig) string { return o.Collections.EmbeddingModel },
 		func(o *ApplicationConfig, v string) { o.Collections.EmbeddingModel = v },
 		restartRequired()),
+	field("collections_reranker_model",
+		func(s *RuntimeSettings) **string { return &s.CollectionsRerankerModel },
+		func(o *ApplicationConfig) string { return o.Collections.RerankerModel },
+		func(o *ApplicationConfig, v string) { o.Collections.RerankerModel = v },
+		restartRequired()),
 	field("collections_max_chunking_size",
 		func(s *RuntimeSettings) **int { return &s.CollectionsMaxChunkingSize },
 		func(o *ApplicationConfig) int { return o.Collections.MaxChunkingSize },
@@ -633,6 +652,25 @@ var runtimeSettingsFields = []fieldSpec{
 		func(o *ApplicationConfig) bool { return !o.Distributed.DiskHeadroomDisabled },
 		func(o *ApplicationConfig, v bool) { o.Distributed.DiskHeadroomDisabled = !v }),
 
+	// Inference placement. Read per load by the fused router: no restart.
+	// The value shown is the effective one, which depends on --distributed.
+	// Only a value that was chosen counts as set by env or flag: otherwise
+	// every distributed frontend would differ from the baseline and write
+	// its default into the cluster settings.
+	withApply(withEnvSet(field("local_inference",
+		func(s *RuntimeSettings) **string { return &s.LocalInference },
+		func(o *ApplicationConfig) string { return o.EffectiveLocalInference() },
+		func(o *ApplicationConfig, v string) { o.LocalInference = v }),
+		func(cur, base *ApplicationConfig) bool { return cur.LocalInference != base.LocalInference }),
+		func(o *ApplicationConfig, s *RuntimeSettings) bool {
+			if err := ValidateLocalInference(*s.LocalInference); err != nil {
+				xlog.Warn("invalid local_inference in runtime settings", "error", err)
+				return false
+			}
+			o.LocalInference = strings.ToLower(strings.TrimSpace(*s.LocalInference))
+			return true
+		}),
+
 	// MCP connectors: private network addresses are refused unless this is on.
 	// Read at each connection, so no restart.
 	field("mcp_connectors_allow_private",
@@ -661,6 +699,19 @@ var runtimeSettingsFields = []fieldSpec{
 		func(s *RuntimeSettings) **bool { return &s.ChatsLocalAIAdmin },
 		func(o *ApplicationConfig) bool { return !o.DisableChatsLocalAIAdmin },
 		func(o *ApplicationConfig, v bool) { o.DisableChatsLocalAIAdmin = !v }),
+	withApply(field("chats_tool_budget_percent",
+		func(s *RuntimeSettings) **int { return &s.ChatsToolBudgetPercent },
+		(*ApplicationConfig).EffectiveChatsToolBudgetPercent,
+		(*ApplicationConfig).setChatsToolBudgetPercent),
+		func(o *ApplicationConfig, s *RuntimeSettings) bool {
+			v := *s.ChatsToolBudgetPercent
+			if !ValidToolBudgetPercent(v) {
+				xlog.Warn("invalid chats_tool_budget_percent in runtime settings", "value", v)
+				return false
+			}
+			o.setChatsToolBudgetPercent(v)
+			return true
+		}),
 	// Load the large LocalAI tool groups on demand: read at each turn, so no
 	// restart. Empty is auto.
 	withApply(field("chats_tool_search",
@@ -779,6 +830,18 @@ var runtimeSettingsFields = []fieldSpec{
 			o.ChatsIndexMaxTextBytes = *s.ChatsIndexMaxTextBytes
 			return true
 		}),
+	withApply(field("blob_cache_size_mib",
+		func(s *RuntimeSettings) **int { return &s.BlobCacheSizeMiB },
+		func(o *ApplicationConfig) int { return o.BlobCacheSizeMiB },
+		func(o *ApplicationConfig, v int) { o.BlobCacheSizeMiB = v }),
+		func(o *ApplicationConfig, s *RuntimeSettings) bool {
+			if v := *s.BlobCacheSizeMiB; v < -1 {
+				xlog.Warn("invalid blob_cache_size_mib in runtime settings", "value", v)
+				return false
+			}
+			o.BlobCacheSizeMiB = *s.BlobCacheSizeMiB
+			return true
+		}),
 	withApply(field("chats_extract_max_bytes",
 		func(s *RuntimeSettings) **int64 { return &s.ChatsExtractMaxBytes },
 		func(o *ApplicationConfig) int64 { return o.EffectiveChatsExtractMaxBytes() },
@@ -883,6 +946,10 @@ var runtimeSettingsFields = []fieldSpec{
 		func(s *RuntimeSettings) **bool { return &s.ClientJobsAllowAllTools },
 		func(o *ApplicationConfig) bool { return o.ClientJobsAllowAllTools },
 		func(o *ApplicationConfig, v bool) { o.ClientJobsAllowAllTools = v }),
+	field("chat_trace_capture",
+		func(s *RuntimeSettings) **bool { return &s.ChatTraceCapture },
+		func(o *ApplicationConfig) bool { return o.ChatTraceCapture },
+		func(o *ApplicationConfig, v bool) { o.ChatTraceCapture = v }),
 	withApply(field("chats_egress_ports",
 		func(s *RuntimeSettings) **string { return &s.ChatsEgressPorts },
 		func(o *ApplicationConfig) string { return o.ChatsEgressPorts },
@@ -936,6 +1003,31 @@ var runtimeSettingsFields = []fieldSpec{
 				return false
 			}
 			o.setChatsEgressAuditDays(*s.ChatsEgressAuditDays)
+			return true
+		}),
+
+	withApply(field("worker_history_retention_days",
+		func(s *RuntimeSettings) **int { return &s.WorkerHistoryRetentionDays },
+		func(o *ApplicationConfig) int { v, _ := o.EffectiveWorkerHistoryRetention(); return v },
+		func(o *ApplicationConfig, v int) { o.setWorkerHistoryRetentionDays(v) }),
+		func(o *ApplicationConfig, s *RuntimeSettings) bool {
+			if v := *s.WorkerHistoryRetentionDays; v < 1 || v > MaxWorkerHistoryDays {
+				xlog.Warn("invalid worker_history_retention_days in runtime settings", "value", v)
+				return false
+			}
+			o.setWorkerHistoryRetentionDays(*s.WorkerHistoryRetentionDays)
+			return true
+		}),
+	withApply(field("worker_history_daily_retention_days",
+		func(s *RuntimeSettings) **int { return &s.WorkerHistoryDailyRetentionDays },
+		func(o *ApplicationConfig) int { _, v := o.EffectiveWorkerHistoryRetention(); return v },
+		func(o *ApplicationConfig, v int) { o.setWorkerHistoryDailyRetentionDays(v) }),
+		func(o *ApplicationConfig, s *RuntimeSettings) bool {
+			if v := *s.WorkerHistoryDailyRetentionDays; v < 1 || v > MaxWorkerHistoryDays {
+				xlog.Warn("invalid worker_history_daily_retention_days in runtime settings", "value", v)
+				return false
+			}
+			o.setWorkerHistoryDailyRetentionDays(*s.WorkerHistoryDailyRetentionDays)
 			return true
 		}),
 
@@ -1099,6 +1191,74 @@ var runtimeSettingsFields = []fieldSpec{
 		func(o *ApplicationConfig, v int) {
 			o.chatsLimitsMu.Lock()
 			o.ChatsTriggerMaxDailyCap = v
+			o.chatsLimitsMu.Unlock()
+		}),
+
+	// The agent runs of add-ons: read at each start, so no restart.
+	loopIntField("chats_addon_runs_per_hour", MaxChatsAddonRunsPerHour,
+		func(s *RuntimeSettings) **int { return &s.ChatsAddonRunsPerHour },
+		(*ApplicationConfig).EffectiveChatsAddonRunsPerHour,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsAddonRunsPerHour = v
+			o.chatsLimitsMu.Unlock()
+		}),
+	loopIntField("chats_addon_runs_at_once", MaxChatsAddonRunsAtOnce,
+		func(s *RuntimeSettings) **int { return &s.ChatsAddonRunsAtOnce },
+		(*ApplicationConfig).EffectiveChatsAddonRunsAtOnce,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsAddonRunsAtOnce = v
+			o.chatsLimitsMu.Unlock()
+		}),
+	loopIntField("chats_agent_runs_at_once", MaxChatsAgentRunsAtOnce,
+		func(s *RuntimeSettings) **int { return &s.ChatsAgentRunsAtOnce },
+		(*ApplicationConfig).EffectiveChatsAgentRunsAtOnce,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsAgentRunsAtOnce = v
+			o.chatsLimitsMu.Unlock()
+		}),
+	loopIntField("chats_addon_tool_calls_per_hour", MaxChatsAddonToolCallsPerHour,
+		func(s *RuntimeSettings) **int { return &s.ChatsAddonToolCallsPerHour },
+		(*ApplicationConfig).EffectiveChatsAddonToolCallsPerHour,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsAddonToolCallsPerHour = v
+			o.chatsLimitsMu.Unlock()
+		}),
+	loopIntField("chats_addon_tool_calls_at_once", MaxChatsAddonToolCallsAtOnce,
+		func(s *RuntimeSettings) **int { return &s.ChatsAddonToolCallsAtOnce },
+		(*ApplicationConfig).EffectiveChatsAddonToolCallsAtOnce,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsAddonToolCallsAtOnce = v
+			o.chatsLimitsMu.Unlock()
+		}),
+
+	// The files of connector tools: read at each call, so no restart.
+	loopIntField("chats_mcp_result_max_files", MaxChatsMCPResultMaxFiles,
+		func(s *RuntimeSettings) **int { return &s.ChatsMCPResultMaxFiles },
+		(*ApplicationConfig).EffectiveChatsMCPResultMaxFiles,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsMCPResultMaxFiles = v
+			o.chatsLimitsMu.Unlock()
+		}),
+	loopIntField("chats_mcp_result_max_mb", MaxChatsMCPResultMaxMB,
+		func(s *RuntimeSettings) **int { return &s.ChatsMCPResultMaxMB },
+		(*ApplicationConfig).EffectiveChatsMCPResultMaxMB,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsMCPResultMaxMB = v
+			o.chatsLimitsMu.Unlock()
+		}),
+	loopIntField("chats_mcp_result_total_mb", MaxChatsMCPResultTotalMB,
+		func(s *RuntimeSettings) **int { return &s.ChatsMCPResultTotalMB },
+		(*ApplicationConfig).EffectiveChatsMCPResultTotalMB,
+		func(o *ApplicationConfig, v int) {
+			o.chatsLimitsMu.Lock()
+			o.ChatsMCPResultTotalMB = v
 			o.chatsLimitsMu.Unlock()
 		}),
 

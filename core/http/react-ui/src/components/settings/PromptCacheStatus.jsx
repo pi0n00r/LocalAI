@@ -1,20 +1,43 @@
 /* eslint-disable no-unused-vars -- components used only inside JSX look unused to this config, which has no eslint-plugin-react */
 import { useState } from 'react'
-import { promptCacheApi } from '../../utils/api'
+import { promptCacheApi, settingsApi } from '../../utils/api'
 import { formatBytes } from '../../utils/format'
-import { promptCacheMessage, promptCacheOffLabel, promptCacheOffMessage, promptCacheState, promptCacheTotal } from '../../utils/promptCache'
+import {
+  formatBytesUp,
+  promptCacheBannerTitle,
+  promptCacheMessage,
+  promptCacheNeedsSpace,
+  promptCacheNumbers,
+  promptCacheOffLabel,
+  promptCacheOffMessage,
+  reclaimCauseLine,
+  promptCacheState,
+  promptCacheTotal,
+  RECLAIM_SETTING_KEY,
+  RECLAIM_SETTINGS_LINK,
+  reclaimSwitchesLine,
+} from '../../utils/promptCache'
 import { Button, Callout, StatusChip, useLoad } from '../ui'
 import ConfirmDialog from '../ConfirmDialog'
 import Icon from '../Icon'
+import { useReclaimFlow } from './ReclaimFlow'
 
 // The disk prompt cache of each node: size, free disk, effective cap and
 // state, with the Clear button. Admin only (GET /api/prompt-cache). In
 // distributed mode each worker is a node, with a total line; a worker that did
 // not answer shows why.
+//
+// A node whose cache is paused or off for lack of disk space gets a banner that
+// stays until the disk recovers. It leads with how much to free, says why
+// LocalAI did not free it, gives the numbers and, where the server can
+// do it (can_reclaim), a "Free space now" button: a dry run first, then a
+// confirmation that lists what would be deleted, then the real run.
 export default function PromptCacheStatus({ addToast }) {
   const load = useLoad(() => promptCacheApi.status(), [])
   const [confirm, setConfirm] = useState(false)
   const [clearing, setClearing] = useState(false)
+  const flow = useReclaimFlow({ notify: addToast, onDone: () => load.retry() })
+  const [turningOn, setTurningOn] = useState(false)
 
   if (load.status !== 'ready') return null
   const data = load.data || {}
@@ -33,6 +56,21 @@ export default function PromptCacheStatus({ addToast }) {
     } finally {
       setClearing(false)
       setConfirm(false)
+    }
+  }
+
+  // The switch of the automatic reclaim, from the banner: the one setting an
+  // action may save, so the person does not leave the page.
+  const turnOn = async () => {
+    setTurningOn(true)
+    try {
+      await settingsApi.save({ [RECLAIM_SETTING_KEY]: true })
+      addToast?.('Automatic reclaim is on.', 'success')
+      load.retry()
+    } catch (err) {
+      addToast?.(err.message, 'error')
+    } finally {
+      setTurningOn(false)
     }
   }
 
@@ -74,6 +112,9 @@ export default function PromptCacheStatus({ addToast }) {
                 {st.effective_cap_bytes > 0 && <>The cache may grow to {formatBytes(st.effective_cap_bytes)}.</>}
                 {st.shares_models_disk && <> It shares the disk with the models, so it never takes the room a download needs.</>}
               </p>
+              {!off && promptCacheNeedsSpace(st) && (
+                <SpaceBanner node={n} st={st} several={several} reclaim={data.reclaim} flow={flow} turningOn={turningOn} onTurnOn={turnOn} />
+              )}
               {msg && <Callout tone={!off && st.state === 'disabled_disk_full' ? 'error' : 'warn'} testId="prompt-cache-message">{msg}</Callout>}
             </div>
           )
@@ -94,6 +135,49 @@ export default function PromptCacheStatus({ addToast }) {
         onConfirm={clear}
         onCancel={() => setConfirm(false)}
       />
+      {flow.dialog}
     </div>
+  )
+}
+
+// The persistent banner of a node that needs disk space: the numbers, what the
+// last reclaim did, the switches, and the same actions as the inbox item:
+// "Free space now" where the server can run the reclaimer itself (a worker runs
+// its own, so the banner links to its Storage tab), "Turn automatic reclaim on" only
+// while that setting is off, and a link to the settings.
+function SpaceBanner({ node, st, several, reclaim, flow, turningOn, onTurnOn }) {
+  const num = promptCacheNumbers(st)
+  const on = reclaim ? reclaim.on : true
+  const switches = reclaimSwitchesLine(reclaim)
+  return (
+    <Callout tone={st.state === 'disabled_disk_full' ? 'error' : 'warn'} testId="prompt-cache-banner">
+      <strong>{promptCacheBannerTitle(st, several || node.node_id ? node.node : '')}</strong>
+      <p data-testid="prompt-cache-banner-cause">{reclaimCauseLine(st, reclaim)}</p>
+      <ul data-testid="prompt-cache-banner-numbers">
+        <li>Free: {formatBytes(num.free)}{num.total > 0 && <> of {formatBytes(num.total)}</>}</li>
+        <li>Low mark: {formatBytes(num.low)} (critical: {formatBytes(num.critical)}), short by {formatBytesUp(num.short)}</li>
+        {switches && <li data-testid="prompt-cache-banner-switches">{switches}</li>}
+      </ul>
+      <p>
+        Delete files you do not need on that disk. LocalAI never deletes a model you installed, so remove the ones you no longer use.
+        {node.can_reclaim
+          ? ' You can also lower the low mark under Advanced disk cache limits below.'
+          : ' You can also lower the low mark of this node in its Storage tab. The node runs its own reclaimer, and this server cannot start it.'}
+      </p>
+      <div className="st-now__actions">
+        {node.can_reclaim && on && (
+          <Button size="sm" disabled={flow.planning} onClick={flow.start} data-testid="prompt-cache-free-space">
+            {flow.planning ? 'Checking' : 'Free space now'}
+          </Button>
+        )}
+        {!node.can_reclaim && node.node_id && (
+          <Button size="sm" to={`/app/nodes/${encodeURIComponent(node.node_id)}?tab=storage#node-prompt-cache`} data-testid="prompt-cache-open-node">Open the Storage tab</Button>
+        )}
+        {!on && (
+          <Button size="sm" disabled={turningOn} onClick={onTurnOn} data-testid="prompt-cache-reclaim-on">Turn automatic reclaim on</Button>
+        )}
+        <Button size="sm" variant="ghost" to={RECLAIM_SETTINGS_LINK} data-testid="prompt-cache-edit-settings">Edit reclaim settings</Button>
+      </div>
+    </Callout>
   )
 }

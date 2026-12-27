@@ -5,7 +5,7 @@ import {
   readEntry, readCombined, writeCombined, placementRequest, placementModes, choiceFromPlacement, patternOf,
   validateOverride, ownedOptionNames, rawOptions, replaceRawOptions, validateRawOption,
   rawOptionFor, applyPreset, applyParsed, describeChanges, undoChanges, diffPaths, unflatten,
-  optionNames, hasCapability, readProfile, withProfile, resolveProfile, CUSTOM_PROFILE, CONCURRENCY_SET, PLACEMENT_SET, PATCHES_SET, PATCHES_GROUP,
+  optionNames, hasCapability, readProfile, withProfile, resolveProfile, CUSTOM_PROFILE, CONCURRENCY_SET, PLACEMENT_SET, PATCHES_GROUP,
   namedChoice,
 } from '../../src/utils/engineSettings.js'
 import { ALL_LAYERS, isAllLayers } from '../../src/utils/placement.js'
@@ -70,7 +70,7 @@ test('engine settings: blocks follow the schema groups; composite settings are l
   // The speculative group is the Drafting section, drawn open.
   assert.equal(blocks.find(g => g.id === 'speculative').drafting, true)
   const advanced = blocks.find(g => g.id === 'engine_advanced').items.map(i => i.id)
-  for (const id of ['options.context_shift', 'options.kv_unified', 'options.cont_batching', 'options.backend_sampling_min_slots']) assert.ok(advanced.includes(id), id)
+  for (const id of ['options.context_shift', 'options.kv_unified', 'options.cont_batching', 'options.backend_sampling_min_slots', 'options.backend_sampling_greedy_max_slots']) assert.ok(advanced.includes(id), id)
   const block = (id) => blocks.find(g => g.id === id)
   assert.equal(block('placement').placement, true)
   assert.deepEqual(block('serving').items.map(i => i.id), [
@@ -95,11 +95,13 @@ test('engine settings: blocks follow the schema groups; composite settings are l
 
 test('engine settings: the patch switches carry their variable and hardware, in a group of their own', () => {
   const patches = groupItems(schema).find(g => g.id === 'localai_patches')
-  assert.deepEqual(patches.items.map(i => i.id), ['options.localai_mmq_stream_k_order', 'options.localai_fa_ncols2', 'options.localai_pdl_stage', 'options.localai_mmq_few_start', 'options.localai_moe_group_small', 'options.localai_drop_page_cache', 'options.localai_fast_sample', 'options.localai_graph_arenas', 'options.localai_split_gate', 'options.localai_small_k_inclusive', 'options.localai_rdna35_q6k_mmq', 'options.localai_rdna35_fa_wmma_nogqa', 'options.localai_metal_moe_fewrow', 'options.localai_metal_fa_gqa', 'options.localai_moe_stream', 'options.localai_moe_prefetch'])
+  assert.deepEqual(patches.items.map(i => i.id), ['options.localai_mmq_stream_k_order', 'options.localai_fa_ncols2', 'options.localai_pdl_stage', 'options.localai_mmq_few_start', 'options.localai_moe_group_small', 'options.localai_drop_page_cache', 'options.localai_fast_sample', 'options.localai_graph_arenas', 'options.localai_split_gate', 'options.localai_small_k_inclusive', 'options.localai_mmvq_geom', 'options.localai_li_small_tile', 'options.localai_hc_norm', 'options.localai_rdna35_q6k_mmq', 'options.localai_rdna35_fa_wmma_nogqa', 'options.localai_metal_moe_fewrow', 'options.localai_metal_fa_gqa', 'options.localai_moe_stream', 'options.localai_moe_prefetch', 'options.localai_moe_cache_preload', 'options.localai_prompt_sweep', 'options.localai_mmq_fused_iq', 'options.localai_fa_q4_0_rows', 'options.localai_ngram_auto', 'options.localai_mtp_lookup', 'options.localai_mmq_group', 'options.localai_gdn_mma', 'options.localai_ssm_conv_prefill', 'options.localai_direct_pack', 'options.localai_expert_pf', 'options.localai_moe_groups', 'options.localai_int8_dense', 'options.localai_glue', 'options.localai_gdn_ninfer', 'options.localai_gdn_heads', 'options.localai_qkv_conv', 'options.localai_gdn_close_split', 'options.localai_prefill_fusion', 'options.localai_ext_hc_pre', 'options.localai_ext_hc_gate_mma', 'options.localai_ext_hc_gate_tile', 'options.localai_ext_moe_fp4', 'options.localai_ext_hc_post', 'options.localai_ext_ffn_post', 'options.localai_int8_dense_wide', 'options.localai_int8_dense_band', 'options.localai_ext_rows16', 'options.localai_nvfp4_mmvq_geom', 'options.localai_ext_moe_few', 'options.localai_ext_hc_few', 'options.localai_ext_gdn', 'options.localai_ext_hc_link', 'options.localai_q1_mmvq', 'options.localai_ext_hc_few_pair', 'options.localai_ext_qsa_pick', 'options.localai_ext_qsa_score', 'options.localai_ext_qsa_kv_max', 'options.localai_ext_q8_few', 'options.localai_ext_hc_few_tr', 'options.localai_mxfp4_gb10', 'options.localai_result_batch', 'options.localai_yield_park', 'options.localai_kpool_reuse', 'options.localai_kv_pad', 'options.localai_softcap_relu_sqr', 'options.localai_mmq_few_dense', 'options.localai_mmq_few_short', 'options.localai_mtp_wide', 'options.localai_mtp_one_stream', 'options.localai_mtp_vocab_paired', 'options.localai_mtp_len_tune', 'options.localai_prompt_chunk', 'options.localai_prompt_chunk_slots', 'options.localai_gpu_sample_temp'])
   // Every switch is a bool of the LocalAI backend with its variable and hardware.
   for (const i of patches.items) {
     assert.equal(i.type, 'bool', i.id)
     assert.equal(i.localAIOnly, true, i.id)
+    assert.equal(typeof i.changesOutput, 'boolean', i.id)
+    assert.equal(i.changesOutput, i.quality !== '', i.id)
     assert.match(i.env, /^LLAMA_LOCALAI_[A-Z0-9_]+$/, i.id)
     assert.ok(i.hardware, i.id)
     assert.ok(i.doc, i.id)
@@ -114,13 +116,71 @@ test('engine settings: the patch switches carry their variable and hardware, in 
     'options.localai_fast_sample': 'Every backend',
     'options.localai_graph_arenas': 'Every backend',
     'options.localai_split_gate': 'NVIDIA CUDA and AMD ROCm (not RDNA)',
-    'options.localai_small_k_inclusive': 'NVIDIA CUDA and AMD ROCm (not RDNA)',
+    'options.localai_small_k_inclusive': 'NVIDIA CUDA and AMD ROCm (not RDNA); Automatic: Jetson Thor only',
+    'options.localai_mmvq_geom': 'NVIDIA CUDA; Automatic: Jetson Thor only',
+    'options.localai_li_small_tile': 'NVIDIA CUDA and AMD ROCm; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_hc_norm': 'NVIDIA CUDA and AMD ROCm, RDNA3.5; Automatic: NVIDIA with shared memory, 11.0 or newer, and RDNA3.5',
     'options.localai_rdna35_q6k_mmq': 'AMD ROCm, RDNA3.5',
     'options.localai_rdna35_fa_wmma_nogqa': 'AMD ROCm, RDNA3.5',
     'options.localai_metal_moe_fewrow': 'Apple Metal',
     'options.localai_metal_fa_gqa': 'Apple Metal',
     'options.localai_moe_stream': 'Any GPU, for mixture-of-experts models that run partly from disk',
     'options.localai_moe_prefetch': 'Any GPU, for mixture-of-experts models that run partly from disk',
+    'options.localai_moe_cache_preload': 'Any GPU, for mixture-of-experts models with a MoE cache',
+    'options.localai_prompt_sweep': 'Any GPU, for DeepSeek V4.1 models with a MoE cache',
+    'options.localai_mmq_fused_iq': 'NVIDIA CUDA, Turing and newer',
+    'options.localai_fa_q4_0_rows': 'NVIDIA CUDA',
+    'options.localai_ngram_auto': 'Every backend, for models with no draft model and no MTP',
+    'options.localai_mtp_lookup': 'Every backend with native MTP',
+    'options.localai_mmq_group': 'NVIDIA CUDA',
+    'options.localai_gdn_mma': 'NVIDIA CUDA',
+    'options.localai_ssm_conv_prefill': 'NVIDIA CUDA, SM80, SM120, SM121 and integrated SM110, or AMD ROCm gfx1151',
+    'options.localai_direct_pack': 'One visible CUDA device, GB10 or discrete SM120 with 170 or 188 SMs',
+    'options.localai_expert_pf': 'NVIDIA CUDA',
+    'options.localai_moe_groups': 'NVIDIA CUDA',
+    'options.localai_int8_dense': 'NVIDIA CUDA',
+    'options.localai_glue': 'NVIDIA CUDA',
+    'options.localai_gdn_ninfer': 'NVIDIA CUDA',
+    'options.localai_gdn_heads': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_qkv_conv': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_gdn_close_split': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_prefill_fusion': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_ext_hc_pre': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_ext_hc_gate_mma': 'NVIDIA CUDA',
+    'options.localai_ext_hc_gate_tile': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_ext_moe_fp4': 'NVIDIA CUDA',
+    'options.localai_ext_hc_post': 'NVIDIA CUDA',
+    'options.localai_ext_ffn_post': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_int8_dense_wide': 'NVIDIA CUDA',
+    'options.localai_int8_dense_band': 'NVIDIA CUDA',
+    'options.localai_ext_rows16': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_prompt_chunk': 'GPU',
+    'options.localai_prompt_chunk_slots': 'GPU',
+    'options.localai_nvfp4_mmvq_geom': 'NVIDIA CUDA',
+    'options.localai_ext_moe_few': 'NVIDIA CUDA',
+    'options.localai_ext_hc_few': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_ext_gdn': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_ext_hc_link': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_q1_mmvq': 'NVIDIA CUDA',
+    'options.localai_ext_hc_few_pair': 'NVIDIA GB10',
+    'options.localai_ext_qsa_pick': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_ext_qsa_score': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_ext_qsa_kv_max': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_ext_q8_few': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_ext_hc_few_tr': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer',
+    'options.localai_mxfp4_gb10': 'NVIDIA GB10',
+    'options.localai_result_batch': 'Every backend',
+    'options.localai_yield_park': 'GPU that shares memory with the CPU',
+    'options.localai_gpu_sample_temp': 'GPU that shares memory with the CPU',
+    'options.localai_kpool_reuse': 'Every backend',
+    'options.localai_kv_pad': 'Every backend',
+    'options.localai_mtp_wide': 'Every backend with native MTP',
+    'options.localai_mtp_one_stream': 'DGX Spark (GB10), a model with its MTP head inside the file',
+    'options.localai_mtp_vocab_paired': 'DGX Spark (GB10) and Jetson Thor, a model with its MTP head inside the file',
+    'options.localai_mtp_len_tune': 'NVIDIA GPU with its own memory, a model with its MTP head inside the file',
+    'options.localai_softcap_relu_sqr': 'NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer',
+    'options.localai_mmq_few_dense': 'NVIDIA Thor',
+    'options.localai_mmq_few_short': 'NVIDIA GB10 and Thor',
   })
   const fewrow = byId['options.localai_metal_moe_fewrow']
   assert.equal(fewrow.type, 'bool')
@@ -148,6 +208,52 @@ test('engine settings: the MoE group switch is Auto when unset, and On or Off wr
   assert.equal(byId['options.localai_fa_ncols2'].default, 'auto')
   assert.equal(byId['options.localai_split_gate'].default, 'auto')
   assert.equal(byId['options.localai_small_k_inclusive'].default, 'auto')
+  assert.equal(byId['options.localai_mmvq_geom'].default, 'auto')
+  assert.equal(byId['options.localai_li_small_tile'].default, 'auto')
+  assert.equal(byId['options.localai_hc_norm'].default, 'auto')
+  assert.equal(byId['options.localai_mtp_lookup'].default, 'on')
+  assert.equal(byId['options.localai_mmq_group'].default, 'auto')
+  assert.equal(byId['options.localai_gdn_mma'].default, 'auto')
+  assert.equal(byId['options.localai_ssm_conv_prefill'].default, 'on')
+  assert.equal(byId['options.localai_direct_pack'].default, 'on')
+  assert.equal(byId['options.localai_expert_pf'].default, 'auto')
+  assert.equal(byId['options.localai_moe_groups'].default, 'auto')
+  assert.equal(byId['options.localai_int8_dense'].default, 'auto')
+  assert.equal(byId['options.localai_glue'].default, 'auto')
+  assert.equal(byId['options.localai_gdn_ninfer'].default, 'auto')
+  assert.equal(byId['options.localai_gdn_heads'].default, 'auto')
+  assert.equal(byId['options.localai_qkv_conv'].default, 'auto')
+  assert.equal(byId['options.localai_gdn_close_split'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_pre'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_gate_mma'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_gate_tile'].default, 'auto')
+  assert.equal(byId['options.localai_ext_moe_fp4'].default, 'off')
+  assert.equal(byId['options.localai_ext_hc_post'].default, 'auto')
+  assert.equal(byId['options.localai_ext_ffn_post'].default, 'auto')
+  assert.equal(byId['options.localai_int8_dense_wide'].default, 'auto')
+  assert.equal(byId['options.localai_int8_dense_band'].default, 'auto')
+  assert.equal(byId['options.localai_ext_rows16'].default, 'auto')
+  assert.equal(byId['options.localai_prompt_chunk'].default, 'auto')
+  assert.equal(byId['options.localai_prompt_chunk_slots'].default, 'auto')
+  assert.equal(byId['options.localai_gpu_sample_temp'].default, 'auto')
+  assert.equal(byId['options.localai_mtp_one_stream'].default, 'auto')
+  assert.equal(byId['options.localai_mtp_vocab_paired'].default, 'auto')
+  assert.equal(byId['options.localai_mtp_len_tune'].default, 'auto')
+  assert.equal(byId['options.localai_nvfp4_mmvq_geom'].default, 'auto')
+  assert.equal(byId['options.localai_ext_moe_few'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_few'].default, 'auto')
+  assert.equal(byId['options.localai_ext_gdn'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_link'].default, 'auto')
+  assert.equal(byId['options.localai_q1_mmvq'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_few_pair'].default, 'auto')
+  assert.equal(byId['options.localai_ext_qsa_pick'].default, 'auto')
+  assert.equal(byId['options.localai_ext_qsa_score'].default, 'auto')
+  assert.equal(byId['options.localai_ext_qsa_kv_max'].default, 'auto')
+  assert.equal(byId['options.localai_ext_q8_few'].default, 'auto')
+  assert.equal(byId['options.localai_ext_hc_few_tr'].default, 'auto')
+  assert.equal(byId['options.localai_softcap_relu_sqr'].default, 'auto')
+  assert.equal(byId['options.localai_mmq_few_dense'].default, 'on')
+  assert.equal(byId['options.localai_mmq_few_short'].default, 'auto')
   const values = { options: ['keep:1'] }
   assert.equal(readItem(values, item), undefined)
   writeItem(values, item, true)
@@ -357,15 +463,15 @@ test('engine settings: a preset fills settings, lists them and undoes them', () 
 
 test('engine settings: the quick setup profiles are apart from the presets', () => {
   assert.deepEqual(schema.profiles.map(p => p.id), ['balanced', 'longPrompts'])
-  assert.deepEqual(schema.concurrency.map(p => p.id), ['concurrencyDefault', 'streams8', 'streams16', 'streams32'])
-  assert.deepEqual(schema.concurrency.map(p => p.streams), [0, 8, 16, 32])
+  assert.deepEqual(schema.concurrency.map(p => p.id), ['concurrencyDefault', 'streams2', 'streams4', 'streams8', 'streams16', 'streams32'])
+  assert.deepEqual(schema.concurrency.map(p => p.streams), [0, 2, 4, 8, 16, 32])
   assert.ok(schema.concurrency.every(p => p.set === CONCURRENCY_SET && p.bestFor))
   assert.equal(schema.memory.fallback, 'discrete')
   assert.equal(schema.memory.fitFraction, 0.9)
   assert.deepEqual(schema.memory.kinds.map(k => k.kind), ['unified', 'discrete', 'system'])
-  // Upstream llama.cpp is a profile of the patches set now, not a one-shot preset.
+  // The speed levels are profiles of the speed rows, not one-shot presets.
   assert.deepEqual(schema.presets.map(p => p.id), ['bigMoe', 'maxContext', 'lowVram'])
-  assert.deepEqual(schema.draftProfiles.map(p => [p.id, p.draftMode]), [['draftOff', 'off'], ['draftChat', 'model'], ['draftCode', 'ngram'], ['draftMtp', 'mtp']])
+  assert.deepEqual(schema.draftProfiles.map(p => [p.id, p.draftMode]), [['draftOff', 'off'], ['draftAuto', 'auto'], ['draftChat', 'model'], ['draftCode', 'ngram'], ['draftMtp', 'mtp']])
   assert.ok(schema.profiles.every(p => p.profile && p.placement === undefined))
   assert.deepEqual(schema.estimate, {
     batch: 'parameters.batch', ubatch: 'options.ubatch', cache_type_k: 'cache_type_k', cache_type_v: 'cache_type_v',
@@ -378,18 +484,19 @@ test('engine settings: the quick setup profiles are apart from the presets', () 
     assert.equal(byId[id].group, 'serving', id)
   }
   assert.equal(byId['options.parallel'].group, 'serving')
-  // GPU sampling: a three-way choice over one plain options entry, Off writing none.
+  // GPU sampling: a four-way choice over one plain options entry, Default writing none.
   const gpu = byId['options.backend_sampling']
   assert.equal(gpu.localAIOnly, true)
   assert.equal(gpu.flag, undefined)
   assert.ok(!groupItems(schema).flatMap(g => g.items).includes(gpu))
   const sampling = schema.combined.find(c => c.id === 'backend_sampling')
   assert.equal(sampling.group, 'speed')
-  assert.deepEqual(sampling.choices.map(c => c.value), ['off', 'auto', 'on'])
-  assert.match(sampling.choices[1].doc, /^Use GPU sampling when the model runs on a GPU/)
-  assert.match(sampling.choices[2].doc, /^Sample tokens on the GPU\. Faster with many parallel requests\./)
-  // Off is the backend default, so a file without the option reads as Off and Off writes nothing.
-  assert.equal(readCombined(schema, {}, sampling), 'off')
+  assert.deepEqual(sampling.choices.map(c => c.value), ['default', 'off', 'auto', 'on'])
+  assert.match(sampling.choices[2].doc, /^Use GPU sampling when the model runs on a GPU/)
+  assert.match(sampling.choices[3].doc, /^Sample tokens on the GPU\. Faster with many parallel requests\./)
+  // Default is the backend default, so a file without the option reads as Default and Default writes nothing.
+  assert.equal(readCombined(schema, {}, sampling), 'default')
+  assert.equal(readCombined(schema, { options: ['backend_sampling:off'] }, sampling), 'off')
   assert.equal(readCombined(schema, { options: ['backend_sampling:auto'] }, sampling), 'auto')
   const draft = { options: ['my_option:true'] }
   writeCombined(schema, draft, sampling, 'on')
@@ -397,6 +504,8 @@ test('engine settings: the quick setup profiles are apart from the presets', () 
   writeCombined(schema, draft, sampling, 'auto')
   assert.deepEqual(draft.options, ['my_option:true', 'backend_sampling:auto'])
   writeCombined(schema, draft, sampling, 'off')
+  assert.deepEqual(draft.options, ['my_option:true', 'backend_sampling:off'])
+  writeCombined(schema, draft, sampling, 'default')
   assert.deepEqual(draft.options, ['my_option:true'])
   // No batch profile touches it; the 16 and 32 stream setups do.
   assert.ok(schema.profiles.every(p => !('options.backend_sampling' in p.settings)))
@@ -433,12 +542,13 @@ test('engine settings: concurrency profiles are a set of their own, with values 
   const tier = (id, kind, tight = false) => resolveProfile(schema.concurrency.find(p => p.id === id), kind, tight)
   const set = { set: CONCURRENCY_SET }
   assert.equal(readProfile(schema, {}, { ...set, kind: 'discrete' }), 'concurrencyDefault')
-  // 8 streams: the same on a discrete GPU, plus the host cache bounds on unified memory.
+  // 8 streams: the same on a discrete GPU and on unified memory; the prompt
+  // cache is a set of its own.
   const d8 = withProfile(schema, { options: ['use_jinja:true'] }, tier('streams8', 'discrete'))
   assert.deepEqual([...d8.options].sort(), ['paged_kv:true', 'paged_preempt:true', 'parallel:8', 'use_jinja:true'])
   assert.equal(readProfile(schema, d8, { ...set, kind: 'discrete' }), 'streams8')
   const u8 = withProfile(schema, {}, tier('streams8', 'unified'))
-  assert.ok(u8.options.includes('cache_ram:4096'))
+  assert.deepEqual([...u8.options].sort(), ['paged_kv:true', 'paged_preempt:true', 'parallel:8'])
   assert.ok(!u8.options.some(o => o.startsWith('n_ctx_checkpoints')))
   assert.equal(readProfile(schema, u8, { ...set, kind: 'unified' }), 'streams8')
   // The batch choice does not see the concurrency settings.
@@ -490,7 +600,7 @@ test('engine settings: placement is Auto until a field, a tensor placement or an
   // Auto removes every one of them and keeps the rest.
   const placed = {
     gpu_layers: 999, context_size: 8192,
-    options: ['keep:1', '-ot:exps=CPU', 'override_tensor:token_embd=CPU', 'cpu_moe:true', 'moe_cache_mib:2048', 'n_cpu_ffn:2', 'fit:off'],
+    options: ['keep:1', '-ot:exps=CPU', 'override_tensor:token_embd=CPU', 'cpu_moe:true', 'moe_cache_mib:2048', 'moe_cache_cpu_share:0.5', 'moe_cache_host_mib:4096', 'n_cpu_ffn:2', 'fit:off'],
   }
   const after = withProfile(schema, placed, resolveProfile(auto, 'discrete'))
   assert.equal(after.gpu_layers, undefined)
@@ -500,74 +610,6 @@ test('engine settings: placement is Auto until a field, a tensor placement or an
   // The manual presets stay, and read back as Custom.
   const big = withProfile(schema, {}, schema.presets.find(p => p.id === 'bigMoe'))
   assert.equal(held(big), CUSTOM_PROFILE)
-})
-
-test('engine settings: the patches profile reads Recommended, Upstream llama.cpp or Custom from the switches', () => {
-  assert.equal(PATCHES_GROUP, 'localai_patches')
-  assert.deepEqual(schema.patchProfiles.map(p => p.id), ['patchesRecommended', 'patchesUpstream'])
-  assert.ok(schema.patchProfiles.every(p => p.profile && p.set === PATCHES_SET))
-  const [recommended, upstream] = schema.patchProfiles
-  const switches = schema.items.filter(i => i.group === PATCHES_GROUP)
-  assert.equal(switches.length, 16)
-  // Both profiles name every switch of the group, so a new switch is part of them.
-  assert.deepEqual(Object.keys(recommended.settings).sort(), switches.map(i => i.id).sort())
-  assert.deepEqual(Object.keys(upstream.settings).sort(), switches.map(i => i.id).sort())
-  assert.ok(Object.values(recommended.settings).every(v => v === null))
-  assert.ok(Object.values(upstream.settings).every(v => v === false))
-  const held = (values) => readProfile(schema, values, { set: PATCHES_SET })
-
-  // None of the switch options set: Recommended, whatever else the file holds.
-  assert.equal(held({}), 'patchesRecommended')
-  assert.equal(held({ context_size: 8192, options: ['ubatch:64', 'keep:1'] }), 'patchesRecommended')
-  // Every switch off: Upstream llama.cpp. A spelling that reads false counts.
-  const allOff = { options: ['keep:1', ...switches.map(i => `${i.option}:false`)] }
-  assert.equal(held(allOff), 'patchesUpstream')
-  assert.equal(held({ options: switches.map(i => `${i.option}:off`) }), 'patchesUpstream')
-  // Some switches set, on or off, or every one on: Custom.
-  assert.equal(held({ options: ['localai_pdl_stage:false'] }), CUSTOM_PROFILE)
-  assert.equal(held({ options: ['localai_moe_group_small:true'] }), CUSTOM_PROFILE)
-  assert.equal(held({ options: switches.slice(0, 5).map(i => `${i.option}:false`) }), CUSTOM_PROFILE)
-  assert.equal(held({ options: switches.map(i => `${i.option}:true`) }), CUSTOM_PROFILE)
-  assert.equal(held({ options: ['localai_metal_fa_gqa:false', 'localai_rdna35_q6k_mmq:true'] }), CUSTOM_PROFILE)
-  // The other sets do not read the switches.
-  assert.equal(readProfile(schema, allOff), 'balanced')
-  assert.equal(readProfile(schema, allOff, { set: PLACEMENT_SET }), 'placementAuto')
-})
-
-test('engine settings: picking a patches profile writes or removes the switches and keeps everything else', () => {
-  const [recommended, upstream] = schema.patchProfiles
-  const held = (values) => readProfile(schema, values, { set: PATCHES_SET })
-  const names = schema.items.filter(i => i.group === PATCHES_GROUP).map(i => i.option)
-
-  // Upstream llama.cpp writes one false per switch, the four CUDA and ROCm ones included.
-  const up = withProfile(schema, { context_size: 8192, options: ['keep:1'] }, upstream)
-  assert.equal(up.context_size, 8192)
-  assert.deepEqual([...up.options].sort(), ['keep:1', ...names.map(o => `${o}:false`)].sort())
-  for (const o of ['localai_pdl_stage', 'localai_moe_group_small', 'localai_rdna35_q6k_mmq', 'localai_rdna35_fa_wmma_nogqa']) {
-    assert.ok(up.options.includes(`${o}:false`), o)
-  }
-  assert.equal(held(up), 'patchesUpstream')
-
-  // Back to Recommended removes every switch entry and nothing else.
-  const back = withProfile(schema, up, recommended)
-  assert.deepEqual(back.options, ['keep:1'])
-  assert.equal(held(back), 'patchesRecommended')
-
-  // From Custom (some switches set) either profile gives a clean state.
-  const some = { options: ['localai_pdl_stage:true', 'localai_metal_fa_gqa:false', 'keep:1'] }
-  assert.equal(held(some), CUSTOM_PROFILE)
-  assert.deepEqual(withProfile(schema, some, recommended).options, ['keep:1'])
-  assert.equal(held(withProfile(schema, some, upstream)), 'patchesUpstream')
-
-  // Recommended on a file with no other option drops the options list.
-  assert.equal('options' in withProfile(schema, { options: names.map(o => `${o}:false`) }, recommended), false)
-
-  // A switch edited after the profile reads as Custom again, and Undo of the
-  // profile is the plain list of changes.
-  const edited = { ...up, options: up.options.filter(e => e !== 'localai_pdl_stage:false') }
-  assert.equal(held(edited), CUSTOM_PROFILE)
-  const changes = describeChanges(schema, { context_size: 8192, options: ['keep:1'] }, up)
-  assert.equal(changes.length, 16)
 })
 
 test('engine settings: the Inkling command fills every field', () => {

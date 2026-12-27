@@ -114,10 +114,13 @@ The chat page (`/app/chats/<id>`) shows one chat.
   a system prompt, temperature, top P, top K, context size and reasoning
   effort. **Save settings** sends them all; they apply from the next turn.
 - **While the model works** you can keep typing and attach files. A message you
-  send waits over the message box and reaches the model at its next step;
-  edit or cancel it until then. `Esc` or **Stop** ends the turn; waiting
-  messages stay for **Send now**. `Up` in an empty box edits the last waiting
-  message, or puts your last message back in the box.
+  send waits at the end of the chat with a dashed edge, and the edge turns solid
+  when the model takes it at its next step. Edit or remove it until then. While
+  you edit a message, it and the messages after it wait for you. `Esc` or
+  **Stop** ends the turn; waiting messages stay on hold until you press
+  **Send now** or send another message, which takes them with it. `Up` in an
+  empty box edits the last waiting message, or puts your last message back in
+  the box.
 - **Drafts stay with their chat.** What you type or attach in a chat stays
   there when you open another chat, and comes back when you return; a new chat
   starts empty. The browser keeps the text of each draft (not the files)
@@ -128,6 +131,9 @@ The chat page (`/app/chats/<id>`) shows one chat.
   again from it, **Regenerate** (the last answer) answers again, and
   **Branch** copies the chat up to that message into a new chat. The keys are
   `E`, `R` and `B` on a focused message.
+- **Times** show when each message of yours and each reply was written: under
+  your message, and at the end of the line above a reply. Hover the time for
+  the full date. A message that is still being sent shows no time.
 - **More** exports the chat as Markdown or JSON and imports a JSON export as a
   new chat.
 - **Under the message box** the foot shows the context meter and the speed of
@@ -177,21 +183,31 @@ The chat page (`/app/chats/<id>`) shows one chat.
   a screen reader hears "Preview opened: budget.xlsx". Close it and it stays
   closed in that chat (this browser remembers it) until you open it again.
 - **Chips under an answer** name the files its turn made: "Created
-  budget.xlsx · Open preview" or "Changed ...". A chip opens the pane on its
+  budget.xlsx · Open preview" or "Changed ...". A chip of a picture, a PDF, a
+  sound or a video opens the file viewer; any other chip opens the pane on its
   file. **Files** over the message box opens and closes the pane.
 - **What the pane shows.** The selected file or code block on top, with
   **Download**, **Copy** (text and code) and **Open in Files**, then the
   chat's files in two groups, **Created and changed** and **You gave it**,
   each with its size and turn. Spreadsheets, CSV and TSV files show as a table
   with a tab per sheet and the first 200 rows; Word documents and
-  presentations as their text (the formatting is not shown); PDF files in the
-  browser's viewer; HTML files run in the sandbox of
+  presentations as their text (the formatting is not shown); PDF files as
+  drawn pages, which also works on phones; HTML files run in the sandbox of
   [Pages]({{%relref "/features/pages-and-home/pages" %}}) with no network and no bridge;
   images, Markdown, JSON, code, audio and video with their own views; any
   other type as a card with **Download**. An add-on that previews a type (the
   `files.preview` slot) replaces the built-in view for it. Drop files on the
   pane to attach them to your next message. A file the model received as an
   image or video is marked **In context**.
+- **The file viewer** fills the window. It opens with a click on a thumbnail
+  or a file of a message (also a file you have not sent yet), on a picture of an
+  answer, on the chip of a picture, PDF, sound or video, and with **Full
+  screen** in the pane and on the **Files** page. Pictures zoom with the wheel,
+  a pinch, a double click or `+`, `-` and `0`, and move with a drag. PDF pages
+  zoom with the buttons and keys. The arrows step through the files of the chat,
+  and so does a swipe on a picture that is not zoomed. The viewer has
+  **Download** and closes with `Esc`. A PDF over 32 MiB and pages after the
+  500th are not drawn; download the file for them.
 - **Code blocks** in an answer have **Copy** and **Download**, and a block
   that is a result has **Open preview**.
 - **A trigger the model proposes** shows as a card under its tool line with
@@ -251,11 +267,21 @@ decides the level (`GET /api/chats/{id}/reach`, and
 `GET /api/chats/draft/reach` for a new chat) and reads it again when the
 model, the tools or the network of the chat change.
 
+Home shows the same shield as an icon button in the message box, beside the
+Incognito and Live buttons, for the chat that your next message creates. The
+colour of the icon follows the level (green, amber, red), and the shape inside
+the shield says it without colour. When the page does not know the level, for
+example because the request failed, the shield is grey with a dashed outline
+and a question mark. Hover the button to read the level in words. For a new chat the page also counts two choices that the
+server does not know yet: a network that you picked for commands, and the
+tools that the project attaches. Dictation and Live send audio to their own
+models, which the shield does not rate.
+
 | Level | When |
 |---|---|
 | **Local only** (shield with a tick) | Every model a turn can reach runs on a backend of this instance or of its cluster, and nothing that is on in the chat is known to send data outside. |
 | **Tools reach outside** (shield with `!`) | The model runs here, but a tool that is on can send data to another service, or the server cannot tell that it cannot. |
-| **Leaves this server** (shield with `?`) | The model, or a model it can hand the request to, is served outside this server, or the server cannot tell where it runs. |
+| **Leaves this server** (shield with an arrow going out) | The model, or a model it can hand the request to, is served outside this server, or the server cannot tell where it runs. |
 
 The server is cautious: what it cannot establish is never **Local only**.
 **Leaves this server** wins over **Tools reach outside**.

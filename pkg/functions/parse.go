@@ -122,12 +122,14 @@ type FunctionsConfig struct {
 	// - Parses tool calls from response content even when no tools were in the request
 	AutomaticToolParsingFallback bool `yaml:"automatic_tool_parsing_fallback,omitempty" json:"automatic_tool_parsing_fallback,omitempty"`
 
-	// DisableToolCallValidation keeps tool calls that do not fit the request's
-	// tools. By default, unless LocalAI sent its own grammar, every tool call
+	// DisableToolCallValidation turns the check off: no call is validated or
+	// dropped. By default, unless LocalAI sent its own grammar, every tool call
 	// (from llama.cpp's autoparser or from LocalAI's Go-side text parsing) is
 	// checked against the declared schemas: an unknown tool, an unknown
-	// argument or a missing required one drops the call, and the model's text
-	// is returned as content instead. See ValidatesToolCalls.
+	// argument or a missing required one is logged. A call to a declared tool
+	// is still returned to the client, which refuses it and hands the error
+	// back to the model; a call to an undeclared tool is dropped. See
+	// ValidatesToolCalls.
 	DisableToolCallValidation bool `yaml:"disable_tool_call_validation,omitempty" json:"disable_tool_call_validation,omitempty"`
 
 	// DisablePEGParser disables the PEG parser and falls back to the legacy iterative parser
@@ -876,63 +878,57 @@ func parseFunctionaryFormat(s string, format *XMLToolCallFormat) ([]FuncCallResu
 
 // parseJSONLikeXMLFormat handles formats like Apriel-1.5, Xiaomi-MiMo, Kimi-K2 that have JSON-like structure
 func parseJSONLikeXMLFormat(s string, format *XMLToolCallFormat) ([]FuncCallResults, error) {
-	var results []FuncCallResults
-
-	// Build pattern to match the JSON-like structure
-	escapeRegex := func(str string) string {
-		return regexp.QuoteMeta(str)
-	}
-
-	// Pattern: scope_start + tool_start + name + tool_sep + arguments + tool_end + scope_end
+	// Each block holds the JSON of the calls: a list for a format with a
+	// scope (Apriel-1.5), or one object between the tags around it
+	// (Xiaomi-MiMo). The tool start ends where that object opens and the
+	// tool end begins where it closes.
 	var pattern *regexp.Regexp
 	if format.ScopeStart != "" {
-		patternStr := `(?s)` + escapeRegex(format.ScopeStart) + `(.*?)` + escapeRegex(format.ScopeEnd)
-		pattern = regexp.MustCompile(patternStr)
+		pattern = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(format.ScopeStart) + `(.*?)` + regexp.QuoteMeta(format.ScopeEnd))
 	} else {
-		patternStr := `(?s)` + escapeRegex(format.ToolStart) + `([^"]+)"` + escapeRegex(format.ToolSep) + `(.*?)` + escapeRegex(format.ToolEnd)
-		pattern = regexp.MustCompile(patternStr)
+		open := format.ToolStart
+		if i := strings.Index(open, "{"); i >= 0 {
+			open = open[:i]
+		}
+		closing := strings.TrimPrefix(format.ToolEnd, "}")
+		if open == "" || closing == "" {
+			return nil, nil
+		}
+		pattern = regexp.MustCompile(`(?s)` + regexp.QuoteMeta(open) + `(.*?)` + regexp.QuoteMeta(closing))
 	}
 
-	matches := pattern.FindAllStringSubmatch(s, -1)
-	for _, match := range matches {
-		if len(match) < 2 {
+	var results []FuncCallResults
+	for _, match := range pattern.FindAllStringSubmatch(s, -1) {
+		// The scope start and end of Apriel-1.5 hold the brackets of the
+		// list, so a block is the calls separated by commas.
+		block := strings.TrimSpace(match[1])
+		block = strings.TrimPrefix(block, "[")
+		block = strings.TrimSuffix(block, "]")
+		var calls []struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		// A decoder, not a pattern, so arguments that hold objects keep
+		// their closing braces.
+		if err := json.Unmarshal([]byte("["+block+"]"), &calls); err != nil {
+			xlog.Debug("error parsing JSON-like tool calls", "error", err, "content_len", len(block))
 			continue
 		}
-
-		// Extract JSON content
-		jsonContent := match[1]
-		if format.ScopeStart != "" {
-			// Need to extract individual tool calls from the array
-			// Pattern: {"name": "...", "arguments": {...}}
-			toolPattern := regexp.MustCompile(`(?s)\{\s*"name"\s*:\s*"([^"]+)"\s*,\s*"arguments"\s*:\s*(\{.*?\})\s*\}`)
-			toolMatches := toolPattern.FindAllStringSubmatch(jsonContent, -1)
-			for _, toolMatch := range toolMatches {
-				if len(toolMatch) >= 3 {
-					functionName := strings.TrimSpace(toolMatch[1])
-					argsJSON := toolMatch[2]
-					results = append(results, FuncCallResults{
-						Name:      functionName,
-						Arguments: argsJSON,
-					})
+		for _, call := range calls {
+			name := strings.TrimSpace(call.Name)
+			if name == "" {
+				continue
+			}
+			// Written the way the JSON parser writes arguments, so a call
+			// that both parsers find is merged into one.
+			args := "{}"
+			var value any
+			if json.Unmarshal(call.Arguments, &value) == nil && value != nil {
+				if b, err := json.Marshal(value); err == nil {
+					args = string(b)
 				}
 			}
-		} else {
-			// Single tool call
-			namePattern := regexp.MustCompile(`"name"\s*:\s*"([^"]+)"`)
-			nameMatch := namePattern.FindStringSubmatch(jsonContent)
-			if len(nameMatch) >= 2 {
-				functionName := strings.TrimSpace(nameMatch[1])
-				argsPattern := regexp.MustCompile(`"arguments"\s*:\s*(\{.*\})`)
-				argsMatch := argsPattern.FindStringSubmatch(jsonContent)
-				argsJSON := "{}"
-				if len(argsMatch) >= 2 {
-					argsJSON = argsMatch[1]
-				}
-				results = append(results, FuncCallResults{
-					Name:      functionName,
-					Arguments: argsJSON,
-				})
-			}
+			results = append(results, FuncCallResults{Name: name, Arguments: args})
 		}
 	}
 

@@ -104,12 +104,12 @@ var flags = []es.Flag{
 	},
 	// GPU sampling is read by LocalAI's llama.cpp backend as a plain option.
 	// A backend without it ignores the entry. The editor draws it as the
-	// backendSampling combined control: Off (no entry), Auto, On.
+	// backendSampling combined control: Default (no entry), Off, Auto, On.
 	{
 		Key: "backend_sampling", Target: es.TargetOption, Path: "options", Option: "backend_sampling",
-		Type: es.TypeEnum, Enum: []string{"off", "auto", "on"}, Default: "off", Group: GroupSpeed, LocalAIOnly: true,
+		Type: es.TypeEnum, Enum: []string{"off", "auto", "on"}, Default: "GPU for a greedy request that runs alone", Group: GroupSpeed, LocalAIOnly: true,
 		OptionAliases: []string{"gpu_sampling"},
-		Doc: "Sample tokens on the GPU. off: on the CPU. auto: on the GPU when the model runs on a GPU with several parallel requests " +
+		Doc: "Sample tokens on the GPU. Without the entry: on the GPU for a greedy request that runs alone, on the CPU otherwise. off: always on the CPU. auto: on the GPU when the model runs on a GPU with several parallel requests " +
 			"and the request does not need grammar or logprobs. on: always on the GPU, turned off for a request with a grammar, a reasoning budget or logprobs.",
 	},
 	// Paged serving is a patch of LocalAI's llama.cpp backend, not a
@@ -251,8 +251,8 @@ var flags = []es.Flag{
 	{
 		Key: "cache_ram", Target: es.TargetOption, Path: "options", Option: "cache_ram",
 		CLI: []string{"-cram", "--cache-ram"}, Type: es.TypeInt, Min: es.F64(-1),
-		Default: "8192", Group: GroupMemory,
-		Doc: "System memory in MiB for the prompt cache that keeps the KV cache of earlier prompts. 0 turns it off, -1 sets no limit.",
+		Default: "automatic, at most 8192", Group: GroupMemory,
+		Doc: "System memory in MiB for the prompt cache that keeps the KV cache of earlier prompts. 0 turns it off, -1 sets no limit. Unset, the backend sizes it from the free memory after the model is loaded, at most 8192.",
 	},
 	// The disk tier of the prompt cache. LocalAI fills the values of the
 	// server settings (prompt_cache_disk* in the runtime settings) when a
@@ -290,12 +290,12 @@ var flags = []es.Flag{
 	{
 		Key: "prompt_cache_disk_low_free_mib", Target: es.TargetOption, Path: "options", Option: "prompt_cache_disk_low_free_mib",
 		Type: es.TypeInt, Min: es.F64(0), Default: "the server setting (0)", Group: GroupMemory, LocalAIOnly: true,
-		Doc: "Free disk, in MiB, under which the disk prompt cache stops writing and shrinks. 0: the larger of 15% of the disk and 10 GiB.",
+		Doc: "Free disk, in MiB, under which the disk prompt cache stops writing and shrinks. 0: 15% of the disk, between 10 GiB and 50 GiB.",
 	},
 	{
 		Key: "prompt_cache_disk_critical_free_mib", Target: es.TargetOption, Path: "options", Option: "prompt_cache_disk_critical_free_mib",
 		Type: es.TypeInt, Min: es.F64(0), Default: "the server setting (0)", Group: GroupMemory, LocalAIOnly: true,
-		Doc: "Free disk, in MiB, under which the disk prompt cache turns off until the free space is back above the low mark. 0: 5% of the disk.",
+		Doc: "Free disk, in MiB, under which the disk prompt cache turns off until the free space is back above the low mark. 0: 5% of the disk, at most 10 GiB.",
 	},
 	{
 		Key: "mmproj_use_gpu", Target: es.TargetOption, Path: "options", Option: "mmproj_use_gpu",
@@ -306,7 +306,12 @@ var flags = []es.Flag{
 	{
 		Key: "backend_sampling_min_slots", Target: es.TargetOption, Path: "options", Option: "backend_sampling_min_slots",
 		Type: es.TypeInt, Min: es.F64(1), Default: "16", Group: GroupAdvanced, LocalAIOnly: true,
-		Doc: "With GPU sampling on Auto: the fewest parallel requests that turn GPU sampling on.",
+		Doc: "With GPU sampling on Auto: the fewest parallel requests that turn GPU sampling on for any request.",
+	},
+	{
+		Key: "backend_sampling_greedy_max_slots", Target: es.TargetOption, Path: "options", Option: "backend_sampling_greedy_max_slots",
+		Type: es.TypeInt, Min: es.F64(0), Default: "8", Group: GroupAdvanced, LocalAIOnly: true,
+		Doc: "With GPU sampling on Default or Auto: the most parallel requests while a greedy request is sampled on the GPU. 0 turns this rule off.",
 	},
 	{
 		Key: "context_shift", Target: es.TargetOption, Path: "options", Option: "context_shift",
@@ -351,12 +356,24 @@ var flags = []es.Flag{
 	{
 		Key: "moe_cache_cpu_share", Target: es.TargetOption, Path: "options", Option: "moe_cache_cpu_share",
 		CLI: []string{"--moe-cache-cpu-share"}, Type: es.TypeFloat, Min: es.F64(0), Max: es.F64(1), Default: "0", Group: GroupAdvanced,
-		Doc: "With the MoE expert cache: share of cache misses the CPU computes instead of copying the experts to the GPU.",
+		Doc: "With the MoE expert cache: once the cache is full, the share of cache misses the CPU computes instead of copying the experts to the GPU. " +
+			"It can help when the CPU reads the experts in system memory faster than the GPU gets them, for example with fast RAM, PCIe 4, or experts that are not pinned. " +
+			"Not verified together with the host tier (moe_cache_host_mib).",
 	},
 	{
 		Key: "moe_cache_host_mib", Target: es.TargetOption, Path: "options", Option: "moe_cache_host_mib",
-		CLI: []string{"--moe-cache-host-mib"}, Type: es.TypeInt, Min: es.F64(0), Default: "0", Group: GroupAdvanced,
-		Doc: "With the MoE expert cache: MiB of pinned RAM the experts are read into from the model file, which then is not loaded. Disk streaming sets it by itself.",
+		CLI: []string{"--moe-cache-host-mib"}, Type: es.TypeString, Min: es.F64(0), Default: "auto", Group: GroupAdvanced,
+		Named: []es.Named{{Value: "0", Word: "off"}},
+		Doc: "With the MoE expert cache: MiB of pinned RAM the experts are read into from the model file, which then is not loaded. " +
+			"Left unset, disk streaming sizes it by itself. " +
+			"The backend ignores a number here when there is no GPU expert cache and the memory fit is off.",
+	},
+	{
+		Key: "no_host", Target: es.TargetOption, Path: "options", Option: "no_host",
+		CLI: []string{"--no-host"}, Type: es.TypeBool, Default: "off", Group: GroupAdvanced,
+		BareOption: true,
+		Doc: "Keep the weights in pageable memory instead of the pinned host buffer of the GPU. " +
+			"Disk streaming sets it by itself when it reads the experts from the SSD, whatever is set here.",
 	},
 	{
 		Key: "lazy_mode", Target: es.TargetOption, Path: "options", Option: "lazy_mode",
@@ -378,9 +395,9 @@ var flags = []es.Flag{
 	},
 	{
 		Key: "rpc_servers", Target: es.TargetOption, Path: "options", Option: "grpc_servers",
-		CLI: []string{"--rpc"}, Type: es.TypeString, Default: "none", Group: GroupAdvanced,
+		CLI: []string{"--rpc"}, Type: es.TypeString, Default: "the workers in LLAMACPP_GRPC_SERVERS, if set", Group: GroupAdvanced,
 		OptionAliases: []string{"rpc_servers"},
-		Doc:           "Comma-separated llama.cpp RPC workers to spread the model over.",
+		Doc:           "Comma-separated llama.cpp RPC workers (host:port) to spread the model over, or none for no worker at all. Unset, the model uses the workers in LLAMACPP_GRPC_SERVERS, which a split server sets.",
 	},
 	{
 		Key: "check_tensors", Target: es.TargetOption, Path: "options", Option: "check_tensors",
@@ -478,15 +495,15 @@ var flags = []es.Flag{
 	},
 	{
 		Key: "spec_type", Target: es.TargetOption, Path: "options", Option: "spec_type",
-		CLI: []string{"--spec-type"}, Type: es.TypeString, Default: "none, or draft-simple with a draft model", Group: GroupSpeculative,
+		CLI: []string{"--spec-type"}, Type: es.TypeString, Default: "unset: draft-simple with a draft model, else text drafting; none turns drafting off", Group: GroupSpeculative,
 		OptionAliases: []string{"speculative_type"},
 		Doc:           "Kind of speculative decoding, or several comma-separated: draft-simple, draft-mtp, draft-eagle3, ngram-simple, ngram-mod and others.",
 	},
 	{
 		Key: "spec_max_streams", Target: es.TargetOption, Path: "options", Option: "spec_max_streams",
-		Type: es.TypeInt, Min: es.F64(0), Default: "on Automatic 1 for MTP and 0 for other drafters, else 4", Group: GroupSpeculative, LocalAIOnly: true,
+		Type: es.TypeInt, Min: es.F64(0), Default: "on Automatic 0, else 4", Group: GroupSpeculative, LocalAIOnly: true,
 		Doc: "Drafting pauses while more than this many requests generate, and resumes when the count drops by a quarter. 0 never pauses. " +
-			"With spec_mode auto (the default) LocalAI drafts with MTP for one request at a time and leaves other drafters unpaused; set a higher number to let more requests draft, or spec_mode off to stop drafting.",
+			"With spec_mode auto (the default) LocalAI pauses no drafter (MTP and the DFlash family draft a short fixed length while it pays; MTP keeps one request when the model sets spec_p_min above 0), except the text drafter it adds on its own to a mixture-of-experts model, which drafts for one request at a time; set a number to pause drafting above it, or spec_mode off to stop drafting.",
 	},
 	{
 		Key: "spec_mode", Target: es.TargetOption, Path: "options", Option: "spec_mode",

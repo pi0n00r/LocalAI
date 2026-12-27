@@ -189,7 +189,12 @@ func recipeNames() []string {
 // 10,600 to 10,700: 7a77eb5fbf added set_user_addons to safety rule 1 and the
 // manage-addon-access skill to the indexes; the measured size went from 10,510
 // to 10,685 bytes.
-const adminTurnPromptBudget = 10700
+// 10,700 to 10,720: reclaim_storage joined safety rule 1, which must name
+// every mutating tool; the measured size went from 10,685 to 10,704 bytes.
+// 10,720 to 10,960: install_model_file joined safety rule 1 and the recipe
+// install_image_lora is listed in the compact prompt and in the index; the
+// measured size is 10,941 bytes.
+const adminTurnPromptBudget = 10960
 
 var _ = Describe("the admin recipes as skills", func() {
 	ctx := context.Background()
@@ -356,6 +361,9 @@ var _ = Describe("the admin recipes as skills", func() {
 			Expect(err).NotTo(HaveOccurred())
 			rec, err := r.svc.CreateAs(ctx, "root", studio.CreateInput{Model: "m", AgentID: saved.ID}, studio.Origin{Kind: origin, ID: "x"})
 			Expect(err).NotTo(HaveOccurred(), origin)
+			if origin == session.OriginConnector {
+				asAskingSender(r.svc, rec.ID)
+			}
 			prompt := turn(r, "root", rec.ID)
 			listsNone(prompt)
 			Expect(prompt).To(ContainSubstring(indexLine("localai")), origin+": the client skill stays")

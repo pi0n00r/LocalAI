@@ -54,7 +54,7 @@ func RegisterOpenAIRoutes(app *echo.Echo,
 	// chat
 	chatCompressor := compressionservice.New(
 		compressionservice.CounterFunc(tokens.CountMessages),
-		compressionservice.NewInferenceSummarizer(application.ModelConfigLoader(), application.ModelLoader(), application.ApplicationConfig()),
+		compressionservice.NewInferenceSummarizer(application.ModelConfigLoader(), application.ModelLoader(), application.ApplicationConfig(), application.FailoverManager()),
 	)
 	chatHandler := openai.ChatEndpoint(application.ModelConfigLoader(), application.ModelLoader(), application.TemplatesEvaluator(), application.ApplicationConfig(), agentControl, application.LocalAIAssistant(), application.AddonToolProvider(), chatCompressor, application.AuthDB())
 	chatMiddleware := []echo.MiddlewareFunc{
@@ -274,6 +274,11 @@ func RegisterOpenAIRoutes(app *echo.Echo,
 
 	app.POST("/v1/images/generations", imageHandler, imageMiddleware...)
 	app.POST("/images/generations", imageHandler, imageMiddleware...)
+
+	// image edits endpoint - reuse same middleware config as images
+	editsHandler := openai.ImageEditsEndpoint(application.ModelConfigLoader(), application.ModelLoader(), application.ApplicationConfig())
+	app.POST("/v1/images/edits", editsHandler, imageMiddleware...)
+	app.POST("/images/edits", editsHandler, imageMiddleware...)
 
 	// inpainting endpoint (image + mask) - reuse same middleware config as images
 	inpaintingHandler := openai.InpaintingEndpoint(application.ModelConfigLoader(), application.ModelLoader(), application.ApplicationConfig())

@@ -69,6 +69,7 @@ func (s *Service) Upsert(ctx context.Context, n Notification, mode UpsertMode) (
 	if err != nil {
 		return Notification{}, "", err
 	}
+	got.ToChat = n.ToChat // the store does not keep it
 	switch {
 	case res.Announced() && mode != ModeSetQuiet:
 		s.fan.Publish(got.Principal, got)
@@ -139,6 +140,15 @@ func (s *Service) Delete(ctx context.Context, principal string, ids []int64) err
 func (s *Service) DeleteAll(ctx context.Context, principal string, readOnly bool) (int, error) {
 	n, err := s.st.DeleteAll(ctx, principal, readOnly)
 	return n, s.changed(principal, err)
+}
+
+// Origins lists the add-ons that have rows.
+func (s *Service) Origins(ctx context.Context) ([]string, error) { return s.st.Origins(ctx) }
+
+// DeleteOrigin removes the rows of an add-on from every inbox, such as at its
+// uninstall. Open clients see it at their next read.
+func (s *Service) DeleteOrigin(ctx context.Context, origin string) error {
+	return s.st.DeleteOrigin(ctx, origin)
 }
 
 // changed tells the live clients of the principal, on every frontend, to read

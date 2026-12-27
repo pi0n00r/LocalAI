@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/mudler/LocalAI/core/http/auth"
+	"github.com/mudler/LocalAI/core/services/galleryop"
 	localaitools "github.com/mudler/LocalAI/core/services/localaitools"
 	"github.com/mudler/LocalAI/core/services/notify"
 	"github.com/mudler/LocalAI/core/services/plugins"
@@ -27,13 +28,13 @@ func (c *Client) pluginService(ctx context.Context) (*plugins.Service, plugins.A
 		return nil, plugins.Actor{}, errNoPlugins
 	}
 	if c.SingleUser {
-		return svc, plugins.Actor{ID: notify.AnonymousPrincipal, Admin: true}, nil
+		return svc, plugins.Actor{ID: notify.AnonymousPrincipal, Admin: true, Via: string(galleryop.SourceAssistant)}, nil
 	}
 	u := localaitools.UserFromContext(ctx)
 	if u == nil || u.ID == "" {
 		return nil, plugins.Actor{}, errNoActingUser
 	}
-	return svc, plugins.Actor{ID: u.ID, Admin: u.Role == auth.RoleAdmin}, nil
+	return svc, plugins.Actor{ID: u.ID, Admin: u.Role == auth.RoleAdmin, Via: string(galleryop.SourceAssistant)}, nil
 }
 
 func pluginMarketplaceOf(v plugins.MarketplaceView) localaitools.PluginMarketplace {
@@ -117,6 +118,7 @@ func pluginInstallOf(v plugins.InstallView) localaitools.PluginInstall {
 	return localaitools.PluginInstall{
 		ID: v.ID, Plugin: v.PluginID, Version: v.Version, Scope: v.Scope, Owner: v.Owner, SHA: v.SourceSHA,
 		RunsCode: v.RunsCode, State: v.State, UpdateSHA: v.UpdateSHA, Enabled: v.Enabled, NeedsReenable: v.NeedsReenable,
+		NeedsSetup: v.NeedsSetup,
 	}
 }
 
@@ -205,7 +207,7 @@ func (c *Client) SetPluginEnabled(ctx context.Context, installID string, on bool
 	if err != nil {
 		return nil, err
 	}
-	return &localaitools.PluginState{Install: st.InstallID, Enabled: st.Enabled, NeedsReenable: st.NeedsReenable}, nil
+	return &localaitools.PluginState{Install: st.InstallID, Enabled: st.Enabled, NeedsReenable: st.NeedsReenable, NeedsSetup: st.NeedsSetup}, nil
 }
 
 func (c *Client) RemovePlugin(ctx context.Context, installID string) error {

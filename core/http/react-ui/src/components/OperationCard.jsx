@@ -6,15 +6,7 @@ import { cssVars } from '../utils/modelLedger'
 import Icon from './Icon'
 import { Button } from './ui'
 import { isAddonInstallOp, needsApproval } from '../utils/addonQueue'
-import { fileOf } from '../utils/opsActivity'
-
-const phaseKeys = {
-  resolving: 'activity.phase.resolving',
-  downloading: 'activity.phase.downloading',
-  verifying: 'activity.phase.verifying',
-  committing: 'activity.phase.committing',
-  persisting: 'activity.phase.persisting',
-}
+import { fileOf, phaseOf } from '../utils/opsActivity'
 
 const nodeStatusKeys = {
   success: 'activity.node.done',
@@ -42,8 +34,8 @@ function formatEta(seconds) {
 // `onReview` is the page's answer to an add-on install that stopped because the
 // verified package asked for more host access than the administrator reviewed:
 // the card then says "needs your review" and offers Review instead of Retry.
-export default function OperationCard({ operation, onCancel, onPause, onDismiss, onRetry, onReview, cancelling = false }) {
-  // updates: the queued text is the one the Updates page shows for a queued row.
+export default function OperationCard({ operation, onCancel, onPause, onResume, resuming = false, onDismiss, onRetry, onReview, cancelling = false }) {
+  // updates: the queued text is the one the Changes page shows for a queued row.
   const { t } = useTranslation(['operate', 'updates'])
   const nodes = Array.isArray(operation.nodes) ? operation.nodes : []
   // Holds only what the user chose. The default has to stay a live
@@ -54,6 +46,9 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
   const listId = useId()
 
   const failed = Boolean(operation.error)
+  // What the server noted without failing the job, such as a GGUF scan finding:
+  // shown whatever the state, so a flagged file is not missed while it installs.
+  const warnings = Array.isArray(operation.warnings) ? operation.warnings : []
   const review = failed && isAddonInstallOp(operation) && needsApproval(operation)
   const name = operation.name || operation.id
   const kind = operation.isAddon ? t('activity.kind.addon') : operation.isBackend ? t('activity.kind.backend') : t('activity.kind.model')
@@ -75,6 +70,9 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
     else if (operation.taskType === 'staging') verb = t('activity.verb.failedStaging')
     else if (operation.taskType === 'upgrade') verb = t('activity.verb.failedUpgrade', { kind })
     else verb = t('activity.verb.failed', { kind })
+  } else if (operation.paused) {
+    icon = <Icon name="pause" className="operation-card__icon" />
+    verb = t('activity.verb.paused')
   } else if (operation.isQueued) {
     icon = <Icon name="clock" className="operation-card__icon" />
     verb = t('row.queued', { ns: 'updates' })
@@ -95,8 +93,7 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
   const byteLabel = Number.isFinite(operation.currentBytes) && Number.isFinite(operation.totalBytes) && operation.totalBytes > 0
     ? `${formatBytes(operation.currentBytes)} / ${formatBytes(operation.totalBytes)}`
     : ''
-  // A queued operation has not started: the verb says all there is.
-  const phaseKey = operation.isQueued ? '' : operation.isAddon ? `activity.addonStage.${operation.stage || operation.phase}` : phaseKeys[operation.phase]
+  const phaseLabel = failed ? '' : phaseOf(operation, t)
   // For a model with several files, the file it is on ("File 2 of 3: x.gguf").
   // It replaces the raw server message, which names the same file by its path
   // on the server.
@@ -109,14 +106,15 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
   // stopped where it broke and a queued one has not moved, so neither has a
   // bar worth drawing.
   const showProgress = !failed && !operation.isQueued && operation.progress > 0
-  // A queued one draws an empty bar, as the Updates page does: it is in line,
+  // A queued one draws an empty bar, as the Changes page does: it is in line,
   // and only a running operation shows progress.
   const queued = !failed && Boolean(operation.isQueued)
   // A cancel waiting in its undo window takes the buttons away: pressing Cancel
   // twice would only end the window early.
   const canCancel = operation.cancellable && !failed && !cancelling
-  // Pausing keeps a partial download; an add-on upgrade downloads nothing here.
-  const canPause = canCancel && !operation.isAddon
+  // Only the server knows which operation can go on after a pause.
+  const canPause = canCancel && Boolean(operation.pausable) && typeof onPause === 'function'
+  const canResume = Boolean(operation.paused) && !cancelling && typeof onResume === 'function'
   // Retrying means reconstructing an install call out of the operation, which
   // is page knowledge. The card offers the button only when the page handed it
   // a handler, so the control can never be present with nothing behind it.
@@ -134,7 +132,7 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
       className={`operation-card${failed && !review ? ' operation-card--error' : ''}${review ? ' operation-card--review' : ''}${cancelling ? ' operation-card--cancelling' : ''}`}
       data-testid="operation-card"
       data-job={operation.jobID}
-      data-state={review ? 'review' : failed ? 'failed' : operation.isQueued ? 'queued' : 'running'}
+      data-state={review ? 'review' : failed ? 'failed' : operation.paused ? 'paused' : operation.isQueued ? 'queued' : 'running'}
     >
       <div className="operation-card__main">
         {icon}
@@ -155,7 +153,10 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
             {cancelling && <span>{t('activity.cancelling')}</span>}
             {review && <span className="operation-card__review" data-testid="operation-review-note">{t('activity.addonNeedsReview')}</span>}
             {failed && !review && <span className="operation-card__error" title={operation.error}>{operation.isAddon && operation.failureCode ? t(`activity.addonFailure.${operation.failureCode}`, { defaultValue: operation.error }) : operation.error}</span>}
-            {!failed && phaseKey && <span>{t(phaseKey)}</span>}
+            {warnings.map((line) => (
+              <span key={line} className="operation-card__review" data-testid="operation-warning" role="status" title={line}>{line}</span>
+            ))}
+            {phaseLabel && <span>{phaseLabel}</span>}
             {/* Phases and byte counters exist only on the managed-artifact
                 path, so a legacy files: gallery model and every backend
                 install would otherwise say nothing beyond the verb. The
@@ -163,7 +164,7 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
                 skipped while queued because there it is just "queued", which
                 the line below already says in the user's language. */}
             {!failed && fileLabel && <span className="operation-card__message" data-testid="operation-file">{fileLabel}</span>}
-            {!failed && !phaseKey && !fileLabel && !operation.isQueued && operation.message && (
+            {!failed && !operation.isAddon && !phaseLabel && !fileLabel && !operation.isQueued && operation.message && (
               <span className="operation-card__message" title={operation.message}>{operation.message}</span>
             )}
             {!failed && byteLabel && (
@@ -195,11 +196,16 @@ export default function OperationCard({ operation, onCancel, onPause, onDismiss,
             <button
               type="button"
               className="dk-btn dk-btn--ghost dk-btn--sm operation-card__pause"
-              onClick={() => onPause?.(operation.jobID)}
+              onClick={() => onPause(operation.jobID)}
               aria-label={t('activity.pauseLabel', { name })}
             >
               {t('activity.pause')}
             </button>
+          )}
+          {canResume && (
+            <Button size="sm" variant="secondary" icon="play" busy={resuming} disabled={resuming} onClick={() => onResume(operation.jobID)} aria-label={t('activity.resumeLabel', { name })} data-testid="operation-resume">
+              {t('activity.resume')}
+            </Button>
           )}
           {canCancel && (
             // A page of cards would otherwise hand a screen reader a list of

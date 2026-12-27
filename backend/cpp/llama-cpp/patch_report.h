@@ -18,6 +18,20 @@
 //                         skips it under mmap (detail "mmap")
 //   0021 fast_sample      every backend
 //   0022 graph_arenas     every backend
+//   0250 result_batch     every backend (server loop)
+//   0251 yield_park       every backend (server loop); off unless its variable is 1, which
+//                         grpc-server.cpp sets for a unified-memory load
+//   0253 kpool_reuse      every backend (it acts only on a model with a pooled indexer)
+//   0310 kv_pad           every backend (pads for several decoding sequences; grpc-server.cpp sets 0 for a load
+//                         that is not unified-memory)
+//   0311 mtp_wide         every backend (automatic MTP drafting at one stream); off unless its variable is 1,
+//                         which grpc-server.cpp sets on NVIDIA Thor for an MTP head in the model file
+//   draft_policy.h, draft_vocab_policy.h (mtp_one_stream, mtp_vocab_paired)
+//                         every backend; off unless the variable is 1, which grpc-server.cpp sets on a GB10
+//                         load with an MTP head in the model file (mtp_one_stream false writes 2)
+//   draft_policy.h (mtp_len_tune)
+//                         every backend; off unless the variable is 1, which grpc-server.cpp sets on a load
+//                         whose GPUs are all NVIDIA cards with their own memory, for an MTP head in the model file
 //   0070, 0071 (Metal)    a Metal device
 //   0082 moe_stream       any GPU (it acts only on a MoE model streamed from disk)
 // A switch this file does not know, or a CUDA switch without the CUDA report
@@ -95,9 +109,23 @@ inline bool report_env_off(const env_lookup & env, const char * var) {
     return v != nullptr && std::string(v) == "0";
 }
 
+// A patch that is off by default runs only with "1", the value the model
+// option writes for true.
+inline bool report_env_on(const env_lookup & env, const char * var) {
+    const char * v = env ? env(var) : nullptr;
+    return v != nullptr && std::string(v) == "1";
+}
+
+// A switch that is off unless its variable asks for it (any value but "0" or
+// an empty one).
+inline bool report_env_asked(const env_lookup & env, const char * var) {
+    const char * v = env ? env(var) : nullptr;
+    return v != nullptr && *v != '\0' && std::string(v) != "0";
+}
+
 // Where a switch's patch can run. Every switch of patch_switches.h needs a
 // rule here; patch_report_test checks it.
-enum class report_rule { unknown, cuda, integrated_gpu, every_backend, metal, any_gpu };
+enum class report_rule { unknown, cuda, integrated_gpu, every_backend, every_backend_opt_in, metal, any_gpu, opt_in_gpu, auto_integrated_gpu };
 
 inline report_rule report_rule_of(const std::string & option) {
     static const std::map<std::string, report_rule> rules = {
@@ -111,12 +139,70 @@ inline report_rule report_rule_of(const std::string & option) {
         { "localai_graph_arenas",         report_rule::every_backend  }, // 0022
         { "localai_split_gate",           report_rule::cuda           }, // 0024
         { "localai_small_k_inclusive",    report_rule::cuda           }, // 0025
+        { "localai_mmvq_geom",            report_rule::cuda           }, // 0026
+        { "localai_li_small_tile",        report_rule::cuda           }, // 0096
+        { "localai_hc_norm",              report_rule::cuda           }, // 0097
         { "localai_rdna35_q6k_mmq",       report_rule::cuda           }, // 0040 (HIP, through the CUDA report)
         { "localai_rdna35_fa_wmma_nogqa", report_rule::cuda           }, // 0041 (HIP, through the CUDA report)
         { "localai_metal_moe_fewrow",     report_rule::metal          }, // 0070
         { "localai_metal_fa_gqa",         report_rule::metal          }, // 0071
         { "localai_moe_stream",           report_rule::any_gpu        }, // 0082 and 0083
         { "localai_moe_prefetch",         report_rule::any_gpu        }, // 0084
+        { "localai_moe_cache_preload",    report_rule::any_gpu        }, // 0091
+        { "localai_prompt_sweep",         report_rule::any_gpu        }, // 0344
+        { "localai_mmq_fused_iq",         report_rule::cuda           }, // 0092
+        { "localai_fa_q4_0_rows",        report_rule::cuda           }, // 0094
+        { "localai_ngram_auto",           report_rule::every_backend  }, // 0093
+        { "localai_mtp_lookup",           report_rule::every_backend  }, // 0102
+        { "localai_mmq_group",            report_rule::cuda           }, // 0106
+        { "localai_gdn_mma",            report_rule::cuda           }, // 0107
+        { "localai_ssm_conv_prefill",    report_rule::cuda           }, // 0109, 0113
+        { "localai_direct_pack",         report_rule::cuda           }, // 0114
+        { "localai_expert_pf",           report_rule::cuda           }, // 0120
+        { "localai_moe_groups",          report_rule::cuda           }, // 0121
+        { "localai_int8_dense",          report_rule::cuda           }, // 0122
+        { "localai_glue",                report_rule::cuda           }, // 0125
+        { "localai_gdn_ninfer",          report_rule::cuda           }, // 0128
+        { "localai_gdn_heads",           report_rule::cuda           }, // 0320
+        { "localai_qkv_conv",            report_rule::cuda           }, // 0322
+        { "localai_gdn_close_split",     report_rule::cuda           }, // 0327
+        { "localai_q1_mmvq",             report_rule::cuda           }, // 0333
+        { "localai_prefill_fusion",      report_rule::cuda           }, // 0134
+        { "localai_ext_hc_pre",          report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_gate_mma",     report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_gate_tile",    report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_post",         report_rule::cuda           }, // ggml-ext
+        { "localai_ext_ffn_post",        report_rule::cuda           }, // ggml-ext
+        { "localai_ext_moe_fp4",         report_rule::cuda           }, // ggml-ext
+        { "localai_ext_moe_few",         report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_few",          report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_few_pair",     report_rule::cuda           }, // ggml-ext, patch 0341
+        { "localai_ext_q8_few",          report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_few_tr",       report_rule::cuda           }, // ggml-ext
+        { "localai_ext_gdn",             report_rule::cuda           }, // ggml-ext
+        { "localai_ext_hc_link",         report_rule::cuda           }, // ggml-ext
+        { "localai_ext_qsa_pick",        report_rule::cuda           }, // ggml-ext
+        { "localai_ext_qsa_score",       report_rule::cuda           }, // ggml-ext
+        { "localai_ext_qsa_kv_max",      report_rule::cuda           }, // ggml-ext
+        { "localai_int8_dense_wide",     report_rule::cuda           }, // 0146
+        { "localai_int8_dense_band",     report_rule::cuda           }, // 0342
+        { "localai_ext_rows16",          report_rule::cuda           }, // ggml-ext
+        { "localai_nvfp4_mmvq_geom",     report_rule::cuda           }, // 0149
+        { "localai_mxfp4_gb10",          report_rule::cuda           }, // 0150
+        { "localai_softcap_relu_sqr",    report_rule::cuda           }, // 0154
+        { "localai_result_batch",        report_rule::every_backend  }, // 0250
+        { "localai_yield_park",          report_rule::every_backend_opt_in }, // 0251
+        { "localai_kpool_reuse",         report_rule::every_backend  }, // 0253
+        { "localai_kv_pad",              report_rule::every_backend  }, // 0310
+        { "localai_mtp_wide",            report_rule::every_backend_opt_in }, // 0311
+        { "localai_mtp_one_stream",      report_rule::every_backend_opt_in }, // draft_policy.h (the variable is "1" on a GB10 MTP load)
+        { "localai_mtp_vocab_paired",    report_rule::every_backend_opt_in }, // draft_vocab_policy.h
+        { "localai_mtp_len_tune",        report_rule::every_backend_opt_in }, // draft_policy.h (the variable is "1" on a discrete NVIDIA MTP load)
+        { "localai_mmq_few_dense",       report_rule::cuda           }, // 0155
+        { "localai_mmq_few_short",       report_rule::cuda           }, // 0156
+        { "localai_prompt_chunk",        report_rule::opt_in_gpu     }, // grpc-server.cpp, off unless asked or the moe.fp4 rule (report_mark_on)
+        { "localai_prompt_chunk_slots",  report_rule::any_gpu        }, // grpc-server.cpp, prompt_chunk.h, on unless "0"
+        { "localai_gpu_sample_temp",     report_rule::auto_integrated_gpu }, // grpc-server.cpp, backend_sampling.h
     };
     const auto it = rules.find(option);
     return it == rules.end() ? report_rule::unknown : it->second;
@@ -238,6 +324,17 @@ inline nlohmann::json build_engine_defaults(const std::vector<report_device> & d
             case report_rule::every_backend:
                 state = report_env_off(env, s.env) ? "off" : "on";
                 break;
+            case report_rule::every_backend_opt_in:
+                state = report_env_on(env, s.env) ? "on" : "off";
+                break;
+            case report_rule::opt_in_gpu:
+                // Off unless the variable asks for it: "1", or a chunk size.
+                state = !any_gpu ? "not_used" : report_env_asked(env, s.env) ? "on" : "off";
+                break;
+            case report_rule::auto_integrated_gpu:
+                // On a GPU that shares memory unless the variable says "0"; on a discrete GPU only when it asks for it.
+                state = !any_gpu ? "not_used" : report_env_off(env, s.env) ? "off" : (igpu || report_env_asked(env, s.env)) ? "on" : "off";
+                break;
         }
 
         const auto o = origin.find(s.option);
@@ -253,6 +350,22 @@ inline nlohmann::json build_engine_defaults(const std::vector<report_device> & d
     }
 
     return nlohmann::json{ { "devices", out_devices }, { "switches", out_switches } };
+}
+
+// report_mark_on turns the entry of `option` in the switches list of
+// build_engine_defaults to "on" with `detail`, for a switch whose rule with the
+// variable unset is decided at load (the prompt chunk with the localai.moe.fp4
+// node, prompt_chunk.h). An entry that is not there is left out.
+inline void report_mark_on(nlohmann::json & out, const std::string & option, const std::string & detail) {
+    if (!out.is_object() || !out.contains("switches") || !out["switches"].is_array()) {
+        return;
+    }
+    for (auto & sw : out["switches"]) {
+        if (sw.is_object() && sw.value("option", std::string()) == option) {
+            sw["state"]  = "on";
+            sw["detail"] = detail;
+        }
+    }
 }
 
 // prefill_budget_switch is the entry of the switches list for the prefill

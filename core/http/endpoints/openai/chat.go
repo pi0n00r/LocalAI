@@ -562,12 +562,15 @@ func ChatEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, evaluator
 					Defs:  d.JsonSchema.Schema.Defs,
 				}
 				g, err := config.SchemaGrammar(*fs)
-				if err == nil {
-					input.Grammar = g
-					responseFormatGrammar = true
-				} else {
+				if err != nil {
+					// Without the grammar the model would answer with
+					// unconstrained text, which the client takes for JSON
+					// that follows its schema.
 					xlog.Error("Failed generating grammar", "error", err)
+					return echo.NewHTTPError(http.StatusBadRequest, "response_format: cannot build a grammar from the json_schema: "+err.Error())
 				}
+				input.Grammar = g
+				responseFormatGrammar = true
 			}
 		}
 
@@ -1087,7 +1090,7 @@ func ChatEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, evaluator
 						if reasoning != "" {
 							message.Reasoning = &reasoning
 						}
-						*c = append(*c, schema.Choice{FinishReason: &stopReason, Index: 0, Message: message})
+						*c = append(*c, schema.Choice{FinishReason: &stopReason, Index: len(*c), Message: message})
 						return
 					}
 
@@ -1142,7 +1145,8 @@ func ChatEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, evaluator
 				// Tool parsing is deferred here (only when shouldUseFn) so chat deltas are available
 				if shouldUseFn {
 					resolved := resolveNonStreamToolCalls(chatDeltas, cbRawResult, cbReasoning, config,
-						functions.DeclaredFunctions(input.Functions, input.Tools), noActionName, serverSideTool(mcpExecutor))
+						functions.DeclaredFunctions(input.Functions, input.Tools), noActionName, serverSideTool(mcpExecutor),
+						functions.DropEnded(tokenUsage.Completion, config.Maxtokens))
 					funcResults := resolved.calls
 					textContentToReturn = resolved.content
 					cbReasoning = resolved.reasoning

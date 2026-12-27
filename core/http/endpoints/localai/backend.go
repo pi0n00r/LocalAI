@@ -12,9 +12,11 @@ import (
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/gallery"
 	"github.com/mudler/LocalAI/core/gallery/importers"
+	"github.com/mudler/LocalAI/core/http/changeorigin"
 	"github.com/mudler/LocalAI/core/http/middleware"
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/galleryop"
+	"github.com/mudler/LocalAI/pkg/model"
 	"github.com/mudler/LocalAI/pkg/system"
 	"github.com/mudler/xlog"
 )
@@ -25,8 +27,8 @@ import (
 // backends that should appear in the import form dropdown.
 var knownPrefOnlyBackends = []schema.KnownBackend{
 	// Text LLM
-	// ds4: antirez/ds4 - single-model DeepSeek V4 Flash engine; auto-detected via DS4Importer
-	{Name: "ds4", Modality: "text", AutoDetect: false, Description: "antirez/ds4 DeepSeek V4 Flash engine (auto-detected; pref-only fallback)"},
+	// ds4: antirez/ds4 - runs ds4-server for DeepSeek V4, Qwen, GLM 5.3 and Mistral 5; auto-detected via DS4Importer
+	{Name: "ds4", Modality: "text", AutoDetect: false, Description: "antirez/ds4 ds4-server: DeepSeek V4, Qwen, GLM 5.3, Mistral 5 (auto-detected; pref-only fallback)"},
 	// privacy-filter is now auto-detected via PrivacyFilterImporter (see
 	// core/gallery/importers/privacy-filter.go); the importer registry entry
 	// supersedes any pref-only line here, which the /backends/known merge would
@@ -52,7 +54,6 @@ var knownPrefOnlyBackends = []schema.KnownBackend{
 	// TTS
 	{Name: "mlx-audio", Modality: "tts", AutoDetect: false, Description: "MLX-Audio text-to-speech models (auto-detected; pref-only fallback)"},
 	{Name: "kokoros", Modality: "tts", AutoDetect: false, Description: "Kokoros TTS (preference-only)"},
-	{Name: "qwen-tts", Modality: "tts", AutoDetect: false, Description: "Qwen TTS (preference-only)"},
 	{Name: "qwen3-tts-cpp", Modality: "tts", AutoDetect: false, Description: "Qwen3 TTS C++ (preference-only)"},
 	{Name: "magpie-tts-cpp", Modality: "tts", AutoDetect: false, Description: "Magpie TTS Multilingual C++ (preference-only)"},
 	{Name: "omnivoice-cpp", Modality: "tts", AutoDetect: false, Description: "OmniVoice C++ TTS with voice cloning and voice design (preference-only)"},
@@ -70,6 +71,11 @@ var knownPrefOnlyBackends = []schema.KnownBackend{
 	{Name: "audio-cpp", Modality: "tts", AutoDetect: false, Description: "audio.cpp multi-family audio engine: TTS, voice cloning, ASR, alignment, VAD, diarization, separation, music generation (preference-only)"},
 	// Detection
 	{Name: "sam3-cpp", Modality: "detection", AutoDetect: false, Description: "SAM3 C++ object detection (preference-only)"},
+	// Video
+	// avatarforcing-cpp: no importer, because the GGUF carries no signal that a
+	// remote HuggingFace listing exposes, and the gallery entry already makes
+	// the model self-describing.
+	{Name: "avatarforcing-cpp", Modality: "video", AutoDetect: false, Description: "avatarforcing.cpp talking-head video from a portrait and speech (preference-only)"},
 	// Audio transform (audio-in / audio-out, optional reference signal)
 	{Name: "localvqe", Modality: "audio-transform", AutoDetect: false, Description: "LocalVQE C++ joint AEC + noise suppression + dereverberation (preference-only)"},
 }
@@ -153,6 +159,8 @@ func (mgs *BackendEndpointService) ApplyBackendEndpoint(systemState *system.Syst
 			return err
 		}
 
+		input.ID = model.ResolveBrandName(input.ID)
+
 		// In distributed mode, refuse to fan out a hardware-specific build to
 		// every node — a CPU build landing on a GPU cluster is almost always
 		// wrong, and the silent footgun is exactly what this guard exists for.
@@ -170,6 +178,7 @@ func (mgs *BackendEndpointService) ApplyBackendEndpoint(systemState *system.Syst
 			return err
 		}
 		mgs.backendApplier.EnqueueBackendOp(galleryop.ManagementOp[gallery.GalleryBackend, any]{
+			Origin:             changeorigin.Of(c),
 			ID:                 uuid.String(),
 			GalleryElementName: input.ID,
 			Galleries:          mgs.galleries,
@@ -194,7 +203,7 @@ func concreteFanOutGuard(c echo.Context, galleries []config.Gallery, systemState
 	// filtered list would hide variants that don't match the frontend host
 	// (e.g. a CUDA build on a CPU-only frontend), preventing the guard from
 	// firing for exactly the cases it's meant to protect against.
-	available, err := gallery.AvailableBackendsUnfiltered(galleries, systemState)
+	available, _, err := gallery.AvailableBackendsUnfiltered(galleries, systemState)
 	if err != nil {
 		return nil
 	}
@@ -248,7 +257,7 @@ func concreteFanOutGuard(c echo.Context, galleries []config.Gallery, systemState
 // @Router /backends/delete/{name} [post]
 func (mgs *BackendEndpointService) DeleteBackendEndpoint() echo.HandlerFunc {
 	return func(c echo.Context) error {
-		backendName := c.Param("name")
+		backendName := model.ResolveBrandName(c.Param("name"))
 
 		uuid, err := uuid.NewUUID()
 		if err != nil {
@@ -259,6 +268,7 @@ func (mgs *BackendEndpointService) DeleteBackendEndpoint() echo.HandlerFunc {
 		// deletion ran under an empty ID and StatusURL pointed at a job that
 		// could never have a status.
 		mgs.backendApplier.EnqueueBackendOp(galleryop.ManagementOp[gallery.GalleryBackend, any]{
+			Origin:             changeorigin.Of(c),
 			ID:                 uuid.String(),
 			Delete:             true,
 			GalleryElementName: backendName,
@@ -351,7 +361,7 @@ func (mgs *BackendEndpointService) UpgradeGuard() *BackendUpgradeGuard {
 // @Router /backends/upgrade/{name} [post]
 func (mgs *BackendEndpointService) UpgradeBackendEndpoint() echo.HandlerFunc {
 	return func(c echo.Context) error {
-		backendName := c.Param("name")
+		backendName := model.ResolveBrandName(c.Param("name"))
 
 		expectedTo, err := ExpectedToOf(c)
 		if err != nil {
@@ -367,6 +377,7 @@ func (mgs *BackendEndpointService) UpgradeBackendEndpoint() echo.HandlerFunc {
 		}
 
 		mgs.backendApplier.EnqueueBackendOp(galleryop.ManagementOp[gallery.GalleryBackend, any]{
+			Origin:             changeorigin.Of(c),
 			ID:                 uuid.String(),
 			GalleryElementName: backendName,
 			Galleries:          mgs.galleries,
@@ -451,10 +462,11 @@ func (mgs *BackendEndpointService) ListAvailableBackendsEndpoint(systemState *sy
 	return func(c echo.Context) error {
 		capabilities := ResolveClusterCapabilities(c.Request().Context(), clusterCapabilities)
 
-		backends, err := gallery.AvailableBackendsForCapabilities(mgs.galleries, systemState, capabilities)
+		backends, failures, err := gallery.AvailableBackendsForCapabilities(mgs.galleries, systemState, capabilities)
 		if err != nil {
 			return err
 		}
+		setGalleryWarnings(c, failures)
 
 		installed := resolveClusterInstalled(c.Request().Context(), clusterInstalled)
 		for _, b := range backends {

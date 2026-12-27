@@ -1,5 +1,15 @@
 [
   {
+    "flag": "accept-workers",
+    "env": [
+      "LOCALAI_ACCEPT_WORKERS"
+    ],
+    "type": "bool",
+    "default": "false",
+    "group": "distributed",
+    "help": "Accept workers on a single-machine instance, with no PostgreSQL and no NATS: workers join with a join token and hold a tunnel to this instance, and their registry is a SQLite file in the data path. Not distributed mode (cannot be set with --distributed): this machine keeps its models and backends, and a model runs on a worker when one can serve it. With authentication off, a join token can be made only from this machine"
+  },
+  {
     "flag": "addon-host-blanket",
     "env": [
       "LOCALAI_ADDON_HOST_BLANKET"
@@ -628,6 +638,26 @@
     "help": "Path containing system backends used for inferencing"
   },
   {
+    "flag": "blob-cache-path",
+    "env": [
+      "LOCALAI_BLOB_CACHE_PATH"
+    ],
+    "type": "string",
+    "group": "storage",
+    "help": "Directory of that cache, on a local disk. The cache uses only the folder localai-blob-cache that it makes there. Default: a folder of this user below the temporary folder"
+  },
+  {
+    "flag": "blob-cache-size-mib",
+    "env": [
+      "LOCALAI_BLOB_CACHE_SIZE_MIB"
+    ],
+    "type": "int",
+    "default": "0",
+    "group": "storage",
+    "help": "Most MiB of local disk for copies of the file contents of the chats, when the files are on a network disk (not S3). 0 is automatic: the smaller of 10 GiB and a tenth of the free disk. -1 is off. Can also be changed at runtime via the blob_cache_size_mib setting",
+    "runtimeKey": "blob_cache_size_mib"
+  },
+  {
     "flag": "chat-start-timeout",
     "env": [
       "LOCALAI_CHAT_START_TIMEOUT"
@@ -771,6 +801,16 @@
     "group": "collections",
     "help": "Maximum chunking size for collection documents (default 400)",
     "runtimeKey": "collections_max_chunking_size"
+  },
+  {
+    "flag": "collections-reranker-model",
+    "env": [
+      "LOCALAI_COLLECTIONS_RERANKER_MODEL"
+    ],
+    "type": "string",
+    "group": "collections",
+    "help": "Reranker model that reorders the results of a collection search (default none)",
+    "runtimeKey": "collections_reranker_model"
   },
   {
     "flag": "collections-state-dir",
@@ -1357,6 +1397,15 @@
     "secret": true
   },
   {
+    "flag": "github-allowed-orgs",
+    "env": [
+      "LOCALAI_GITHUB_ALLOWED_ORGS"
+    ],
+    "type": "list",
+    "group": "auth",
+    "help": "Allow GitHub sign-in only to active members of at least one of these GitHub orgs (comma-separated logins, case-insensitive). Checked at every sign-in. Adds the read:org scope. Empty allows every GitHub user"
+  },
+  {
     "flag": "hf-token",
     "env": [
       "HF_TOKEN"
@@ -1454,6 +1503,16 @@
     "type": "list",
     "group": "models",
     "help": "A list of models to load into memory at startup"
+  },
+  {
+    "flag": "local-inference",
+    "env": [
+      "LOCALAI_LOCAL_INFERENCE"
+    ],
+    "type": "string",
+    "group": "distributed",
+    "help": "Distributed mode: whether this frontend may run a model itself. disabled (the default): never, a request that no worker can serve gets 503. auto: workers first; this frontend loads a model only when no worker node is healthy and no scheduling rule governs the model, and only if the backend is installed on it. Can also be changed at runtime with the local_inference setting.",
+    "runtimeKey": "local_inference"
   },
   {
     "flag": "localai-config-dir",
@@ -1945,6 +2004,15 @@
     "help": "Key file of the P2P peer identity (default: <data path>/p2p/identity.key). It must survive a restart: every paired device and remote knows this server by it"
   },
   {
+    "flag": "p2p-lan-pairing",
+    "env": [
+      "LOCALAI_P2P_LAN_PAIRING"
+    ],
+    "type": "bool",
+    "group": "p2p",
+    "help": "Discover and pair new LocalAI instances on the LAN in share mode (off by default; requires mDNS)"
+  },
+  {
     "flag": "p2p-listen",
     "env": [
       "LOCALAI_P2P_LISTEN_MADDRS"
@@ -1968,6 +2036,15 @@
     "group": "p2p",
     "help": "P2P mode: off, connect (dial out to remotes over P2P, accept nobody; needs no authentication) or share (connect, and accept paired devices; needs authentication)",
     "runtimeKey": "p2p_mode"
+  },
+  {
+    "flag": "p2p-name",
+    "env": [
+      "LOCALAI_P2P_NAME"
+    ],
+    "type": "string",
+    "group": "p2p",
+    "help": "Instance name announced for LAN pairing in share mode (default LocalAI, up to 64 bytes)"
   },
   {
     "flag": "p2p-relay",
@@ -2136,7 +2213,7 @@
     "type": "int",
     "default": "0",
     "group": "models",
-    "help": "Free disk space, in MiB, under which the disk prompt cache is disabled until the free space is above the low mark again. 0 is automatic: 5% of the disk",
+    "help": "Free disk space, in MiB, under which the disk prompt cache is disabled until the free space is above the low mark again. 0 is automatic: 5% of the disk, at most 10 GiB",
     "runtimeKey": "prompt_cache_disk_critical_free_mib"
   },
   {
@@ -2147,7 +2224,7 @@
     "type": "int",
     "default": "0",
     "group": "models",
-    "help": "Free disk space, in MiB, under which the disk prompt cache stops writing and shrinks. 0 is automatic: the larger of 15% of the disk and 10 GiB",
+    "help": "Free disk space, in MiB, under which the disk prompt cache stops writing and shrinks. 0 is automatic: 15% of the disk, between 10 GiB and 50 GiB",
     "runtimeKey": "prompt_cache_disk_low_free_mib"
   },
   {
@@ -2171,6 +2248,28 @@
     "group": "models",
     "help": "Shortest prompt, in tokens, that the disk prompt cache keeps",
     "runtimeKey": "prompt_cache_disk_min_tokens"
+  },
+  {
+    "flag": "prompt-cache-disk-reclaim",
+    "env": [
+      "LOCALAI_PROMPT_CACHE_DISK_RECLAIM"
+    ],
+    "type": "bool",
+    "default": "true",
+    "group": "models",
+    "help": "When the free disk space falls under the low mark of the disk prompt cache, free space that LocalAI owns before the cache pauses: staging leftovers, then cache entries, then previous backend builds. Never deletes a loaded or pinned model",
+    "runtimeKey": "prompt_cache_disk_reclaim"
+  },
+  {
+    "flag": "prompt-cache-disk-reclaim-dry-run",
+    "env": [
+      "LOCALAI_PROMPT_CACHE_DISK_RECLAIM_DRY_RUN"
+    ],
+    "type": "bool",
+    "default": "false",
+    "group": "models",
+    "help": "Make the automatic disk space reclaimer only log what it would delete",
+    "runtimeKey": "prompt_cache_disk_reclaim_dry_run"
   },
   {
     "flag": "prompt-cache-disk-shared",
@@ -2213,6 +2312,170 @@
     "type": "string",
     "group": "models",
     "help": "Directory of the disk prompt cache. Give a directory on a local disk. Default: <data-path>/prompt-cache. On a network disk, or when it is not writable, the disk prompt cache is off"
+  },
+  {
+    "flag": "reclaim-interval",
+    "env": [
+      "LOCALAI_RECLAIM_INTERVAL"
+    ],
+    "type": "duration",
+    "default": "10m",
+    "group": "models",
+    "help": "How often the storage reclaim checks its limits. At least 10s. Can also be changed at runtime via the reclaim_interval setting",
+    "runtimeKey": "reclaim_interval"
+  },
+  {
+    "flag": "reclaim-models-enabled",
+    "env": [
+      "LOCALAI_RECLAIM_MODELS_ENABLED"
+    ],
+    "type": "bool",
+    "default": "false",
+    "group": "models",
+    "help": "Delete the least recently used models when a limit below is passed. Off by default",
+    "runtimeKey": "reclaim_models_enabled"
+  },
+  {
+    "flag": "reclaim-models-max-size",
+    "env": [
+      "LOCALAI_RECLAIM_MODELS_MAX_SIZE"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Most space the models may use, such as 200GB or 500GiB. Empty is no cap",
+    "runtimeKey": "reclaim_models_max_size"
+  },
+  {
+    "flag": "reclaim-models-min-free",
+    "env": [
+      "LOCALAI_RECLAIM_MODELS_MIN_FREE"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Free disk space to keep, as a percentage (10%) or an amount (50GB), or auto. 0 is none. Empty is auto: the low watermark of the disk prompt cache, 15% of the disk between 10 GiB and 50 GiB",
+    "runtimeKey": "reclaim_models_min_free"
+  },
+  {
+    "flag": "reclaim-models-policy",
+    "env": [
+      "LOCALAI_RECLAIM_MODELS_POLICY"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Order of deletion. Only lru is supported. Empty is lru",
+    "runtimeKey": "reclaim_models_policy"
+  },
+  {
+    "flag": "reclaim-models-ttl",
+    "env": [
+      "LOCALAI_RECLAIM_MODELS_TTL"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Delete models not used for this long, such as 7d or 6h. 0 is none. Empty is the default of the models: none",
+    "runtimeKey": "reclaim_models_ttl"
+  },
+  {
+    "flag": "reclaim-outputs-enabled",
+    "env": [
+      "LOCALAI_RECLAIM_OUTPUTS_ENABLED"
+    ],
+    "type": "bool",
+    "default": "false",
+    "group": "models",
+    "help": "Delete the least recently used outputs when a limit below is passed. Off by default",
+    "runtimeKey": "reclaim_outputs_enabled"
+  },
+  {
+    "flag": "reclaim-outputs-max-size",
+    "env": [
+      "LOCALAI_RECLAIM_OUTPUTS_MAX_SIZE"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Most space the outputs may use, such as 200GB or 500GiB. Empty is no cap",
+    "runtimeKey": "reclaim_outputs_max_size"
+  },
+  {
+    "flag": "reclaim-outputs-min-free",
+    "env": [
+      "LOCALAI_RECLAIM_OUTPUTS_MIN_FREE"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Free disk space to keep, as a percentage (10%) or an amount (50GB). 0 is none. Empty is the default of the outputs: none",
+    "runtimeKey": "reclaim_outputs_min_free"
+  },
+  {
+    "flag": "reclaim-outputs-policy",
+    "env": [
+      "LOCALAI_RECLAIM_OUTPUTS_POLICY"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Order of deletion. Only lru is supported. Empty is lru",
+    "runtimeKey": "reclaim_outputs_policy"
+  },
+  {
+    "flag": "reclaim-outputs-ttl",
+    "env": [
+      "LOCALAI_RECLAIM_OUTPUTS_TTL"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Delete outputs not used for this long, such as 7d or 6h. 0 is none. Empty is the default of the outputs: 7d",
+    "runtimeKey": "reclaim_outputs_ttl"
+  },
+  {
+    "flag": "reclaim-staging-enabled",
+    "env": [
+      "LOCALAI_RECLAIM_STAGING_ENABLED"
+    ],
+    "type": "bool",
+    "default": "false",
+    "group": "models",
+    "help": "Delete the least recently used staging when a limit below is passed. Off by default",
+    "runtimeKey": "reclaim_staging_enabled"
+  },
+  {
+    "flag": "reclaim-staging-max-size",
+    "env": [
+      "LOCALAI_RECLAIM_STAGING_MAX_SIZE"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Most space the staging may use, such as 200GB or 500GiB. Empty is no cap",
+    "runtimeKey": "reclaim_staging_max_size"
+  },
+  {
+    "flag": "reclaim-staging-min-free",
+    "env": [
+      "LOCALAI_RECLAIM_STAGING_MIN_FREE"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Free disk space to keep, as a percentage (10%) or an amount (50GB). 0 is none. Empty is the default of the staging: none",
+    "runtimeKey": "reclaim_staging_min_free"
+  },
+  {
+    "flag": "reclaim-staging-policy",
+    "env": [
+      "LOCALAI_RECLAIM_STAGING_POLICY"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Order of deletion. Only lru is supported. Empty is lru",
+    "runtimeKey": "reclaim_staging_policy"
+  },
+  {
+    "flag": "reclaim-staging-ttl",
+    "env": [
+      "LOCALAI_RECLAIM_STAGING_TTL"
+    ],
+    "type": "string",
+    "group": "models",
+    "help": "Delete staging not used for this long, such as 7d or 6h. 0 is none. Empty is the default of the staging: 6h",
+    "runtimeKey": "reclaim_staging_ttl"
   },
   {
     "flag": "registration-require-auth",
@@ -2578,7 +2841,7 @@
     "type": "int",
     "default": "200",
     "group": "backends",
-    "help": "Most finished upgrade runs kept; the oldest beyond it are removed (-1 keeps any number)"
+    "help": "Most finished upgrade runs, and most other changes of the change log, kept; the oldest beyond it are removed (-1 keeps any number)"
   },
   {
     "flag": "upgrade-run-retention-days",
@@ -2588,7 +2851,7 @@
     "type": "int",
     "default": "30",
     "group": "backends",
-    "help": "Days to keep finished upgrade runs (-1 keeps them forever)"
+    "help": "Days to keep finished upgrade runs and the other changes of the change log (-1 keeps them forever)"
   },
   {
     "flag": "upload-limit",
@@ -2626,6 +2889,26 @@
     "flag": "version",
     "type": "bool",
     "help": ""
+  },
+  {
+    "flag": "voice-profile-bytes-per-user",
+    "env": [
+      "LOCALAI_VOICE_PROFILE_BYTES_PER_USER"
+    ],
+    "type": "int",
+    "default": "104857600",
+    "group": "auth",
+    "help": "Most bytes of reference audio the voice profiles of one user who is not an administrator may hold in total. 0 means no limit: with open registration, any account can then fill the disk. Administrators have no limit"
+  },
+  {
+    "flag": "voice-profiles-per-user",
+    "env": [
+      "LOCALAI_VOICE_PROFILES_PER_USER"
+    ],
+    "type": "int",
+    "default": "20",
+    "group": "auth",
+    "help": "Most voice profiles one user who is not an administrator may own. 0 means no limit. Administrators have no limit"
   },
   {
     "flag": "vram-budget",
@@ -2722,5 +3005,25 @@
     "type": "list",
     "group": "api",
     "help": "IPs advertised as the host ICE candidates for /v1/realtime WebRTC instead of every local interface. Set to the reachable host/LAN IP when running under Docker host networking or NAT, where pion otherwise offers unreachable bridge addresses and the connection drops after ICE consent checks fail."
+  },
+  {
+    "flag": "worker-history-daily-retention-days",
+    "env": [
+      "LOCALAI_WORKER_HISTORY_DAILY_RETENTION_DAYS"
+    ],
+    "type": "int",
+    "group": "api",
+    "help": "Days to keep the daily worker history, 1 to 90 (default: 90)",
+    "runtimeKey": "worker_history_daily_retention_days"
+  },
+  {
+    "flag": "worker-history-retention-days",
+    "env": [
+      "LOCALAI_WORKER_HISTORY_RETENTION_DAYS"
+    ],
+    "type": "int",
+    "group": "api",
+    "help": "Days to keep the 5-minute worker history, 1 to 90 (default: 7)",
+    "runtimeKey": "worker_history_retention_days"
   }
 ]

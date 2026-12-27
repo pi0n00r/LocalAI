@@ -15,6 +15,7 @@ import (
 	"github.com/mudler/xlog"
 
 	"github.com/mudler/LocalAI/core/http/auth"
+	"github.com/mudler/LocalAI/core/http/changeorigin"
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/galleryop"
 	"github.com/mudler/LocalAI/core/services/notify"
@@ -51,6 +52,8 @@ const (
 	ErrTypeUpstream         = "fetch_failed"
 	ErrTypeChatsUnsupported = "chat_switch_unavailable"
 	ErrTypeRateLimited      = "rate_limited"
+	ErrTypeConfirmAddress   = "confirm_address"
+	ErrTypeSecretAgain      = "secret_again"
 )
 
 // ChatSwitch keeps the plugins a chat has switched off (spec 6.6). The chats
@@ -112,9 +115,9 @@ func (h *Handlers) actor(c echo.Context) (plugins.Actor, bool) {
 			_ = apiError(c, http.StatusUnauthorized, "authentication_error", "Authentication required")
 			return plugins.Actor{}, false
 		}
-		return plugins.Actor{ID: notify.AnonymousPrincipal, Admin: true}, true
+		return plugins.Actor{ID: notify.AnonymousPrincipal, Admin: true, Via: string(changeorigin.Of(c).Source)}, true
 	}
-	return plugins.Actor{ID: u.ID, Admin: u.Role == auth.RoleAdmin}, true
+	return plugins.Actor{ID: u.ID, Admin: u.Role == auth.RoleAdmin, Via: string(changeorigin.Of(c).Source)}, true
 }
 
 // prepare returns the service and the caller, or answers and returns false.
@@ -139,23 +142,10 @@ func (h *Handlers) prepare(c echo.Context) (*plugins.Service, plugins.Actor, boo
 //  3. It carries no tool, agent or MCP marker.
 //  4. ConfirmHeader equals confirm, which a form post or a link cannot set.
 func (h *Handlers) humanSurface(c echo.Context, confirm string) bool {
-	r := c.Request()
-	hd := r.Header
-	if confirm == "" || hd.Get(ConfirmHeader) != confirm {
+	if confirm == "" || c.Request().Header.Get(ConfirmHeader) != confirm {
 		return false
 	}
-	for _, name := range []string{"Authorization", "X-Api-Key", "Xi-Api-Key"} {
-		if hd.Get(name) != "" {
-			return false
-		}
-	}
-	if auth.GetAPIKey(c) != nil || !auth.IsWebSession(c, h.d.AuthOn) {
-		return false
-	}
-	if auth.HasToolContext(hd) {
-		return false
-	}
-	return auth.SameOriginFetch(r)
+	return auth.IsOwnTab(c, h.d.AuthOn)
 }
 
 // fail maps an error of the service to its answer (spec 16).
@@ -186,6 +176,10 @@ func fail(c echo.Context, err error) error {
 		return apiError(c, http.StatusConflict, ErrTypeNoUpdate, err.Error())
 	case errors.Is(err, plugins.ErrNeedsReenable):
 		return apiError(c, http.StatusConflict, ErrTypeNeedsReenable, err.Error())
+	case errors.Is(err, plugins.ErrConfirmAddress):
+		return apiError(c, http.StatusConflict, ErrTypeConfirmAddress, err.Error())
+	case errors.Is(err, plugins.ErrSecretAgain):
+		return apiError(c, http.StatusConflict, ErrTypeSecretAgain, err.Error())
 	case errors.Is(err, plugins.ErrDigestMismatch), errors.Is(err, content.ErrDigestMismatch):
 		return apiError(c, http.StatusConflict, ErrTypeDigestMismatch, err.Error())
 	case errors.Is(err, store.ErrConflict):

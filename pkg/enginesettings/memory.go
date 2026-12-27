@@ -35,10 +35,6 @@ const ProfileSetConcurrency = "concurrency"
 // much of the model goes to the GPU, llama.cpp's own fitting or the person.
 const ProfileSetPlacement = "placement"
 
-// ProfileSetPatches is the Set of the patch profiles: the LocalAI speed
-// patches as the patches decide (every switch unset), or all of them off.
-const ProfileSetPatches = "patches"
-
 // PresetMemory is the part of a profile that depends on the memory kind.
 type PresetMemory struct {
 	// Settings are merged over the profile's own settings for this kind. A
@@ -51,6 +47,11 @@ type PresetMemory struct {
 	// MinMemory is the smallest device memory, in bytes, the profile is
 	// offered for. 0: any.
 	MinMemory uint64 `json:"min_memory,omitempty"`
+	// MinHostMemory is the system memory, in bytes, a value in host RAM (a
+	// cache) asks for, whatever the device. A client warns below it and still
+	// offers the profile: the machine it reads may not be the one that runs
+	// the model. 0: any.
+	MinHostMemory uint64 `json:"min_host_memory,omitempty"`
 	// Unsupported: the profile is not offered for this kind; Note says why.
 	Unsupported bool `json:"unsupported,omitempty"`
 	// Note is the trade-off of the profile on this kind. Optional.

@@ -94,6 +94,12 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 	registerRemoteRoutes(router, app.Remotes, adminMiddleware)
 	registerFederationRoutes(router, app.Federation, adminMiddleware)
 
+	// Storage reclaim: what is on disk per category, and a plan or a run of the
+	// reclaim. Administrators only. The enforcer exists whatever the gallery
+	// setting is, so the routes stay outside the gallery block.
+	router.GET("/api/storage", localai.StorageStatusEndpoint(app.Reclaimer()), adminMiddleware)
+	router.POST("/api/storage/reclaim", localai.StorageReclaimEndpoint(app.Reclaimer()), adminMiddleware)
+
 	// LocalAI API endpoints
 	if !appConfig.DisableGalleryEndpoint {
 		// The old server-rendered import and edit pages are gone. Both URLs
@@ -103,6 +109,7 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 		modelGalleryEndpointService := localai.CreateModelGalleryEndpointService(appConfig, galleryService, cl)
 		router.POST("/models/apply", modelGalleryEndpointService.ApplyModelGalleryEndpoint(), adminMiddleware)
 		router.POST("/models/delete/:name", modelGalleryEndpointService.DeleteModelGalleryEndpoint(), adminMiddleware)
+		router.POST("/models/simulate", localai.SimulateGalleryEndpoint(appConfig), adminMiddleware)
 
 		router.GET("/models/available", modelGalleryEndpointService.ListModelFromGalleryEndpoint(appConfig.SystemState), adminMiddleware)
 		router.GET("/models/galleries", modelGalleryEndpointService.ListModelGalleriesEndpoint(), adminMiddleware)
@@ -180,6 +187,9 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 		router.POST("/api/models/:name/adopt", localai.AdoptModelEndpoint(upgradeDeps), adminMiddleware)
 		// Custom model import endpoint
 		router.POST("/models/import", localai.ImportModelEndpoint(cl, galleryService, appConfig, opcache), adminMiddleware)
+
+		// Fetch one weight file (such as a LoRA adapter) into the models directory.
+		router.POST("/api/models/files", localai.InstallModelFileEndpoint(appConfig), adminMiddleware)
 
 		// URI model import endpoint
 		router.POST("/models/import-uri", localai.ImportModelURIEndpoint(cl, appConfig, galleryService, opcache), adminMiddleware)
@@ -399,11 +409,11 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 	// /backend/load is the inverse of /backend/shutdown: pre-load a model (or all
 	// of a realtime pipeline's sub-models) into memory so clients can drive
 	// warm-up explicitly instead of paying the cold-start cost on first use.
-	router.POST("/backend/load", localai.LoadModelEndpoint(cl, ml, appConfig), adminMiddleware)
+	router.POST("/backend/load", localai.LoadModelEndpoint(cl, ml, appConfig, app.FailoverManager()), adminMiddleware)
 	// The v1/* urls are exactly the same as above - makes local e2e testing easier if they are registered.
 	router.GET("/v1/backend/monitor", localai.BackendMonitorEndpoint(backendMonitorService), adminMiddleware)
 	router.POST("/v1/backend/shutdown", localai.BackendShutdownEndpoint(backendMonitorService), adminMiddleware)
-	router.POST("/v1/backend/load", localai.LoadModelEndpoint(cl, ml, appConfig), adminMiddleware)
+	router.POST("/v1/backend/load", localai.LoadModelEndpoint(cl, ml, appConfig, app.FailoverManager()), adminMiddleware)
 
 	// Traces and backend logs (monitoring)
 	router.GET("/api/traces", localai.GetAPITracesEndpoint(), adminMiddleware)
@@ -414,18 +424,22 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 	router.GET("/api/backend-traces", localai.GetBackendTracesEndpoint(), adminMiddleware)
 	router.GET("/api/backend-traces/:id", localai.GetBackendTraceEndpoint(), adminMiddleware)
 	router.POST("/api/backend-traces/clear", localai.ClearBackendTracesEndpoint(), adminMiddleware)
-	// Backend logs — standalone only (distributed mode uses node-proxied routes)
-	if !appConfig.Distributed.Enabled {
-		router.GET("/api/backend-logs", localai.ListBackendLogsEndpoint(ml), adminMiddleware)
-		router.GET("/api/backend-logs/:modelId", localai.GetBackendLogsEndpoint(ml), adminMiddleware)
-		router.POST("/api/backend-logs/:modelId/clear", localai.ClearBackendLogsEndpoint(ml), adminMiddleware)
-		router.GET("/ws/backend-logs/:modelId", localai.BackendLogsWebSocketEndpoint(ml), adminMiddleware)
-	}
+	// The logs of the backends that this process started. A distributed
+	// frontend serves them too: with local_inference set to auto it can run a
+	// model itself. The logs of a worker are on the node routes.
+	router.GET("/api/backend-logs", localai.ListBackendLogsEndpoint(ml), adminMiddleware)
+	router.GET("/api/backend-logs/:modelId", localai.GetBackendLogsEndpoint(ml), adminMiddleware)
+	router.POST("/api/backend-logs/:modelId/clear", localai.ClearBackendLogsEndpoint(ml), adminMiddleware)
+	router.GET("/ws/backend-logs/:modelId", localai.BackendLogsWebSocketEndpoint(ml), adminMiddleware)
+
+	// How the last load of each model ended, here and on the workers.
+	router.GET("/api/load-outcomes", localai.ListLoadOutcomesEndpoint(app.LoadOutcomes(), loadOutcomeScope(cl, ml, app)), adminMiddleware)
+	router.POST("/api/load-outcomes/dismiss", localai.DismissLoadOutcomeEndpoint(app.LoadOutcomes()), adminMiddleware)
 
 	// Score (logprob over candidate continuations) — admin-only smoke-test
 	// surface for the gRPC Score primitive. Production consumers should
 	// use application.ScorerFactory() directly rather than HTTP.
-	router.POST("/api/score", localai.ScoreEndpoint(cl, ml, appConfig), adminMiddleware)
+	router.POST("/api/score", localai.ScoreEndpoint(cl, ml, appConfig, app.FailoverManager()), adminMiddleware)
 
 	router.GET("/version", func(c echo.Context) error {
 		return c.JSON(200, struct {
@@ -435,31 +449,7 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 
 	// Agent discovery endpoint
 	router.GET("/.well-known/localai.json", func(c echo.Context) error {
-		monitoringRoutes := map[string]string{
-			"metrics":              "/metrics",
-			"backend_monitor":      "/backend/monitor",
-			"backend_shutdown":     "/backend/shutdown",
-			"backend_load":         "/backend/load",
-			"system":               "/system",
-			"version":              "/version",
-			"traces":               "/api/traces",
-			"traces_summary":       "/api/traces/summary",
-			"trace":                "/api/traces/:id",
-			"traces_clear":         "/api/traces/clear",
-			"backend_traces":       "/api/backend-traces",
-			"backend_trace":        "/api/backend-traces/:id",
-			"backend_traces_clear": "/api/backend-traces/clear",
-		}
-		if !appConfig.Distributed.Enabled {
-			monitoringRoutes["backend_logs"] = "/api/backend-logs"
-			monitoringRoutes["backend_logs_model"] = "/api/backend-logs/:modelId"
-			monitoringRoutes["backend_logs_clear"] = "/api/backend-logs/:modelId/clear"
-			monitoringRoutes["backend_logs_ws"] = "/ws/backend-logs/:modelId"
-		} else {
-			monitoringRoutes["node_backend_logs"] = "/api/nodes/:id/backend-logs"
-			monitoringRoutes["node_backend_logs_model"] = "/api/nodes/:id/backend-logs/:modelId"
-			monitoringRoutes["node_backend_logs_ws"] = "/ws/nodes/:id/backend-logs/:modelId"
-		}
+		monitoringRoutes := discoveryMonitoringRoutes(appConfig.Distributed.Enabled)
 		return c.JSON(200, map[string]any{
 			"version": internal.PrintableVersion(),
 			// Flat endpoint list for backwards compatibility
@@ -545,6 +535,7 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 					"devices":       "/api/p2p/devices",
 					"relays":        "/api/p2p/relays",
 					"split_workers": "/api/p2p/split-workers",
+					"groups":        "/api/p2p/groups",
 				},
 				"settings": map[string]string{
 					"get":    "/api/settings",
@@ -638,7 +629,7 @@ func RegisterLocalAIRoutes(router *echo.Echo,
 	if evaluator != nil && !appConfig.DisableMCP {
 		chatCompressor := compressionservice.New(
 			compressionservice.CounterFunc(tokens.CountMessages),
-			compressionservice.NewInferenceSummarizer(cl, ml, appConfig),
+			compressionservice.NewInferenceSummarizer(cl, ml, appConfig, app.FailoverManager()),
 		)
 		var agentControl mcpTools.AgentControl
 		if d := app.Distributed(); d != nil {
@@ -717,4 +708,37 @@ func UpgradeRunDepsFor(app *application.Application) localai.UpgradeRunDeps {
 			return addonendpoints.RunPrincipal(c, app.AuthDB(), app.AddonOwnershipMode())
 		},
 	}
+}
+
+// discoveryMonitoringRoutes lists the monitoring routes of the discovery
+// document. The logs of the backends of this process are on every instance.
+// A distributed frontend also has the logs of its workers.
+func discoveryMonitoringRoutes(distributed bool) map[string]string {
+	routes := map[string]string{
+		"metrics":              "/metrics",
+		"backend_monitor":      "/backend/monitor",
+		"backend_shutdown":     "/backend/shutdown",
+		"backend_load":         "/backend/load",
+		"system":               "/system",
+		"version":              "/version",
+		"traces":               "/api/traces",
+		"traces_summary":       "/api/traces/summary",
+		"trace":                "/api/traces/:id",
+		"traces_clear":         "/api/traces/clear",
+		"backend_traces":       "/api/backend-traces",
+		"backend_trace":        "/api/backend-traces/:id",
+		"backend_traces_clear": "/api/backend-traces/clear",
+		"load_outcomes":        "/api/load-outcomes",
+		"load_outcome_dismiss": "/api/load-outcomes/dismiss",
+		"backend_logs":         "/api/backend-logs",
+		"backend_logs_model":   "/api/backend-logs/:modelId",
+		"backend_logs_clear":   "/api/backend-logs/:modelId/clear",
+		"backend_logs_ws":      "/ws/backend-logs/:modelId",
+	}
+	if distributed {
+		routes["node_backend_logs"] = "/api/nodes/:id/backend-logs"
+		routes["node_backend_logs_model"] = "/api/nodes/:id/backend-logs/:modelId"
+		routes["node_backend_logs_ws"] = "/ws/nodes/:id/backend-logs/:modelId"
+	}
+	return routes
 }

@@ -62,12 +62,32 @@ type Request struct {
 	// that declares PrivacyFeatureLevel or higher. An add-on asks
 	// KeepsContent before it keeps anything of the call.
 	Privacy string `json:"privacy,omitempty" swaggerignore:"true"`
+	// AgentLimit is the resources of this add-on that the agent of the call
+	// may use. The host sets it alone, from the saved agent, and only for an
+	// add-on that declares AgentScopeFeatureLevel or higher; it is dropped
+	// from any request a caller sends. Absent means no limit.
+	AgentLimit *AgentLimit `json:"agentLimit,omitempty" swaggerignore:"true"`
 	// IdempotencyKey is the same on every attempt of one call, such as a
 	// step of an automation that the host retries, or a call a person
 	// approved. A tool that declares idempotent acts once per key. The host
 	// sets it alone, and only for an add-on that declares
 	// ActionsFeatureLevel or higher. Empty: the call has no key.
 	IdempotencyKey string `json:"idempotencyKey,omitempty" swaggerignore:"true"`
+	// Requester says who asked, for a call of a turn in which messages of a
+	// chat platform take part. The host sets it alone, and only for an add-on
+	// that declares RequesterFeatureLevel or higher; it is dropped from any
+	// request a caller sends. Absent means the owner, or nobody (a run that
+	// started by itself).
+	Requester *Requester `json:"requester,omitempty" swaggerignore:"true"`
+	// Language is the language of the person the call works for, as a BCP 47
+	// tag such as "it" or "pt-BR" (see RequestLanguage for where the host
+	// takes it from). An add-on writes the words that reach the person in
+	// it, such as an undo summary, a refusal or the text of a card, and falls
+	// back to its own default for a tag it has no words for (MatchLanguage
+	// picks the nearest). The host sets it alone, and only for an add-on that
+	// declares LanguageFeatureLevel or higher; it is dropped from any request
+	// a caller sends. Absent means the host does not know the language.
+	Language string `json:"language,omitempty" swaggerignore:"true"`
 }
 type Authority struct {
 	Actor     Actor     `json:"actor"`
@@ -166,6 +186,9 @@ func (v Envelope) Validate(now time.Time, l Limits) error {
 	}
 	if !ValidPrivacy(r.Privacy) {
 		return errors.New("invalid privacy level")
+	}
+	if !ValidAgentLimit(r.AgentLimit) {
+		return errors.New("invalid agent limit")
 	}
 	if !ValidIdempotencyKey(r.IdempotencyKey) {
 		return errors.New("invalid idempotency key")

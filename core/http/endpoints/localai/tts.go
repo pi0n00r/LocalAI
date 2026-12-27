@@ -42,6 +42,9 @@ func TTSEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, appConfig 
 			return echo.ErrBadRequest
 		}
 
+		if err := backend.CheckRequestParams(input.Params); err != nil {
+			return echo.NewHTTPError(http.StatusBadRequest, err.Error()).SetInternal(err)
+		}
 		if err := applyTTSSpeed(input); err != nil {
 			return err
 		}
@@ -49,7 +52,7 @@ func TTSEndpoint(cl *config.ModelConfigLoader, ml *model.ModelLoader, appConfig 
 		xlog.Debug("LocalAI TTS Request received", "model", input.Model)
 
 		if cfg.Backend == "" && input.Backend != "" {
-			cfg.Backend = input.Backend
+			cfg.Backend = model.ResolveModelBackend(input.Backend)
 		}
 
 		if input.Language != "" {

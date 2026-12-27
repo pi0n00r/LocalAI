@@ -152,6 +152,28 @@ func revokeAPIKeyHandler(db *gorm.DB, onRevoke func(ctx context.Context, ownerID
 // AddonMeta names an installed add-on in the answer of AdminFeaturesHandler.
 type AddonMeta = auth.AddonMeta
 
+// UserLimitHandler answers GET /api/auth/user-limit with the most accounts this
+// server allows (max, 0 when there is no limit) and the places in use (used).
+// Mount it behind the admin check.
+//
+// @Summary Show the account limit (admin)
+// @Description Returns max, the most accounts the server allows (0 means no limit), and used, the accounts that take a place. Agent workers take none.
+// @Tags auth
+// @Produce json
+// @Success 200 {object} map[string]int
+// @Failure 403 {object} map[string]string
+// @Failure 500 {object} map[string]string
+// @Router /api/auth/user-limit [get]
+func UserLimitHandler(db *gorm.DB) echo.HandlerFunc {
+	return func(c echo.Context) error {
+		used, err := auth.CountSeatUsers(db)
+		if err != nil {
+			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to count users"})
+		}
+		return c.JSON(http.StatusOK, map[string]int{"max": auth.UserLimit(), "used": int(used)})
+	}
+}
+
 // AdminFeaturesHandler lists the features an administrator can grant, with
 // the default in force for each one and whether that default is configurable,
 // the names of the installed models and the installed add-ons. listAddons
@@ -503,12 +525,13 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 		user := auth.GetUser(c)
 		if user != nil {
 			userResp := map[string]any{
-				"id":        user.ID,
-				"email":     user.Email,
-				"name":      user.Name,
-				"avatarUrl": user.AvatarURL,
-				"role":      user.Role,
-				"provider":  user.Provider,
+				"id":             user.ID,
+				"email":          user.Email,
+				"name":           user.Name,
+				"avatarUrl":      user.AvatarURL,
+				"role":           user.Role,
+				"provider":       user.Provider,
+				"browserSession": auth.GetSource(c) == auth.UsageSourceWeb && !auth.HeaderAuthenticated(c),
 			}
 			if authEnabled {
 				userResp["permissions"] = auth.GetPermissionMapForUser(db, user)
@@ -607,6 +630,7 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 			auth.OAuthParams{
 				GitHubClientID:     appConfig.Auth.GitHubClientID,
 				GitHubClientSecret: appConfig.Auth.GitHubClientSecret,
+				GitHubAllowedOrgs:  appConfig.Auth.GitHubAllowedOrgs,
 				OIDCIssuer:         appConfig.Auth.OIDCIssuer,
 				OIDCClientID:       appConfig.Auth.OIDCClientID,
 				OIDCClientSecret:   appConfig.Auth.OIDCClientSecret,
@@ -676,13 +700,22 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 		var validInvite *auth.InviteCode
 		var status string
 
-		txErr := db.Transaction(func(tx *gorm.DB) error {
+		txErr := auth.WithUserSeats(db, func(tx *gorm.DB) error {
 			// Check for duplicate email with local provider (#6: return generic response)
 			var existing auth.User
 			if err := tx.Where("email = ? AND provider = ?", body.Email, auth.ProviderLocal).First(&existing).Error; err == nil {
 				// Account exists — return nil to signal generic success
 				user = nil
 				return nil
+			}
+
+			// Refuse a new account when the user limit is reached. This runs
+			// before any invite is consumed.
+			if err := auth.LockUserSeats(tx); err != nil {
+				return err
+			}
+			if err := auth.CheckUserSeat(tx); err != nil {
+				return err
 			}
 
 			// Local registration proves control of a password, not of the email
@@ -733,6 +766,12 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 		})
 
 		if txErr != nil {
+			if errors.Is(txErr, auth.ErrUserLimit) {
+				return c.JSON(http.StatusForbidden, map[string]string{
+					"error":   "user_limit_reached",
+					"message": "This server has reached its user limit. Ask an administrator.",
+				})
+			}
 			msg := txErr.Error()
 			if msg == "invite_required" {
 				return c.JSON(http.StatusBadRequest, map[string]string{"error": "an invite code is required to register"})
@@ -806,8 +845,11 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 			return c.JSON(http.StatusForbidden, map[string]string{"error": "account pending admin approval"})
 		}
 
-		sessionID, err := auth.CreateSession(db, user.ID, appConfig.Auth.APIKeyHMACSecret)
+		sessionID, err := auth.CreatePasswordSession(db, user.ID, user.CredentialVersion, appConfig.Auth.APIKeyHMACSecret)
 		if err != nil {
+			if errors.Is(err, auth.ErrCredentialsChanged) {
+				return c.JSON(http.StatusUnauthorized, map[string]string{"error": "invalid email or password"})
+			}
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to create session"})
 		}
 		auth.SetSessionCookie(c, sessionID)
@@ -952,16 +994,11 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to hash password"})
 		}
 
-		if err := db.Model(&auth.User{}).Where("id = ?", user.ID).Update("password_hash", hash).Error; err != nil {
-			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to update password"})
-		}
-
-		// Invalidate all existing sessions for this user
-		auth.DeleteUserSessions(db, user.ID)
-
-		// Create a fresh session for the current request
-		newSessionID, err := auth.CreateSession(db, user.ID, appConfig.Auth.APIKeyHMACSecret)
+		newSessionID, err := auth.ChangePassword(db, user.ID, hash, user.CredentialVersion, appConfig.Auth.APIKeyHMACSecret)
 		if err != nil {
+			if errors.Is(err, auth.ErrCredentialsChanged) {
+				return c.JSON(http.StatusConflict, map[string]string{"error": "credentials changed; retry with the current password"})
+			}
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to create session"})
 		}
 		auth.SetSessionCookie(c, newSessionID)
@@ -976,11 +1013,7 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 			return c.JSON(http.StatusUnauthorized, map[string]string{"error": "not authenticated"})
 		}
 
-		// Delete all sessions
-		auth.DeleteUserSessions(db, user.ID)
-
-		// Create a fresh session for the current request
-		newSessionID, err := auth.CreateSession(db, user.ID, appConfig.Auth.APIKeyHMACSecret)
+		newSessionID, err := auth.RevokeUserSessions(db, user.ID, appConfig.Auth.APIKeyHMACSecret)
 		if err != nil {
 			auth.ClearSessionCookie(c)
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to create session"})
@@ -1194,6 +1227,9 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 		return names
 	}, app.InstalledAddonMeta), adminMw)
 
+	// GET /api/auth/user-limit - the account limit and the places used
+	e.GET("/api/auth/user-limit", UserLimitHandler(db), adminMw)
+
 	// PUT /api/auth/admin/features/:feature/default - change the default of a feature
 	e.PUT("/api/auth/admin/features/:feature/default", AdminSetFeatureDefaultHandler(db), adminMw)
 
@@ -1286,11 +1322,10 @@ func RegisterAuthRoutes(e *echo.Echo, app *application.Application) {
 			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to hash password"})
 		}
 
-		if err := db.Model(&auth.User{}).Where("id = ?", targetID).Update("password_hash", hash).Error; err != nil {
-			return c.JSON(http.StatusInternalServerError, map[string]string{"error": "failed to update password"})
+		if err := auth.ReplacePassword(db, targetID, hash); err != nil {
+			status, msg := adminPasswordResetError(err)
+			return c.JSON(status, map[string]string{"error": msg})
 		}
-
-		auth.DeleteUserSessions(db, targetID)
 
 		return c.JSON(http.StatusOK, map[string]string{"message": "password reset successfully"})
 	}, adminMw)
@@ -1593,4 +1628,19 @@ func isValidLegacyKey(token string, appConfig *config.ApplicationConfig) bool {
 		}
 	}
 	return false
+}
+
+// adminPasswordResetError maps a failed administrative password reset to its
+// HTTP status and message. The account can be deleted or switch to another
+// provider between the route's checks and the reset transaction.
+func adminPasswordResetError(err error) (int, string) {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return http.StatusNotFound, "user not found"
+	case errors.Is(err, auth.ErrPasswordAccountNotLocal):
+		return http.StatusBadRequest, "password reset is only available for local accounts"
+	case errors.Is(err, auth.ErrCredentialsChanged):
+		return http.StatusConflict, "the account changed during the reset, try again"
+	}
+	return http.StatusInternalServerError, "failed to update password"
 }

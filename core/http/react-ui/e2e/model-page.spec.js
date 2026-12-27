@@ -517,6 +517,7 @@ test.describe('Model page - an installed model', () => {
   })
 
   test('Logs shows the backend output of the model in the log viewer', async ({ page }) => {
+    await page.route('**/api/backend-logs', route => route.fulfill({ json: ['qwen3-14b-instruct'] }))
     await page.routeWebSocket('**/ws/backend-logs/**', ws => {
       ws.send(JSON.stringify({ type: 'initial', lines: [
         { timestamp: '2026-10-07T12:03:58Z', stream: 'stdout', text: 'Loading model qwen3-14b-instruct' },
@@ -526,7 +527,7 @@ test.describe('Model page - an installed model', () => {
     await setup(page, {}, '/app/models/qwen3-14b-instruct?tab=logs')
     await expect(page.getByTestId('model-page-logs')).toContainText('Loading model qwen3-14b-instruct')
     await expect(page.getByTestId('model-page-logs')).toContainText('rope scaling set to yarn')
-    await expect(page.getByTestId('model-page-logs').getByRole('button', { name: 'Export' })).toBeVisible()
+    await expect(page.getByTestId('model-page-logs').getByRole('button', { name: 'Download' })).toBeVisible()
     await expect(page.getByTestId('model-page-logs').locator('.page-title')).toHaveCount(0)
   })
 
@@ -548,9 +549,10 @@ test.describe('Model page - an installed model', () => {
 })
 
 test.describe('Model page - states', () => {
-  test('loading shows a skeleton, not a half page', async ({ page }) => {
+  test('the model page shows a ripple while loading', async ({ page }) => {
     await setup(page, { listingDelay: 1500 }, '/app/models/qwen3-32b-instruct')
     await expect(page.getByTestId('model-page')).toHaveAttribute('data-state', 'loading')
+    await expect(page.getByTestId('model-page').locator('.page-loading__ripple')).toBeVisible()
     await expect(page.getByRole('status', { name: 'Loading the model' })).toBeVisible()
     await expect(name(page)).toHaveText('qwen3-32b-instruct', { timeout: 10_000 })
   })
@@ -655,5 +657,35 @@ test.describe('Model page - phone', () => {
     await expect(page.getByTestId('placement')).toBeVisible()
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
     expect(overflow).toBeLessThanOrEqual(1)
+  })
+})
+
+test.describe('Model page - where it runs', () => {
+  const node = { id: 'n1', name: 'alpha', node_type: 'backend', status: 'healthy', total_vram: 24 * GB }
+  async function cluster(page, rules) {
+    await mockLedger(page)
+    await mockPlacement(page)
+    await page.route('**/api/nodes', route => route.fulfill({ json: [node] }))
+    await page.route('**/api/nodes/models', route => route.fulfill({ json: [{ node_id: 'n1', model_name: 'qwen3-14b-instruct', state: 'loaded', in_flight: 0, replica_index: 0 }] }))
+    await page.route('**/api/nodes/scheduling', route => route.fulfill({ json: rules }))
+    await page.goto('/app/models/qwen3-14b-instruct')
+  }
+
+  test('a cluster lists the workers and links the rule', async ({ page }) => {
+    await cluster(page, [{ id: 'r1', model_name: 'qwen3-14b-instruct', min_replicas: 1, max_replicas: 2 }])
+    await expect(page.getByTestId('model-where').getByRole('link', { name: 'alpha' })).toHaveAttribute('href', '/app/nodes/n1', { timeout: 15_000 })
+    await expect(page.getByTestId('model-rule').getByRole('link', { name: 'Edit rule' })).toHaveAttribute('href', '/app/scheduling?rule=qwen3-14b-instruct')
+  })
+
+  test('a model without a rule offers to add one', async ({ page }) => {
+    await cluster(page, [])
+    await expect(page.getByTestId('model-rule').getByRole('link', { name: 'Add rule' })).toBeVisible({ timeout: 15_000 })
+  })
+
+  test('a single install has neither section', async ({ page }) => {
+    await setup(page, {}, '/app/models/qwen3-14b-instruct')
+    await expect(name(page)).toHaveText('qwen3-14b-instruct')
+    await expect(page.getByTestId('model-where')).toHaveCount(0)
+    await expect(page.getByTestId('model-rule')).toHaveCount(0)
   })
 })

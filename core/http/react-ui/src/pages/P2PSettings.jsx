@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { useOutletContext, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
-import { Callout, LoadError, SkeletonRows } from '../components/ui'
+import { Callout, LoadError, PageLoading } from '../components/ui'
 import { HubHeader } from '../components/hub/HubHeader'
 import P2PTabs from '../components/p2p/P2PTabs'
 import { p2pRelaysApi, settingsApi } from '../utils/api'
@@ -99,17 +99,17 @@ export default function P2PSettings() {
 
   if (error) {
     return (
-      <div className="page page--wide st-page" data-testid="p2p-settings-page">
+      <div className="page page--medium st-page" data-testid="p2p-settings-page">
         <h1 className="dk-sr-only">{t('title')}</h1>
         <P2PTabs />
         <LoadError title={t('loadError')} error={error} onRetry={load} />
       </div>
     )
   }
-  if (!settings) return <div className="page page--wide st-page"><SkeletonRows /></div>
+  if (!settings) return <div className="page page--medium st-page"><PageLoading /></div>
 
   return (
-    <div className="page page--wide st-page" data-testid="p2p-settings-page" data-mode={mode}>
+    <div className="page page--medium st-page" data-testid="p2p-settings-page" data-mode={mode}>
       <h1 className="dk-sr-only">{t('title')}</h1>
       <HubHeader supporting={<p className="st-lede">{t(`lede.${mode}`)}</p>} />
       <P2PTabs />

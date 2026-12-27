@@ -39,6 +39,27 @@ func CheckSeed(s mcpconns.Store) {
 // Run registers the store specs. Call it inside a Describe.
 func Run(newStore NewStore) {
 	ctx := context.Background()
+	It("rejects stale OAuth grant writes after rotation or deletion", func() {
+		s := newStore()
+		c := conn("c1", "u1", "Docs")
+		c.Secrets = nil
+		Expect(s.Put(ctx, c)).To(Succeed())
+		old, err := s.Get(ctx, c.ID)
+		Expect(err).NotTo(HaveOccurred())
+		next := old
+		next.OAuth = true
+		next.Secrets = []byte("first")
+		Expect(s.Replace(ctx, old, next)).To(Succeed())
+		latest, err := s.Get(ctx, c.ID)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(latest.OAuth).To(BeTrue())
+		rotated := latest
+		rotated.Secrets = []byte("rotated")
+		Expect(s.Replace(ctx, latest, rotated)).To(Succeed())
+		Expect(s.Replace(ctx, latest, next)).To(MatchError(mcpconns.ErrChanged))
+		Expect(s.Delete(ctx, c.ID)).To(Succeed())
+		Expect(s.Replace(ctx, rotated, next)).To(MatchError(mcpconns.ErrChanged))
+	})
 	It("round-trips a connector and scopes it to its owner", func() {
 		s := newStore()
 		a := conn("c1", "u1", "Docs")
@@ -108,7 +129,7 @@ func Run(newStore NewStore) {
 	It("keeps the plugin that owns a connector and lists the connectors of an install", func() {
 		s := newStore()
 		a := conn("p1", "u1", "fmt:docs")
-		a.PluginInstallID, a.PluginServer, a.PluginDigest = "in-1", "docs", "sha256:abc"
+		a.PluginInstallID, a.PluginServer, a.PluginDigest, a.PluginRevision = "in-1", "docs", "sha256:abc", "r1"
 		Expect(s.Put(ctx, a)).To(Succeed())
 		b := conn("p2", "u2", "fmt:docs")
 		b.PluginInstallID, b.PluginServer = "in-1", "docs"
@@ -118,6 +139,7 @@ func Run(newStore NewStore) {
 		Expect(err).NotTo(HaveOccurred())
 		Expect(got.PluginInstallID).To(Equal("in-1"))
 		Expect(got.PluginServer).To(Equal("docs"))
+		Expect(got.PluginRevision).To(Equal("r1"))
 		Expect(got.PluginDigest).To(Equal("sha256:abc"))
 		list, err := s.ListPlugin(ctx, "in-1")
 		Expect(err).NotTo(HaveOccurred())

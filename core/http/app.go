@@ -19,6 +19,8 @@ import (
 
 	"github.com/mudler/LocalAI/pkg/clientip"
 	"github.com/mudler/LocalAI/pkg/model"
+	"github.com/mudler/LocalAI/pkg/promptmarkers"
+	"github.com/mudler/LocalAI/pkg/utils"
 
 	corebackend "github.com/mudler/LocalAI/core/backend"
 	"github.com/mudler/LocalAI/core/config"
@@ -85,6 +87,8 @@ func bodyLimitSkipper(cfg *config.ApplicationConfig) func(echo.Context) bool {
 		switch {
 		case r.Method == http.MethodPut && c.Path() == "/api/chats/files/content":
 			return true
+		case r.Method == http.MethodPost && (c.Path() == "/api/addons/recovery/portable/restore" || c.Path() == "/api/addons/recovery/portable/preview"):
+			return true
 		case r.Method == http.MethodPost && c.Path() == "/api/addons/files":
 			// An add-on zip streams to the owner in chunks, which enforces
 			// the add-on size limit while it receives.
@@ -126,6 +130,16 @@ func applyModelLoadCooldown(err error, code int, c echo.Context) int {
 // modelUpgradeRetryAfter is the Retry-After of a load refused while the model
 // is upgraded: the switch of the files takes seconds, not minutes.
 const modelUpgradeRetryAfter = "10"
+
+// applyInvalidRequestValue maps a model name outside the models directory and a
+// prompt marker that a request may not use to 400. Code below the handlers
+// finds them.
+func applyInvalidRequestValue(err error, code int) int {
+	if errors.Is(err, utils.ErrInvalidModelName) || errors.Is(err, promptmarkers.ErrRefused) {
+		return http.StatusBadRequest
+	}
+	return code
+}
 
 // applyModelLoadsBlocked maps a load refused during a model upgrade to 503 with
 // a Retry-After header: the model comes back once its files are switched.
@@ -269,6 +283,8 @@ func setModelLoadingRetryAfter(loadErr *nodes.ModelLoadingError, c echo.Context)
 // @tag.description Peer-to-peer networking nodes and tokens
 // @tag.name rerank
 // @tag.description Document reranking
+// @tag.name storage
+// @tag.description Storage reclaim: disk use per category and the plan or run that deletes the least recently used items
 // @tag.name instructions
 // @tag.description API instruction discovery — browse instruction areas and get endpoint guides
 
@@ -305,6 +321,7 @@ func API(application *application.Application) (*echo.Echo, error) {
 			if errors.As(err, &he) {
 				code = he.Code
 			}
+			code = applyInvalidRequestValue(err, code)
 			code = applyModelLoadCooldown(err, code, c)
 			code = applyModelLoadsBlocked(err, code, c)
 			code = applyModelSwapDisabled(err, code, c)
@@ -342,6 +359,7 @@ func API(application *application.Application) (*echo.Echo, error) {
 			if errors.As(err, &he) {
 				code = he.Code
 			}
+			code = applyInvalidRequestValue(err, code)
 			code = applyModelLoadCooldown(err, code, c)
 			code = applyModelLoadsBlocked(err, code, c)
 			code = applyModelSwapDisabled(err, code, c)
@@ -500,6 +518,10 @@ func API(application *application.Application) (*echo.Echo, error) {
 	// The incognito level of a web UI request: after auth, which it reads, and
 	// before every route middleware that keeps something (traces, usage).
 	e.Use(httpMiddleware.Incognito(application.ApplicationConfig(), application.AuthDB() != nil))
+
+	// The language of the person, for the add-on tool calls the request makes
+	// (contract.RequestLanguage). It is a hint for words and decides nothing.
+	e.Use(httpMiddleware.RequestLanguage())
 
 	// Feature and model access control (after auth middleware, before routes)
 	if application.AuthDB() != nil {
@@ -702,6 +724,8 @@ func API(application *application.Application) (*echo.Echo, error) {
 		if err := application.RegisterAddonDelegated(); err != nil {
 			return nil, err
 		}
+		// The notification center and the connectors exist by now.
+		application.StartAddonReminders()
 	} else {
 		routes.RegisterAddonsUnavailable(e, "/api/fine-tuning")
 		routes.RegisterAddonsUnavailable(e, "/api/quantization")
@@ -724,11 +748,19 @@ func API(application *application.Application) (*echo.Echo, error) {
 		// token in the answer, so it never needs the registration token.
 		registerOpts = append(registerOpts, localai.WithJoinTokens(d.JoinTokens, d.JoinLimiter))
 		registerOpts = append(registerOpts, localai.WithWorkerToken(distCfg.WorkerAuthToken()))
+		// Without accounts nothing else stands between the network and the
+		// workers, so a registration must carry a secret.
+		if application.ApplicationConfig().WorkerRegistrationNeedsSecret() {
+			registerOpts = append(registerOpts, localai.WithRegistrationSecret())
+		}
 		// A worker that joined with a worker invite registers over P2P with
 		// its peer ID, and opens its tunnel there.
 		registerOpts = append(registerOpts, localai.WithWorkerPeers(application))
 		// Backend nodes learn the model-split workers attached to them.
 		registerOpts = append(registerOpts, localai.WithSplitNodes(application))
+		// The storage reclaim of a worker asks about its staged models.
+		registerOpts = append(registerOpts, localai.WithStagedModels(application))
+		registerOpts = append(registerOpts, localai.WithNodeStorage(application.NodeStorage()))
 		// The node list shows the route state the health monitor judges by.
 		if d.Health != nil {
 			registerOpts = append(registerOpts, localai.WithRouteStates(d.Health.RouteJudge()))
@@ -738,6 +770,25 @@ func API(application *application.Application) (*echo.Echo, error) {
 		if d.Router != nil {
 			remoteUnloader = d.Router.Unloader()
 		}
+	} else if p := application.Workers(); p != nil {
+		// The worker pool of a single-machine instance. Its workers hold a
+		// tunnel, so there is no NATS handover, and P2P workers are not wired
+		// to it.
+		registry = p.Registry
+		workerHTTPDial = p.WorkerHTTPDial
+		tunnels = p.Tunnels
+		remoteUnloader = p.Router.Unloader()
+		registerOpts = append(registerOpts,
+			localai.WithTunnelDisconnector(p),
+			localai.WithJoinTokens(p.JoinTokens, p.JoinLimiter),
+			localai.WithWorkerToken(distCfg.WorkerAuthToken()),
+			// On a pool a registration always proves who the worker is, with
+			// or without accounts: there is no open registration to keep.
+			localai.WithRegistrationSecret(),
+			localai.WithStagedModels(application),
+			localai.WithNodeStorage(application.NodeStorage()),
+			localai.WithRouteStates(p.Health.RouteJudge()),
+		)
 	}
 	natsCfg := distCfg.NatsAuthConfig()
 	routes.RegisterNodeSelfServiceRoutes(e, registry, distCfg.RegistrationToken, distCfg.AutoApproveNodes, application.AuthDB(), application.ApplicationConfig().Auth.APIKeyHMACSecret, natsCfg, registerOpts...)
@@ -753,10 +804,19 @@ func API(application *application.Application) (*echo.Echo, error) {
 	var clusterAdmin routes.ClusterAdmin
 	if d := application.Distributed(); d != nil {
 		clusterAdmin = routes.ClusterAdmin{Settings: d.Settings, NATS: d.NATS, State: d.NATS, JoinTokens: d.JoinTokens}
+	} else if p := application.Workers(); p != nil {
+		clusterAdmin = routes.ClusterAdmin{Settings: p.Settings, JoinTokens: p.JoinTokens}
+		// Without accounts every caller is an administrator, so only a caller
+		// on this machine may make a join token.
+		if application.ApplicationConfig().WorkerAdmissionNeedsLocalOperator() {
+			clusterAdmin.MintGuard = httpMiddleware.RequireLocalOperator(routes.LocalOperatorJoinTokenMessage(application.ApplicationConfig().APIAddress))
+		}
 	}
 	routes.RegisterClusterAdminRoutes(e, adminMiddleware, clusterAdmin)
 	if d := application.Distributed(); d != nil {
 		routes.RegisterJoinScriptRoutes(e, d.JoinTokens, d.JoinLimiter)
+	} else if p := application.Workers(); p != nil {
+		routes.RegisterJoinScriptRoutes(e, p.JoinTokens, p.JoinLimiter)
 	} else {
 		routes.RegisterJoinScriptRoutes(e, nil, nil)
 	}
@@ -917,7 +977,7 @@ func API(application *application.Application) (*echo.Echo, error) {
 		xlog.Info("LocalAI API server shutting down")
 	})
 
-	routes.RegisterStudioRoutes(e, application.StudioService(), routes.NewStudioModelChecker(application), adminMiddleware, routes.NewStudioOAuth(application), routes.NewStudioUserLookup(application), routes.NewStudioIncognito(application))
+	routes.RegisterStudioRoutes(e, application.StudioService(), routes.NewStudioModelChecker(application), adminMiddleware, routes.NewStudioOAuth(application), routes.NewStudioUserLookup(application), routes.NewStudioIncognito(application), routes.NewStudioTypedMessages(application))
 	// The notification center works with the chats on or off.
 	routes.RegisterNotificationRoutes(e, application.Notifier(), application.NotifyPusher(), application.StudioService() != nil)
 

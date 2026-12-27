@@ -16,8 +16,8 @@
     "modelsLoaded_one": "{{count}} মডেল লোড হয়েছে",
     "modelsLoaded_other": "{{count}} মডেলগুলো লোড হয়েছে",
     "noModelsLoaded": "কোনও মডেল লোড হয়নি",
-    "nodes_one": "{{count}} node",
-    "nodes_other": "{{count}} nodes",
+    "nodes_one": "{{count}} নোড",
+    "nodes_other": "{{count}} নোড",
     "loadedLabel": "লোড হয়েছে",
     "nodesLabel": "নোডসমূহ"
   },
@@ -29,7 +29,7 @@
     "dismiss": "বাতিল করুন",
     "noModel": "প্রথমে একটি চ্যাট মডেল নির্বাচন করুন।",
     "startFailed": "অ্যাসিস্ট্যান্ট চ্যাট শুরু করা যায়নি: {{message}}",
-    "chatTitle": "{{appName}} Assistant"
+    "chatTitle": "{{appName}} অ্যাসিস্ট্যান্ট"
   },
   "input": {
     "placeholder": "বার্তা...",
@@ -54,7 +54,13 @@
     "dictateEmpty": "কোনও বক্তৃতা স্বীকৃত হয়নি।",
     "dictateFailed": "ট্রান্সক্রিপশন ব্যর্থ হয়েছে: {{error}}",
     "dictateNoMic": "মাইক্রোফোন উপলব্ধ নেই: {{error}}",
-    "pdfScannedAsImages": "{{name}} has no text layer (scan). Attached {{count}} of {{total}} pages as images for a vision model."
+    "pdfScannedAsImages": "{{name}} এর কোনো টেক্সট লেয়ার নেই (স্ক্যান)। ভিশন মডেলের জন্য {{total}} পৃষ্ঠার মধ্যে {{count}} পৃষ্ঠা ইমেজ হিসেবে সংযুক্ত।",
+    "examples": {
+      "summary": "এই নথিটি পাঁচটি পয়েন্টে সংক্ষেপ করুন",
+      "email": "মিটিং পিছিয়ে দিতে একটি ইমেইল লিখুন",
+      "explain": "এই ত্রুটিটি ধাপে ধাপে ব্যাখ্যা করুন",
+      "outline": "প্রেজেন্টেশনের জন্য একটি রূপরেখা তৈরি করুন"
+    }
   },
   "quickLinks": {
     "manageByChat": "চ্যাটের মাধ্যমে পরিচালনা করুন",
@@ -129,7 +135,7 @@
     "cluster": "আপনার ক্লাস্টারের সেরা মেশিনের জন্য মাপকৃত।",
     "nothingFits": "সুপারিশকৃত কোনো মডেলই এই মেশিনের সাথে খাপ খায় না। এটি সবচেয়ে ছোট; এটি ধীরে চলতে পারে বা লোড করতে ব্যর্থ হতে পারে।",
     "facts": {
-      "size": "{{size}} download",
+      "size": "{{size}} ডাউনলোড",
       "window": "{{window}} প্রসঙ্গ",
       "memory": "প্রায় {{memory}} ব্যবহারে"
     },
@@ -151,7 +157,7 @@
   },
   "connect": {
     "title": "একটি এন্ডপয়েন্ট, প্রতিটি API",
-    "subtitle": "{{appName}} serves its own full API — image & video generation, depth, object detection, reranking, audio, face & voice recognition, and realtime voice over WebRTC and WebSocket. On top of that, a drop-in compatibility layer lets any app built for OpenAI, Anthropic, Ollama or OpenAI Responses talk to it unchanged.",
+    "subtitle": "{{appName}} তার নিজস্ব সম্পূর্ণ API সরবরাহ করে — ইমেজ ও ভিডিও জেনারেশন, ডেপথ, অবজেক্ট ডিটেকশন, রির্যাঙ্কিং, অডিও, ফেস ও ভয়েস রিকগনিশন, এবং WebRTC ও WebSocket দিয়ে রিয়েলটাইম ভয়েস। এছাড়াও, একটি ড্রপ-ইন কম্প্যাটিবিলিটি লেয়ার যেকোনো OpenAI, Anthropic, Ollama বা OpenAI Responses এর জন্য তৈরি অ্যাপের সাথে পরিবর্তন না করেই কথা বলতে দেয়।",
     "nativeTitle": "স্থানীয় API",
     "compatTitle": "ড্রপ-ইন সামঞ্জস্যতা",
     "apiReference": "পূর্ণ API রেফারেন্স",
@@ -173,8 +179,8 @@
       "week": "এই সপ্তাহের শুরুতে",
       "older": "বয়স্ক"
     },
-    "messages_one": "{{count}} message",
-    "messages_other": "{{count}} messages",
+    "messages_one": "{{count}} বার্তা",
+    "messages_other": "{{count}} বার্তা",
     "delete": "আলোচনা মুছুন",
     "deleteNamed": "আলোচনা মুছুন: {{title}}",
     "deleted": "মুছে ফেলা \"{{title}}\"",
@@ -274,7 +280,7 @@
       "desc": "আপনার সংরক্ষিত এজেন্ট, ট্রিগার এবং দক্ষতা"
     },
     "mcp": {
-      "label": "MCP connectors",
+      "label": "MCP কানেক্টর",
       "desc": "MCP সার্ভারগুলো আপনার চ্যাটের জন্য ব্যবহার করতে পারে"
     },
     "memory": {
@@ -299,7 +305,7 @@
     "nodesLabel": "নোডসমূহ",
     "progress": "{{name}}-এর অগ্রগতি",
     "staging": "স্টেজিং {{name}}",
-    "stagingTo": "to {{node}}",
+    "stagingTo": "{{node}} এ",
     "failed": "মঞ্চস্থ করা যায়নি",
     "firstRun": "কোনও মডেল চলছে না। একবার লোড হলে এখানে মেমোরির ব্যবহার দেখানো হবে।",
     "allNodes": "সব নোড",
@@ -313,7 +319,7 @@
     "stagingFailedTitle": "{{name}} মঞ্চস্থ করা যায়নি",
     "stagingFailedBody": "মডেলটি নোডে পাঠানো যায়নি। আর কিছুই পরিবর্তন করা হয়নি।",
     "stagingFailedBodyNode": "মডেলটি {{node}}-এ পাঠানো যায়নি। আর কিছুই পরিবর্তন করা হয়নি।",
-    "openActivity": "অ্যাক্টিভিটি খুলুন",
+    "openActivity": "পরিবর্তন খুলুন",
     "details": "বিবরণ",
     "addonsOffTitle": "এই সার্ভারে অ্যাড-অনগুলি বন্ধ আছে।",
     "addonsOffAdmin": "{{name}} একটি অ্যাড-অন। {{appName}} চালু করুন অ্যাড-অনস চালু অবস্থায়, তারপর এটি অ্যাড-অনস থেকে ইনস্টল করুন।",
@@ -353,5 +359,62 @@
     "done_other": "সংযুক্ত {{name}}। যোগ করা হয়েছে {{count}} মডেলগুলি।",
     "skipped": "{{count}} মডেল যোগ করা হয়নি:",
     "skipped_other": "{{count}} মডেলগুলো যোগ করা হয়নি:"
+  },
+  "customise": {
+    "button": "কাস্টমাইজ",
+    "title": "হোম কাস্টমাইজ করুন",
+    "lede": "আপনার হোমে কী দেখাবে তা বেছে নিন। এটি শুধু আপনার জন্য।",
+    "reset": "রিসেট",
+    "sections": "বিভাগ",
+    "recent": "সাম্প্রতিক চ্যাট",
+    "layoutLabel": "সাম্প্রতিক চ্যাটের বিন্যাস",
+    "layouts": {
+      "strip": "স্ট্রিপ",
+      "list": "তালিকা",
+      "split": "পাশাপাশি"
+    },
+    "layoutNote": {
+      "strip": "সর্বোচ্চ চারটি কার্ডের একটি সারি।",
+      "list": "প্রতি সারিতে একটি চ্যাট, দিন অনুযায়ী সাজানো।",
+      "split": "বামে চ্যাট, ডানে মেশিনের সারসংক্ষেপ।"
+    },
+    "machine": "মেশিনের সারসংক্ষেপ",
+    "machineSub": "মেমরি, চালু মডেল, নোড",
+    "machineSplit": "চ্যাটের পাশে",
+    "shortcuts": "শর্টকাট",
+    "edit": "সম্পাদনা",
+    "editShortcuts": "শর্টকাট সম্পাদনা",
+    "pageArea": "পৃষ্ঠা এলাকা",
+    "pageAreaNone": "কোনো পৃষ্ঠা বাছা হয়নি। লেআউট এডিটরে বেছে নিন।",
+    "examples": "উদাহরণ",
+    "examplesSub": "“LocalAI-কে নিজের করে নিন”",
+    "widgets": "উইজেট",
+    "widgetCount": "{{max}}-এর মধ্যে {{n}}",
+    "noWidgets": "এখনও কোনো উইজেট নেই।",
+    "move": "{{name}} সরান",
+    "moveHint": "হ্যান্ডেল টানুন, অথবা ওপর-নিচ তীর কী চাপুন।",
+    "moved": "{{name}} {{count}}টির মধ্যে {{position}} নম্বরে সরানো হয়েছে।",
+    "kindAddon": "অ্যাড-অন · {{name}}",
+    "add": "উইজেট যোগ করুন",
+    "addFull": "সীমা {{max}}টি উইজেট।",
+    "layoutEditor": "লেআউট এডিটর",
+    "assistant": "সহকারীর সাহায্যে কাস্টমাইজ করুন",
+    "assistantSub": "আপনি কেমন হোম চান তা চ্যাটে বলুন",
+    "keyTab": "সরায়",
+    "keySpace": "চালু/বন্ধ",
+    "keyEsc": "বন্ধ করে",
+    "look": "রূপ",
+    "background": "পটভূমি",
+    "bgNone": "কিছু নেই",
+    "bgImage": "ছবি",
+    "bgVideo": "ভিডিও",
+    "bgColour": "রঙ বা গ্র্যাডিয়েন্ট",
+    "change": "পরিবর্তন",
+    "theme": "থিম",
+    "themeLight": "হালকা",
+    "themeDark": "গাঢ়",
+    "themeSystem": "সিস্টেম",
+    "style": "শৈলী",
+    "appearanceLink": "সেটিংসে রূপ"
   }
 }

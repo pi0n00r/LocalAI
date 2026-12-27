@@ -5,7 +5,9 @@ export const API_CONFIG = {
     operationsHistory: '/api/operations/history',
     cancelOperation: (jobID) => `/api/operations/${jobID}/cancel`,
     pauseOperation: (jobID) => `/api/operations/${jobID}/pause`,
+    resumeOperation: (jobID) => `/api/operations/${jobID}/resume`,
     dismissOperation: (jobID) => `/api/operations/${jobID}/dismiss`,
+    retryOperation: (jobID) => `/api/operations/${jobID}/retry`,
 
     // Models gallery
     models: '/api/models',
@@ -58,10 +60,13 @@ export const API_CONFIG = {
 
     // Settings
     settings: '/api/settings',
+    storage: '/api/storage',
+    storageReclaim: '/api/storage/reclaim',
 
     // Disk prompt cache
     promptCache: '/api/prompt-cache',
     promptCacheClear: '/api/prompt-cache/clear',
+    promptCacheReclaim: '/api/prompt-cache/reclaim',
     promptCacheMine: '/api/prompt-cache/mine',
 
     // Traces
@@ -74,11 +79,15 @@ export const API_CONFIG = {
     clearBackendTraces: '/api/backend-traces/clear',
 
     // Backend Logs
+    loadOutcomes: '/api/load-outcomes',
+    dismissLoadOutcome: '/api/load-outcomes/dismiss',
     backendLogs: '/api/backend-logs',
     backendLogsModel: (modelId) => `/api/backend-logs/${encodeURIComponent(modelId)}`,
     clearBackendLogs: (modelId) => `/api/backend-logs/${encodeURIComponent(modelId)}/clear`,
 
     // P2P layer (p2pnet): status, invites, devices, relays, identity
+    p2pLan: '/api/p2p/lan',
+    p2pLanDecision: '/api/p2p/lan/decision',
     p2pStatus: '/api/p2p/status',
     p2pInvites: '/api/p2p/invites',
     p2pInvite: (id) => `/api/p2p/invites/${encodeURIComponent(id)}`,
@@ -99,6 +108,10 @@ export const API_CONFIG = {
     p2pRelayClaim: (id) => `/api/p2p/relays/${encodeURIComponent(id)}/claim`,
     p2pIdentityRegenerate: '/api/p2p/identity/regenerate',
     // Federation: groups of instances behind one model name
+    p2pGroups: '/api/p2p/groups',
+    p2pGroup: (id) => `/api/p2p/groups/${encodeURIComponent(id)}`,
+    p2pGroupShares: (id) => `/api/p2p/groups/${encodeURIComponent(id)}/shares`,
+    p2pGroupMatrix: '/api/p2p/groups/matrix',
     federation: '/api/federation',
     federationGroups: '/api/federation/groups',
     federationGroup: (name) => `/api/federation/groups/${encodeURIComponent(name)}`,
@@ -112,7 +125,9 @@ export const API_CONFIG = {
     chat: (id) => `/api/chats/${encodeURIComponent(id)}`,
     chatMessages: (id) => `/api/chats/${encodeURIComponent(id)}/messages`,
     chatPending: (id, pid) => `/api/chats/${encodeURIComponent(id)}/pending/${encodeURIComponent(pid)}`,
+    chatPendingHold: (id, pid) => `/api/chats/${encodeURIComponent(id)}/pending/${encodeURIComponent(pid)}/hold`,
     chatSendNow: (id) => `/api/chats/${encodeURIComponent(id)}/send-now`,
+    chatStopWaiting: (id) => `/api/chats/${encodeURIComponent(id)}/stop-waiting`,
     chatStop: (id) => `/api/chats/${encodeURIComponent(id)}/stop`,
     chatGoal: (id) => `/api/chats/${encodeURIComponent(id)}/goal`,
     chatGoalResume: (id) => `/api/chats/${encodeURIComponent(id)}/goal/resume`,
@@ -233,7 +248,11 @@ export const API_CONFIG = {
     nodeLabelKey: (id, key) => `/api/nodes/${id}/labels/${key}`,
     nodeMaxReplicasPerModel: (id) => `/api/nodes/${id}/max-replicas-per-model`,
     nodeVramBudget: (id) => `/api/nodes/${id}/vram-budget`,
+    nodeWeight: (id) => `/api/nodes/${id}/weight`,
     nodeLimits: (id) => `/api/nodes/${id}/limits`,
+    nodeReclaim: (id) => `/api/nodes/${id}/reclaim`,
+    nodeReclaimSettings: (id) => `/api/nodes/${id}/reclaim/settings`,
+    nodeReclaimRun: (id) => `/api/nodes/${id}/reclaim/run`,
     nodeSplitServer: (id) => `/api/nodes/${id}/split-server`,
     clusterSettings: '/api/cluster/settings',
     clusterJoinTokens: '/api/cluster/join-tokens',

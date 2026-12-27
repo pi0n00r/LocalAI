@@ -1,3 +1,4 @@
+import { scrollBehavior } from '../utils/motion'
 import { useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from 'react'
 import { useParams, useOutletContext, useNavigate, useLocation, useSearchParams, Link } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
@@ -7,7 +8,7 @@ import { useAutoReadAloud } from '../hooks/useAutoReadAloud'
 import { useChatComposer } from '../hooks/useChatComposer'
 import { useComposerArrival } from '../hooks/useComposerTransition'
 import { useChatEgress } from '../hooks/useChatEgress'
-import { useChatReach } from '../hooks/useChatReach'
+import { useChatReach, useDraftReach } from '../hooks/useChatReach'
 import { reachKey } from '../utils/chatReach'
 import { useChatSandboxProfile } from '../hooks/useChatSandboxProfile'
 import { useLive } from '../hooks/useLive'
@@ -21,13 +22,17 @@ import { isAutomated, knownKind, resolveOrigin } from '../utils/originChats'
 import { foldNotes, isConnectorChat } from '../utils/connectorChat'
 // eslint-disable-next-line no-unused-vars
 import { ConnectorHeader, HostNote, ThreadContext } from '../components/chat/ConnectorChat'
+import AddonMessage from '../components/chat/AddonMessage'
 import { highlightAll, enhanceCodeBlocks } from '../utils/markdown'
 import {
   threadRows, liveAppRows, liveBusy, placeProposals, streamingParts, lastUserText, chatMarkdown, menuChats, downloadFrom, chatFromExport,
 } from '../utils/chatThread'
 import { NO_LIVE } from '../utils/chatLive'
 import { useThrottledValue } from '../hooks/useThrottledValue'
-import { withOptimistic } from '../utils/optimisticSend'
+import { queuedOptimistic, withOptimistic } from '../utils/optimisticSend'
+import { queueState } from '../utils/queuedMessages'
+import { useQueuedEdit } from '../hooks/useQueuedEdit'
+import { useTakenLines } from '../hooks/useTakenLines'
 import { chatFootState, showHint } from '../utils/chatFoot'
 import { BROWSER_IMPORT_DISMISSED, browserChatStores, importBrowserChats } from '../utils/browserChats'
 // eslint-disable-next-line no-unused-vars
@@ -41,6 +46,8 @@ import { chatsApi, discardIncognitoChat, modelsApi } from '../utils/api'
 import { apiUrl } from '../utils/basePath'
 // eslint-disable-next-line no-unused-vars
 import ChatComposer from '../components/chat/ChatComposer'
+// eslint-disable-next-line no-unused-vars -- used only inside JSX
+import QueuedMessages, { QueuedEditNotice } from '../components/chat/QueuedMessages'
 // eslint-disable-next-line no-unused-vars -- used only inside JSX
 import LiveButton from '../components/chat/LiveButton'
 // eslint-disable-next-line no-unused-vars -- used only inside JSX
@@ -99,7 +106,11 @@ import CommandsConsentCard from '../components/chat/CommandsConsentCard'
 import NetworkConsentCard from '../components/chat/NetworkConsentCard'
 import LoopBar, { LoopList } from '../components/chat/LoopBar'
 import { EgressCardsContext } from '../components/chat/egressCardsContext'
+import { SettledChangesContext } from '../components/chat/settledChangesContext'
+import { settledChanges } from '../utils/addonChange'
 import MessageAttachments from '../components/chat/Attachments'
+import { setViewerCollection } from '../utils/viewerBus'
+import { conversationItems } from '../utils/viewerModel'
 import ChatMessage, { ActivityRow, ProposalsRow, StreamingTurn, ErrorCard } from '../components/chat/ChatMessage'
 // eslint-disable-next-line no-unused-vars
 import { AppRow } from '../components/chat/ActivityFold'
@@ -126,6 +137,8 @@ import { servedModelId, withLoadedAliases } from '../utils/loadedAliases'
 import { copyToClipboard } from '../utils/clipboard'
 import { chatAddress, seqOfSearch } from '../utils/chatSearch'
 import Icon from '../components/Icon'
+// eslint-disable-next-line no-unused-vars
+import ThreadSkeleton from '../components/chat/ThreadSkeleton'
 // eslint-disable-next-line no-unused-vars
 import BackgroundLayer from '../components/wellknown/BackgroundLayer'
 import { useIdentity, useUiString } from '../components/wellknown/Identity'
@@ -336,7 +349,6 @@ function ChatPage() {
   const [confirmDialog, setConfirmDialog] = useState(null)
   const [renaming, setRenaming] = useState(false)
   const [showShortcuts, setShowShortcuts] = useState(false)
-  const [editingPending, setEditingPending] = useState(null) // { id, text }
   // The goal that the last /goal of this chat replaced ({ id, text }): the goal
   // bar says it once, until the goal changes again.
   const [goalReplaced, setGoalReplaced] = useState(null)
@@ -423,7 +435,13 @@ function ChatPage() {
     mcpOff: (switches.servers || []).filter((x) => x.off).map((x) => x.name).concat((switches.connectors || []).filter((c) => c.off).map((c) => `connector:${c.id}`)),
     egress,
   })
-  const reach = useChatReach(activeId, reachDeps, { model: draftModel, agentId, switches: activeId ? null : switches.draftSwitches() })
+  const chatReach = useChatReach(activeId, reachDeps)
+  const draftReach = useDraftReach({
+    enabled: !activeId, model: draftModel, agentId,
+    projectId: incognitoDraft ? '' : (composer.pickedAgent?.project_id || composer.projectId),
+    switches, egress,
+  })
+  const reach = activeId ? chatReach : draftReach
   // The actions of the privacy panel: pick another model, or switch off the
   // tool that sends data out. A link of the panel navigates by itself.
   const onReachAction = useCallback((action) => {
@@ -441,6 +459,8 @@ function ChatPage() {
   // reads no file list and draws no Files button and no preview pane.
   const filesOn = chat.files.on && !incognitoBlocked.attach
   const chatFiles = useChatFiles(filesOn ? activeId : null, chat.ticks.files)
+  // Previous and next in the file viewer step through this chat's files.
+  useEffect(() => setViewerCollection(() => conversationItems(chatFiles.files)), [chatFiles.files])
   // The preview pane on the right: the chat's files and what its answers
   // produced. It opens by itself on a new result (useChatPreviewPane).
   const pane = useChatPreviewPane({
@@ -462,6 +482,36 @@ function ChatPage() {
   }, [pane.open])
   const withArrival = arrival.messages
   const messages = useMemo(() => withOptimistic(withArrival(chat.messages, activeId), chat.sending, activeId), [withArrival, chat.messages, chat.sending, activeId])
+  const taken = useTakenLines(activeId, chat.messages, chat.pending)
+  const queueing = queuedOptimistic(chat.sending, chat.messages, activeId)
+  const inputRef = useRef(input)
+  inputRef.current = input
+  // The box has the height the person gave it: show the end of a long text.
+  const [boxEnd, setBoxEnd] = useState(0)
+  const focusBoxEnd = () => setBoxEnd(n => n + 1)
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!boxEnd || !el) return
+    el.focus()
+    el.setSelectionRange(el.value.length, el.value.length)
+    el.scrollTop = el.scrollHeight
+  }, [boxEnd])
+  const queuedEdit = useQueuedEdit({
+    chatId: activeId, loaded: chat.detail?.id === activeId, pending: chat.pending,
+    // The words of an edit that came too late, unless something is typed there.
+    toBox: (text) => {
+      if (inputRef.current.trim()) return false
+      setInput(text)
+      focusBoxEnd()
+      return true
+    },
+    refresh: chat.refreshChat,
+    onClose: () => textareaRef.current?.focus(),
+  })
+  // The notice of words that went to the box ends when they left the box.
+  const { notice: editNotice, dismiss: dismissEditNotice } = queuedEdit
+  const boxEmpty = !input.trim()
+  useEffect(() => { if (editNotice?.boxed && boxEmpty) dismissEditNotice() }, [editNotice, boxEmpty, dismissEditNotice])
   const hasThread = messages.some(m => m.role === 'user' || m.role === 'assistant')
   const modelWarm = !!model && loadedIds.has(model)
   const title = activeChat?.title || tc('list.untitled')
@@ -593,7 +643,7 @@ function ChatPage() {
   // nothing waits for a change of data to scroll.
   useEffect(() => {
     if (!stickToBottomRef.current) return
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    messagesEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
   }, [messages.length, chat.pending.length])
   useEffect(() => {
     const el = messagesRef.current
@@ -614,7 +664,6 @@ function ChatPage() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'auto' })
     setFocusOverride(false)
     setRenaming(false)
-    setEditingPending(null)
   }, [activeId])
 
   // Collapse the global app rail when a conversation begins, and restore it
@@ -853,7 +902,9 @@ function ChatPage() {
         navigate(`/app/chats/${target}`)
       }
       stickToBottomRef.current = true
-      await chat.send(target, text, sending, command)
+      // Only the composer calls with no override. A suggestion and Continue
+      // hand in words that nobody typed.
+      await chat.send(target, text, sending, command, { typed: typeof override !== 'string' })
     } catch (e) {
       // Give the text and files back to the chat they were written in, unless
       // the user typed something else there. Another chat may be open by now.
@@ -942,9 +993,10 @@ function ChatPage() {
     if (e.key !== 'ArrowUp' || input || e.shiftKey || e.metaKey || e.ctrlKey || e.altKey) return false
     if (!activeId) return false
     const last = chat.pending[chat.pending.length - 1]
-    if (last) {
+    if (last && !last.held) {
       e.preventDefault()
-      setEditingPending({ id: last.id, text: last.text })
+      stickToBottomRef.current = true
+      queuedEdit.open(last)
       return true
     }
     const text = lastUserText(messages)
@@ -1132,6 +1184,9 @@ function ChatPage() {
   // tells threadRows that the last turn's answer may still be on its way.
   const streamingTurn = liveBusy(chat.live)
   const thread = useMemo(() => threadRows(messages, NO_LIVE, { streaming: streamingTurn }), [messages, streamingTurn])
+  // Held add-on changes confirmed later in this chat, for the cards of the
+  // turns that left them waiting.
+  const settled = useMemo(() => settledChanges(messages.filter(m => m.role === 'tool').map(m => m.text)), [messages])
   const liveTools = chat.live.tools
   const liveApps = useMemo(() => liveAppRows(messages, { text: '', reasoning: '', tools: liveTools }), [messages, liveTools])
   const placed = useMemo(() => placeProposals([...thread, ...liveApps], { streaming: chat.running }), [thread, liveApps, chat.running])
@@ -1225,7 +1280,11 @@ function ChatPage() {
   const stepFind = (delta) => setFind(f => (f.count === 0 ? f : { ...f, index: (f.index + delta + f.count) % f.count }))
 
   // The first message of a new chat is drawn before the chat exists.
-  const isEmpty = messages.length === 0 && (!activeId || (!chat.running && !chat.loading))
+  // The address names a chat that is not selected yet (it is selected in an
+  // effect, after the first paint): it is being opened, not empty.
+  const openingChat = !!routeId && activeId !== routeId
+  const queued = chat.pending.length + (queueing ? 1 : 0)
+  const isEmpty = messages.length === 0 && queued === 0 && !openingChat && (!activeId || (!chat.running && !chat.loading))
   // An agent shared with you runs with your own access: before the first
   // message the chat says what of it you lack.
   const emptyAgentId = isEmpty ? ((activeId ? activeChat?.agent_id : agentId) || '') : ''
@@ -1465,15 +1524,32 @@ function ChatPage() {
   const failureShown = showInterrupted ? INTERRUPTED : (chat.failure || chat.failureSaved)
   // The one state of the status line, and whether the keyboard hint shows:
   // only while the composer has focus, is empty and the chat is idle.
+  const queue = queueState({
+    pending: chat.pending, editing: !!queuedEdit.edit, running: chat.running, wait: chat.waiting, lastTurn: chat.lastTurn, resumes: chat.willResume,
+    loading: !!(loadProgress || !modelWarm) && !streaming.text && !streaming.reasoning && streaming.steps.length === 0,
+  })
   const footState = chatFootState({
     activeId, noModel, running: chat.running, sending: busy, lastTurn: chat.lastTurn,
-    pending: chat.pending, live: chat.live, inference: chat.inference, warm: modelWarm, command: contextBusy,
+    // In the line of an agent, or behind an edit, they do not wait for the person.
+    pending: queue.send ? chat.pending : [], live: chat.live, inference: chat.inference, warm: modelWarm, command: contextBusy,
   })
   const footHint = showHint({ focused: composerFocused, empty: !input.trim() && files.length === 0, state: footState })
   const footModel = chat.usage?.model || model
   const footBackend = loadedModels.find(m => m.id === footModel)?.backend || ''
+  const removeQueued = () => setConfirmDialog({
+    title: tc('pending.removeAllTitle', { count: chat.pending.length }),
+    message: tc('pending.removeAllText'),
+    confirmLabel: tc('pending.removeAll'),
+    danger: true,
+    onConfirm: () => {
+      setConfirmDialog(null)
+      chat.cancelPending(activeId, chat.pending.map(p => p.id))
+    },
+  })
+  // An open edit is saved first: what you see is what goes.
+  const sendQueued = async () => { if (await queuedEdit.save()) chat.sendNow(activeId) }
   const placeholder = effectiveModel
-    ? (chat.running ? t('input.placeholderQueue') : uiString('composer.placeholder', t('input.placeholderModel', { model: effectiveModel }), { model: effectiveModel }))
+    ? (chat.waiting && !chat.waiting.timed_out ? tc('pending.line.placeholder') : queued > 0 && queue.send ? tc('pending.placeholder') : chat.running ? t('input.placeholderQueue') : uiString('composer.placeholder', t('input.placeholderModel', { model: effectiveModel }), { model: effectiveModel }))
     : (noModel ? t('input.placeholderNoModel') : t('input.placeholderPick'))
 
   return (
@@ -1500,6 +1576,7 @@ function ChatPage() {
           manageMode={manage}
           name={activeId ? title : t('menu.newChat')}
           canRename={!!activeId}
+          pending={openingChat || (!!activeId && !activeChat)}
           onRename={(name) => chat.rename(activeId, name)}
           renaming={renaming}
           setRenaming={setRenaming}
@@ -1581,6 +1658,8 @@ function ChatPage() {
             )}
             {needsAgent && <div className="cx-agent-needs"><AgentNeedsNotice agentId={needsAgent} /></div>}
             <div className="cx-thread" data-testid="chat-thread" role="region" aria-label={tc('transcript')} hidden={isEmpty}>
+              {(openingChat || (!!activeId && chat.loading)) && messages.length === 0 && <ThreadSkeleton />}
+              <SettledChangesContext.Provider value={settled}>
               <EgressCardsContext.Provider value={egressCards}>
               <ChatSendContext.Provider value={sendLive}>
               {rows.map((row, i) => {
@@ -1590,6 +1669,7 @@ function ChatPage() {
                 if (row.kind === 'marker') return <ContextMarker key={row.key} marker={row.marker} before={row.before} after={row.after} />
                 if (row.kind === 'goal') return <GoalMarker key={row.key} msg={row.msg} />
                 if (row.kind === 'thread') return <ThreadContext key={row.key} msg={row.msg} />
+                if (row.kind === 'addon') return <AddonMessage key={row.key} chatId={activeId} msg={row.msg} />
                 if (row.kind === 'hostnote') return <HostNote key={row.key} msg={row.msg} count={row.count} />
                 return [
                   <ChatMessage
@@ -1608,6 +1688,7 @@ function ChatPage() {
                     canRegenerate={!chat.running && row.key === lastAnswerKey}
                     proposalTick={chat.ticks.proposals}
                     identity={shownIdentity}
+                    taken={taken.includes(row.msg.seq)}
                   />,
                   changeNoteFor(row),
                   fileChipsFor(row),
@@ -1615,6 +1696,7 @@ function ChatPage() {
               })}
               </ChatSendContext.Provider>
               </EgressCardsContext.Provider>
+              </SettledChangesContext.Provider>
 
               {(chat.running || streaming.text || streaming.reasoning || streaming.tools.length > 0 || streaming.steps.length > 0) && (
                 <StreamingTurn
@@ -1657,6 +1739,21 @@ function ChatPage() {
                   {n.kind === 'compacted' ? tc('notes.compacted', { before: n.before, after: n.after }) : tc('notes.subAgentDone', { title: n.title })}
                 </p>
               ))}
+              {activeId && queued > 0 && (
+                <QueuedMessages
+                  key={activeId}
+                  pending={chat.pending}
+                  state={queue}
+                  editor={queuedEdit}
+                  sending={queueing}
+                  wait={chat.waiting}
+                  lang={i18n.language}
+                  onSendNow={sendQueued}
+                  onStopWaiting={() => chat.stopWaiting(activeId)}
+                  onRemove={(id) => { textareaRef.current?.focus(); chat.cancelPending(activeId, id) }}
+                  onRemoveAll={removeQueued}
+                />
+              )}
             </div>
             <div ref={messagesEndRef} />
           </div>
@@ -1665,18 +1762,25 @@ function ChatPage() {
               type="button"
               className="cx-jump"
               data-testid="chat-jump-latest"
+              title={t('actions.jumpToLatest')}
               onClick={() => {
                 stickToBottomRef.current = true
                 setScrolledUp(false)
-                messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+                messagesEndRef.current?.scrollIntoView({ behavior: scrollBehavior() })
               }}
             >
-              <Icon name="arrow-down" /> {t('actions.jumpToLatest')}
+              <Icon name="arrow-down" />{' '}
+              {queued === 0 ? t('actions.jumpToLatest') : (
+                <>
+                  {tc(queue.send ? 'pending.jumpHold' : 'pending.jump', { count: queued })}
+                  <span className="sr-only"> · {t('actions.jumpToLatest')}</span>
+                </>
+              )}
             </button>
           )}
         </div>
 
-        {/* Dock: the Home command bar under the thread, with the waiting messages over it. */}
+        {/* Dock: the Home command bar under the thread, with what needs the person over it. */}
         <div className="cx-dock">
           {/* The toast stack stays above the whole dock, so a toast never
               covers the shortcut row it talks about. */}
@@ -1711,12 +1815,11 @@ function ChatPage() {
                 <button type="button" className="cx-link" onClick={() => { setLocalError(''); setFolderAgent(''); chat.clearError() }}>{tc('errors.dismiss')}</button>
               </p>
             )}
-            {activeId && chat.pending.length > 0 && (
-              <PendingList
-                chat={chat}
-                editing={editingPending}
-                setEditing={setEditingPending}
-                t={tc}
+            {queuedEdit.notice && (
+              <QueuedEditNotice
+                notice={queuedEdit.notice}
+                onUse={() => { setInput(v => (v.trim() ? `${v.trimEnd()}\n\n${queuedEdit.notice.text}` : queuedEdit.notice.text)); queuedEdit.dismiss(); focusBoxEnd() }}
+                onDismiss={queuedEdit.dismiss}
               />
             )}
             {activeId && (
@@ -1729,7 +1832,7 @@ function ChatPage() {
               />
             )}
             {activeId && loopListFor === activeId && <LoopList loops={chat.loops} onClose={() => setLoopListFor('')} />}
-            <LoopBar loops={chat.loops} jobs={chat.jobs} chatId={activeId} chat={chat} />
+            <LoopBar key={activeId || 'none'} loops={chat.loops} jobs={chat.jobs} chatId={activeId} chat={chat} />
             {activeId && chat.reconnecting && !gaveUp && (
               <p className="cx-reconnect" role="status" data-testid="chat-reconnecting">
                 <Icon name="alert-circle" /> {t('connection.lost')}
@@ -1894,65 +1997,6 @@ function ChatPage() {
         onConfirm={confirmDialog?.onConfirm}
         onCancel={() => setConfirmDialog(null)}
       />
-    </div>
-  )
-}
-
-// The messages that wait for the model, over the composer. While a turn runs
-// they reach the model together at its next step; after a Stop or a failed
-// turn they wait for Send now. Each can be changed or cancelled until then.
-// eslint-disable-next-line no-unused-vars -- used as JSX above
-function PendingList({ chat, editing, setEditing, t }) {
-  const { pending, running, lastTurn, activeId } = chat
-  const waiting = !running
-  const save = () => { chat.editPending(activeId, editing.id, editing.text); setEditing(null) }
-  return (
-    <div className="cx-pending" data-testid="pending-list">
-      <div className="cx-pending__head">
-        <span>{t('pending.header', { count: pending.length })}{running ? ` · ${t('pending.note')}` : ''}</span>
-        {waiting && (
-          <button type="button" className="cx-btn cx-btn--primary" onClick={() => chat.sendNow(activeId)}>
-            {t('composer.sendNow')}
-          </button>
-        )}
-      </div>
-      {waiting && lastTurn !== 'done' && lastTurn !== '' && (
-        <p className="cx-pending__why">{lastTurn === 'stopped' ? t('pending.afterStop') : t('pending.afterFailure')}</p>
-      )}
-      {pending.map((p) => (
-        <div key={p.id} className="cx-pending__row" data-testid="pending-row">
-          {editing?.id === p.id ? (
-            <>
-              <input
-                className="cx-pending__edit"
-                aria-label={t('pending.edit')}
-                value={editing.text}
-                onChange={(e) => setEditing({ id: p.id, text: e.target.value })}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') { e.preventDefault(); save() }
-                  if (e.key === 'Escape') { e.stopPropagation(); setEditing(null) }
-                }}
-                autoFocus
-              />
-              <span className="cx-pending__acts">
-                <button type="button" className="cx-link" onClick={save}>{t('pending.save')}</button>
-                <button type="button" className="cx-link" onClick={() => setEditing(null)}>{t('pending.discard')}</button>
-              </span>
-            </>
-          ) : (
-            <>
-              <div className="cx-pending__body">
-                {p.text && <div className="cx-pending__text">{p.text}</div>}
-                <MessageAttachments attachments={p.attachments} />
-              </div>
-              <span className="cx-pending__acts">
-                <button type="button" className="cx-link" onClick={() => setEditing({ id: p.id, text: p.text })}>{t('pending.edit')}</button>
-                <button type="button" className="cx-link cx-link--danger" onClick={() => chat.cancelPending(activeId, p.id)}>{t('pending.cancel')}</button>
-              </span>
-            </>
-          )}
-        </div>
-      ))}
     </div>
   )
 }

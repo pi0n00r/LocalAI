@@ -51,6 +51,7 @@ func folderIn(f *schema.ChatsAgentFolderWrite) *studiosvc.AgentFolderWrite {
 // agentFull is agentOut with the folder resolved for the user.
 func (h *Handlers) agentFull(c echo.Context, user string, a agents.Agent) schema.ChatsAgent {
 	out := agentOut(a)
+	out.ServerRunsAtOnce = h.svc.ServerRunsAtOnce()
 	h.addFolders(c, &out, user, a, h.svc.AgentFolderRows(c.Request().Context(), user, []agents.Agent{a})[a.ID])
 	return out
 }
@@ -76,10 +77,35 @@ func agentOut(a agents.Agent) schema.ChatsAgent {
 		}
 		return l
 	}
-	return schema.ChatsAgent{ID: a.ID, Owner: a.Principal, Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model,
+	return schema.ChatsAgent{Paused: a.Paused, ID: a.ID, Owner: a.Principal, Name: a.Name, Description: a.Description, Instructions: a.Instructions, Model: a.Model,
 		MCPServers: nz(a.MCPServers), Addons: nz(a.Addons), Collections: nz(a.Collections), Skills: nz(a.Skills), Plugins: nz(a.Plugins),
-		Network: networkOf(a.Network), SandboxProfile: a.SandboxProfile, Memory: a.Memory, MemorySave: a.MemorySave, ProjectID: a.ProjectID, BuiltinsOff: nz(a.BuiltinsOff), BuiltinsOn: nz(a.BuiltinsOn), Builtins: nz(a.Builtins), Connections: a.Connections, Resources: a.Resources, Created: a.Created, Updated: a.Updated,
+		Network: networkOf(a.Network), SandboxProfile: a.SandboxProfile, RunsAtOnce: a.RunsAtOnce, Memory: a.Memory, MemorySave: a.MemorySave, ProjectID: a.ProjectID, BuiltinsOff: nz(a.BuiltinsOff), BuiltinsOn: nz(a.BuiltinsOn), Builtins: nz(a.Builtins), Connections: a.Connections, SendTo: sendToOut(a.SendTo), Resources: a.Resources, Created: a.Created, Updated: a.Updated,
 		Takes: portsOut(a.Inputs), Gives: portsOut(a.Outputs)}
+}
+
+// sendToOut writes the destinations of an agent for the API.
+func sendToOut(l []agents.SendTarget) []schema.ChatsSendTarget {
+	if len(l) == 0 {
+		return nil
+	}
+	out := make([]schema.ChatsSendTarget, len(l))
+	for i, d := range l {
+		out[i] = schema.ChatsSendTarget(d)
+	}
+	return out
+}
+
+// sendToIn reads the destinations of an agent; nil stays nil (keep the stored
+// ones), an empty list stays empty (clear them).
+func sendToIn(l []schema.ChatsSendTarget) []agents.SendTarget {
+	if l == nil {
+		return nil
+	}
+	out := make([]agents.SendTarget, len(l))
+	for i, d := range l {
+		out[i] = agents.SendTarget(d)
+	}
+	return out
 }
 
 // portsOut writes the inputs or outputs of an agent for the API; never nil.
@@ -114,15 +140,25 @@ func portsIn(ps []schema.ChatsAgentPort) []fields.Field {
 	return out
 }
 
+// agentWriteBody reads an agent write and tells a field the body leaves out
+// from an empty one, for the fields where empty means something. The outer
+// fields hide the ones of the same name in the embedded struct.
+type agentWriteBody struct {
+	schema.ChatsAgentWrite
+	Network        *string `json:"network"`
+	SandboxProfile *string `json:"sandbox_profile"`
+}
+
 // agentIn reads the body. A model the user may not use is refused here, so a
 // saved agent never names one the service would refuse at the first turn.
 // When ok is false the refusal is already written and err is the write result,
 // so the caller returns err without writing a second body.
 func (h *Handlers) agentIn(c echo.Context) (a agents.Agent, folders *[]studiosvc.AgentFolderWrite, ok bool, err error) {
-	var req schema.ChatsAgentWrite
-	if err := c.Bind(&req); err != nil {
+	var body agentWriteBody
+	if err := c.Bind(&body); err != nil {
 		return a, nil, false, fail(c, http.StatusBadRequest, "invalid_request_error", "the body is not valid JSON")
 	}
+	req := body.ChatsAgentWrite
 	if req.Model != "" && h.models != nil {
 		switch err := h.models.Check(c.Request().Context(), auth.GetUser(c), req.Model); {
 		case errors.Is(err, ErrUnknownModel):
@@ -133,9 +169,20 @@ func (h *Handlers) agentIn(c echo.Context) (a agents.Agent, folders *[]studiosvc
 			return a, nil, false, failFor(c, err)
 		}
 	}
-	return agents.Agent{Name: req.Name, Description: req.Description, Instructions: req.Instructions, Model: req.Model,
-			MCPServers: req.MCPServers, Addons: req.Addons, Collections: req.Collections, Skills: req.Skills, Plugins: req.Plugins, Network: req.Network, SandboxProfile: req.SandboxProfile, Memory: req.Memory, MemorySave: req.MemorySave, ProjectID: req.ProjectID,
-			BuiltinsOff: req.BuiltinsOff, BuiltinsOn: req.BuiltinsOn, Builtins: req.Builtins, Connections: req.Connections, Resources: req.Resources,
+	runs := agents.KeepRunsAtOnce
+	if req.RunsAtOnce != nil {
+		runs = *req.RunsAtOnce
+	}
+	network, profile := agents.KeepSetting, agents.KeepSetting
+	if body.Network != nil {
+		network = *body.Network
+	}
+	if body.SandboxProfile != nil {
+		profile = *body.SandboxProfile
+	}
+	return agents.Agent{Name: req.Name, Description: req.Description, Instructions: req.Instructions, Model: req.Model, RunsAtOnce: runs,
+			MCPServers: req.MCPServers, Addons: req.Addons, Collections: req.Collections, Skills: req.Skills, Plugins: req.Plugins, Network: network, SandboxProfile: profile, Memory: req.Memory, MemorySave: req.MemorySave, ProjectID: req.ProjectID,
+			BuiltinsOff: req.BuiltinsOff, BuiltinsOn: req.BuiltinsOn, Builtins: req.Builtins, Connections: req.Connections, SendTo: sendToIn(req.SendTo), Resources: req.Resources,
 			Inputs: portsIn(req.Takes), Outputs: portsIn(req.Gives)},
 		foldersIn(req), true, nil
 }
@@ -166,9 +213,9 @@ func (h *Handlers) accessOut(acc studiosvc.AgentAccess, a agents.Agent) *schema.
 // connections, resources, folders or sharing record: those name things of
 // the owner, and the caller runs the agent with their own.
 func (h *Handlers) sharedOut(a agents.Agent, acc studiosvc.AgentAccess) schema.ChatsAgent {
-	a.Connections, a.Resources, a.Folders, a.FolderID, a.FolderMode, a.ShareRef, a.ProjectID = nil, nil, nil, 0, "", "", ""
+	a.Connections, a.SendTo, a.Resources, a.Folders, a.FolderID, a.FolderMode, a.ShareRef, a.ProjectID = nil, nil, nil, nil, 0, "", "", ""
 	if acc.Role != studiosvc.AgentRoleView {
-		a = agents.Agent{ID: a.ID, Name: a.Name, Description: a.Description, Model: a.Model, Created: a.Created, Updated: a.Updated}
+		a = agents.Agent{ID: a.ID, Name: a.Name, Description: a.Description, Model: a.Model, Paused: a.Paused, Created: a.Created, Updated: a.Updated}
 	}
 	out := agentOut(a)
 	// The owner's user id stays private: the person it is shared with
@@ -218,6 +265,7 @@ func (h *Handlers) ListAgents(c echo.Context) error {
 			continue
 		}
 		o := agentOut(e.Agent)
+		o.ServerRunsAtOnce = h.svc.ServerRunsAtOnce()
 		h.addFolders(c, &o, owner, e.Agent, rows[e.Agent.ID])
 		o.Access = h.accessOut(e.Access, e.Agent)
 		out.Agents = append(out.Agents, o)
@@ -392,7 +440,7 @@ func (h *Handlers) GetAgent(c echo.Context) error {
 
 // UpdateAgent replaces a saved agent.
 // @Summary Replace a saved agent.
-// @Description The body replaces every field but folder: a body without folder or folders keeps the folders the agent has, so a client that does not know the fields cannot widen the agent, and folders [] (or folder {path: ""}) clears them. Chats that already run with the agent use the new definition from their next turn.
+// @Description The body replaces the agent, but a few fields are kept when it leaves them out, so a client that does not know them cannot change them. Among them: folder and folders (folders [] or folder {path: ""} clears), plugins ([] clears), network ("off" or "" turns it off) and sandbox_profile ("" is the default). Chats that already run with the agent use the new definition from their next turn.
 // @Tags chats
 // @Param id path string true "the agent's id"
 // @Param request body schema.ChatsAgentWrite true "the agent"
@@ -417,6 +465,42 @@ func (h *Handlers) UpdateAgent(c echo.Context) error {
 		return failFor(c, err)
 	}
 	return c.JSON(http.StatusOK, h.agentFull(c, owner, saved))
+}
+
+// PauseAgent pauses a saved agent.
+// @Summary Pause a saved agent.
+// @Description No new run of the agent starts until it is resumed: a chat message, a goal, a trigger, a loop, a sub-agent, an add-on or a messaging app. A run that is going finishes. A run that waits for a free place does not start. An agent that you share is paused for everybody. A refused run has the error type agent_paused (409). Pausing a paused agent changes nothing. Only the owner may call it.
+// @Tags chats
+// @Param id path string true "the agent's id"
+// @Param user_id query string false "an administrator only: act on behalf of this user id instead of your own"
+// @Success 200 {object} schema.ChatsAgent "The paused agent"
+// @Failure 403 {object} schema.ErrorResponse "The agent is shared with you, not yours; or user_id names another user and you are not an administrator"
+// @Failure 404 {object} schema.ErrorResponse "No such agent"
+// @Router /api/chats/agents/{id}/pause [post]
+func (h *Handlers) PauseAgent(c echo.Context) error { return h.setAgentPaused(c, true) }
+
+// ResumeAgent resumes a paused agent.
+// @Summary Resume a paused agent.
+// @Description Runs of the agent start again. What was refused or skipped while it was paused does not run now: a trigger waits for its next firing. Resuming an agent that is not paused changes nothing. Only the owner may call it.
+// @Tags chats
+// @Param id path string true "the agent's id"
+// @Param user_id query string false "an administrator only: act on behalf of this user id instead of your own"
+// @Success 200 {object} schema.ChatsAgent "The resumed agent"
+// @Failure 403 {object} schema.ErrorResponse "The agent is shared with you, not yours; or user_id names another user and you are not an administrator"
+// @Failure 404 {object} schema.ErrorResponse "No such agent"
+// @Router /api/chats/agents/{id}/resume [post]
+func (h *Handlers) ResumeAgent(c echo.Context) error { return h.setAgentPaused(c, false) }
+
+func (h *Handlers) setAgentPaused(c echo.Context, paused bool) error {
+	owner, ok := h.agentOwner(c)
+	if !ok {
+		return nil
+	}
+	a, err := h.svc.SetAgentPaused(c.Request().Context(), owner, c.Param("id"), paused)
+	if err != nil {
+		return failFor(c, err)
+	}
+	return c.JSON(http.StatusOK, h.agentFull(c, owner, a))
 }
 
 // DeleteAgent deletes a saved agent.

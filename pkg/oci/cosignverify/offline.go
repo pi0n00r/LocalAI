@@ -9,7 +9,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
-	"net/http"
 
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
@@ -53,28 +52,37 @@ func (v *Verifier) VerifyDigest(digest v1.Hash, bundleJSON []byte) error {
 // validate the enclosing ZIP or authorize an install.
 var ErrMissingTransparency = fmt.Errorf("%w: no transparency entry", ErrPolicyRejected)
 
-// VerifyManualFileDigest runs ordinary offline verification first. Only the
-// interactive file inspector should distinguish ErrMissingTransparency from
-// other refusals. Library and unattended callers use VerifyDigest.
+// ErrUnknownAuthority is a publisher refusal, not verified provenance.
+var ErrUnknownAuthority = fmt.Errorf("%w: publisher and transparency log unverified", ErrPolicyRejected)
+
+// VerifyManualFileDigest runs ordinary verification first. Only the interactive
+// inspector can act on its narrowly classified refusals.
 func (v *Verifier) VerifyManualFileDigest(digest v1.Hash, bundleJSON []byte) error {
 	trusted, err := v.loadTrustedMaterial()
 	if err != nil {
 		return err
 	}
 	refusal := VerifyDigest(v.policy, trusted, digest, bundleJSON)
-	if !errors.Is(refusal, ErrPolicyRejected) || !boolOrTrue(v.policy.RequireTLog) || !v.policy.NotBefore.IsZero() {
+	if !errors.Is(refusal, ErrPolicyRejected) || !boolOrTrue(v.policy.RequireTLog) {
 		return refusal
 	}
-	// Never discard an invalid inclusion proof or timestamp. Restrict the
-	// diagnostic to a SHA-256 message signature with neither form of time
-	// evidence. Other signature forms still take the normal verified path.
+	// Keep the diagnostic narrower than ordinary verification.
 	bun := &bundle.Bundle{}
 	if bun.UnmarshalJSON(bundleJSON) != nil || digest.Algorithm != "sha256" || len(digest.Hex) != 2*sha256.Size {
 		return refusal
 	}
 	material := bun.GetVerificationMaterial()
-	if material == nil || len(material.GetTlogEntries()) != 0 || material.GetTimestampVerificationData() != nil ||
+	if material == nil || material.GetTimestampVerificationData() != nil ||
 		bun.GetMessageSignature().GetMessageDigest().GetAlgorithm() != common.HashAlgorithm_SHA2_256 {
+		return refusal
+	}
+	if entries := material.GetTlogEntries(); len(entries) != 0 {
+		if v.policy.unfamiliarFile(trusted, digest, bun) {
+			return ErrUnknownAuthority
+		}
+		return refusal
+	}
+	if !v.policy.NotBefore.IsZero() {
 		return refusal
 	}
 	// No signed time: require a currently valid certificate chaining to host
@@ -87,26 +95,49 @@ func (v *Verifier) VerifyManualFileDigest(digest v1.Hash, bundleJSON []byte) err
 	return ErrMissingTransparency
 }
 
-// ExportBundle reads the Sigstore bundle that signs imageRef from its
-// registry, for a later VerifyDigest. It does not verify the bundle. rt may be
-// nil. Registry credentials come from the default keychain.
-func ExportBundle(ctx context.Context, imageRef string, rt http.RoundTripper) ([]byte, error) {
+// ExportBundle reads from its registry the Sigstore bundle that signs
+// imageRef, for a later VerifyDigest.
+//
+// It is not a verification. When the image has several signatures, the policy
+// of v selects the one that satisfies it. When none does, or there is only one,
+// the first is returned: the host that installs the file judges it, and that
+// host can trust publishers that v does not know.
+func (v *Verifier) ExportBundle(ctx context.Context, imageRef string) ([]byte, error) {
 	ref, err := name.ParseReference(imageRef)
 	if err != nil {
 		return nil, fmt.Errorf("cosignverify: parse image ref %q: %w", imageRef, err)
 	}
-	opts := (&Verifier{transport: rt}).remoteOptions(ctx)
+	opts := v.remoteOptions(ctx)
 	digest, err := resolveDigest(ref, opts)
 	if err != nil {
 		return nil, err
 	}
-	bun, err := bundleFromOCISignature(ref, digest, opts)
-	if err != nil {
+	var found [][]byte
+	var chosen []byte
+	err = verifyReferrers(ref, digest, opts, func(bun *bundle.Bundle) error {
+		out, err := bun.MarshalJSON()
+		if err != nil {
+			return fmt.Errorf("cosignverify: encoding bundle: %w", err)
+		}
+		found = append(found, out)
+		// Collect them all first: a single signature needs no trust root.
+		return ErrPolicyRejected
+	})
+	// An unread referrer may be the signature to export.
+	outage := !errors.Is(err, ErrPolicyRejected)
+	if len(found) > 1 || outage {
+		for _, out := range found {
+			if v.VerifyDigest(digest, out) == nil {
+				chosen = out
+				break
+			}
+		}
+	}
+	switch {
+	case chosen != nil:
+		return chosen, nil
+	case outage || len(found) == 0:
 		return nil, err
 	}
-	out, err := bun.MarshalJSON()
-	if err != nil {
-		return nil, fmt.Errorf("cosignverify: encoding bundle: %w", err)
-	}
-	return out, nil
+	return found[0], nil
 }

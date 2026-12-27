@@ -29,6 +29,7 @@ import (
 	addonruntime "github.com/mudler/LocalAI/core/services/addons/runtime"
 	"github.com/mudler/LocalAI/pkg/addons/contract"
 	"github.com/mudler/LocalAI/pkg/httpclient"
+	"github.com/mudler/LocalAI/pkg/oci/cosignverify"
 )
 
 // Pins bind deployment identities to exact leaf certificates, in addition to CA
@@ -133,6 +134,7 @@ func (c *Carrier) peer(r *http.Request) (PeerIdentity, error) {
 }
 
 type wireRequest struct {
+	Publishers       *PublisherCall          `json:"publishers,omitempty"`
 	ExecutionBinding *executionBindingCall   `json:"executionBinding,omitempty"`
 	Observation      *ExecutionStatusRequest `json:"observation,omitempty"`
 	Request          contract.Request        `json:"request"`
@@ -160,20 +162,25 @@ type wireRequest struct {
 	// AccessRemoved marks the revocation of a user's add-ons (see
 	// Gateway.AccessRemoved). Such a call is never a typed dispatch.
 	AccessRemoved *AccessRemovedCall `json:"accessRemoved,omitempty"`
+	// ReminderTest marks a test reminder, which only the owner can send. Such
+	// a call is never a typed dispatch.
+	ReminderTest *ReminderTestCall `json:"reminderTest,omitempty"`
 }
 
 // exclusive reports whether exactly one routing payload is set. Each branch of
 // OwnerHandler serves one payload and refuses a request that also carries
 // another, since the owner classifies by the call and not by what the peer
 // claims.
-func (w wireRequest) exclusive() bool {
+func (w wireRequest) exclusive() bool   { return w.payloads() == 1 }
+func (w wireRequest) onlyRequest() bool { return w.payloads() == 0 }
+func (w wireRequest) payloads() int {
 	set := 0
-	for _, present := range []bool{w.ExecutionBinding != nil, w.Observation != nil, w.Relay != nil, w.Proposal != nil, w.Artifact != nil, w.Apps != nil, w.Resource != nil, w.Library != nil, w.HostGrants != nil, w.OAuth != nil, w.AccessRemoved != nil} {
+	for _, present := range []bool{w.Publishers != nil, w.ExecutionBinding != nil, w.Observation != nil, w.Relay != nil, w.Proposal != nil, w.Artifact != nil, w.Apps != nil, w.Resource != nil, w.Library != nil, w.HostGrants != nil, w.OAuth != nil, w.AccessRemoved != nil, w.ReminderTest != nil} {
 		if present {
 			set++
 		}
 	}
-	return set == 1
+	return set
 }
 
 func decode(r io.Reader, dst any) error {
@@ -195,7 +202,7 @@ func (c *Carrier) OwnerHandler(g *Gateway) (http.Handler, error) {
 	if c.config.InstanceID != c.config.OwnerID || g == nil {
 		return nil, ErrForbidden
 	}
-	v, e := NewForwardVerifier(VerifierConfig{Keys: c.config.VerificationKeys, Revalidate: g.Revalidate, Account: g.revalidateAccount})
+	v, e := NewForwardVerifier(VerifierConfig{Keys: c.config.VerificationKeys, Revalidate: g.Revalidate, Account: g.revalidateAccount, ReminderPerson: g.ReminderPerson, PublisherAdmin: g.PublisherAdmin})
 	if e != nil {
 		return nil, e
 	}
@@ -260,6 +267,10 @@ func (c *Carrier) OwnerHandler(g *Gateway) (http.Handler, error) {
 			_ = json.NewEncoder(w).Encode(p)
 			return
 		}
+		if r.Method == "GET" && r.URL.Path == brandingPath {
+			g.brandingLocal(w, r.URL.Query().Get("known"))
+			return
+		}
 		if r.Method == "GET" && r.URL.Path == "/addons/library/snapshot" {
 			if g.Libraries == nil {
 				typedError(w, ErrUnavailable)
@@ -284,17 +295,22 @@ func (c *Carrier) OwnerHandler(g *Gateway) (http.Handler, error) {
 			g.librarySystemLocal(r.Context(), w, call)
 			return
 		}
-		if r.Method != "POST" || r.URL.Path != "/addons/forward" {
+		portable := r.URL.Path == "/addons/portable"
+		if r.Method != "POST" || (!portable && r.URL.Path != "/addons/forward") {
 			http.Error(w, "not found", 404)
 			return
 		}
-		r.Body = http.MaxBytesReader(w, r.Body, 3<<20)
+		limit := int64(3 << 20)
+		if portable {
+			limit = PortableWireLimit*4/3 + (1 << 20)
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, limit)
 		var m ForwardedRequest
 		if decode(r.Body, &m) != nil {
 			http.Error(w, "invalid request", 400)
 			return
 		}
-		actor, e := v.Verify(r.Context(), peer, m)
+		actor, e := v.verify(r.Context(), peer, m, portable)
 		if e != nil {
 			http.Error(w, "forbidden", StatusFor(e))
 			return
@@ -324,10 +340,31 @@ func (c *Carrier) OwnerHandler(g *Gateway) (http.Handler, error) {
 		if level, err := privacy.ParseLevel(m.Privacy); err == nil {
 			r = r.WithContext(privacy.WithLevel(r.Context(), level))
 		}
+		// And the resource limit of the agent of the call.
+		if m.AgentLimit != nil {
+			r = r.WithContext(contract.WithAgentLimit(r.Context(), m.AgentLimit))
+		}
+		if m.Requester != nil {
+			r = r.WithContext(contract.WithRequester(r.Context(), *m.Requester))
+		}
+		if m.Language != "" {
+			r = r.WithContext(contract.WithLanguage(r.Context(), m.Language))
+		}
 		var wire wireRequest
 		if decode(bytes.NewReader(m.Body), &wire) != nil || wire.Request.OperationID != m.OperationID || (wire.Relay != nil && wire.Relay.Request.OperationID != m.OperationID) {
 			http.Error(w, "invalid binding", 400)
 			return
+		}
+		if portable != (wire.Request.Action == ActionPortable) {
+			http.Error(w, "invalid route", 400)
+			return
+		}
+		if portable {
+			if !m.HumanSurface || m.ChatTurn || m.Chat != nil || m.Chain != nil || m.AgentLimit != nil || m.Requester != nil || !wire.onlyRequest() {
+				http.Error(w, "invalid browser request", 403)
+				return
+			}
+			r = r.WithContext(WithHumanSurface(r.Context()))
 		}
 		if wire.ExecutionBinding != nil {
 			// New binding messages use exact canonical keys, including the
@@ -370,6 +407,20 @@ func (c *Carrier) OwnerHandler(g *Gateway) (http.Handler, error) {
 			_ = json.NewEncoder(w).Encode(out)
 			return
 		}
+		if wire.Publishers != nil {
+			call := *wire.Publishers
+			if !wire.exclusive() || !call.valid() || wire.Request.Action != call.action() {
+				http.Error(w, "invalid binding", 400)
+				return
+			}
+			ctx := r.Context()
+			if m.HumanSurface {
+				ctx = WithHumanSurface(ctx)
+			}
+			raw, err := g.publisherLocal(ctx, actor, call)
+			writeReply(w, err, hostGrantsReply{Data: raw}, decided(func(e *HostGrantsError) any { return hostGrantsReply{Error: e} }))
+			return
+		}
 		if wire.HostGrants != nil {
 			call := *wire.HostGrants
 			// The owner classifies by the call, not by the action the peer wrote.
@@ -404,6 +455,16 @@ func (c *Carrier) OwnerHandler(g *Gateway) (http.Handler, error) {
 				return
 			}
 			g.accessRemovedLocalReply(r.Context(), w, actor, call)
+			return
+		}
+		if wire.ReminderTest != nil {
+			call := *wire.ReminderTest
+			// The owner classifies by the call, not by the action the peer wrote.
+			if !wire.exclusive() || !call.valid() || wire.Request.Action != callReminderTest {
+				http.Error(w, "invalid binding", 400)
+				return
+			}
+			g.reminderTestReply(r.Context(), w, actor, call)
 			return
 		}
 		if wire.Library != nil {
@@ -574,6 +635,13 @@ func StatusFor(e error) int {
 	return http.StatusServiceUnavailable
 }
 
+// Unclassified reports whether StatusFor gives e 503 only because no list
+// names it, and not for a known outage. Its answer then says nothing of the
+// cause, so the HTTP layer logs it.
+func Unclassified(e error) bool {
+	return e != nil && StatusFor(e) == http.StatusServiceUnavailable && !matches(e, unavailable)
+}
+
 // Reasons that WriteUnavailable puts in the body, so a client can tell a
 // disabled feature from an absent owner.
 const (
@@ -718,7 +786,7 @@ func IsOperationCause(code string) bool {
 		addons.CauseFileMissing, addons.CauseVersionNotNewer, addons.CauseDowngradeRefused, addons.CauseInstalledIncompatible, addons.CauseNeedsNewerHost, addons.CauseRequiredByDeployment, addons.CauseIdentityChanged, addons.CauseDataFormat:
 		return true
 	}
-	return false
+	return cosignverify.PublisherRefusalMessage(code) != ""
 }
 
 // wireSDK types the owner's refusal of an add-on built for another SDK range.
@@ -862,8 +930,12 @@ func (c *Carrier) sendCtx(ctx context.Context, a contract.Actor, wire wireReques
 	if e != nil {
 		return nil, e
 	}
+	limit, path := 2<<20, "/addons/forward"
+	if wire.Request.Action == ActionPortable {
+		limit, path = PortableWireLimit, "/addons/portable"
+	}
 	body, e := json.Marshal(wire)
-	if e != nil || len(body) > 2<<20 {
+	if e != nil || len(body) > limit {
 		return nil, ErrForbidden
 	}
 	var nonce [32]byte
@@ -881,8 +953,8 @@ func (c *Carrier) sendCtx(ctx context.Context, a contract.Actor, wire wireReques
 		// frontend sends one only for a chat, where the owner checks it.
 		m.Connection = ConnectionOverride(ctx)
 	}
-	// Only a host access call carries the mark, whatever the context holds.
-	m.HumanSurface = wire.HostGrants != nil && HumanSurfaceOf(ctx)
+	// Only dedicated administrative routes carry the mark.
+	m.HumanSurface = (wire.HostGrants != nil || wire.Publishers != nil || wire.Request.Action == ActionPortable) && HumanSurfaceOf(ctx)
 	m.ChatTurn = IsChatTurn(ctx)
 	if chain := contract.EventChainFrom(ctx); chain.Caused() {
 		m.Chain = &chain
@@ -890,9 +962,24 @@ func (c *Carrier) sendCtx(ctx context.Context, a contract.Actor, wire wireReques
 	if level := privacy.FromContext(ctx); level.Incognito() {
 		m.Privacy = level.String()
 	}
+	if l, ok := contract.AgentLimitFrom(ctx); ok && l != nil {
+		// Never forward a limit the owner would refuse as unsigned input, and
+		// never drop one: a request with no limit has none.
+		if !contract.ValidAgentLimit(l) {
+			return nil, ErrForbidden
+		}
+		m.AgentLimit = l
+	}
+	if r, ok := contract.RequesterFrom(ctx); ok {
+		if !contract.ValidRequester(&r) {
+			return nil, ErrForbidden
+		}
+		m.Requester = &r
+	}
+	m.Language = contract.LanguageFrom(ctx)
 	m.Sign(c.config.SigningKey)
 	b, _ := json.Marshal(m)
-	req, e := http.NewRequestWithContext(ctx, "POST", c.config.OwnerAddress+"/addons/forward", bytes.NewReader(b))
+	req, e := http.NewRequestWithContext(ctx, "POST", c.config.OwnerAddress+path, bytes.NewReader(b))
 	if e != nil {
 		return nil, e
 	}
@@ -935,13 +1022,13 @@ func (c *Carrier) sendCtx(ctx context.Context, a contract.Actor, wire wireReques
 					return nil, SDKRefusalError(&contract.SDKRefusal{Min: b.Min, Max: b.Max, Host: b.Host})
 				case wirePackage:
 					return nil, fmt.Errorf("%w: %w", addons.ErrOperationFailed, packages.ErrPackage)
-				case addons.CauseLibraryUnavailable, addons.CauseLibraryConflict, addons.CauseReleaseNotFound, addons.CausePackageFetch, addons.CauseInstallStorage,
-					addons.CauseFileMissing, addons.CauseVersionNotNewer, addons.CauseDowngradeRefused, addons.CauseInstalledIncompatible, addons.CauseNeedsNewerHost, addons.CauseRequiredByDeployment, addons.CauseIdentityChanged, addons.CauseDataFormat:
-					return nil, fmt.Errorf("%w: %w", addons.ErrOperationFailed, &addons.FailureCause{Code: b.Type})
 				case wireNotPermitted:
 					return nil, ErrNotPermitted
 				case wireUnreachable:
 					return nil, ErrResourceUnreachable
+				}
+				if IsOperationCause(b.Type) {
+					return nil, fmt.Errorf("%w: %w", addons.ErrOperationFailed, &addons.FailureCause{Code: b.Type})
 				}
 				if refusalCode(b.Type) {
 					return nil, &CredentialRefusal{Code: b.Type, Allowed: b.Allowed}
@@ -1078,7 +1165,8 @@ const longCallTimeout = contract.ActTimeout + time.Minute
 // starts the add-on, and the recovery calls copy or delete its state, which can
 // be many gigabytes. None of them fits the deadline of the short client.
 var longLifecycle = map[string]bool{
-	"install": true, "upgrade": true, "enable": true, "disable": true, "uninstall": true,
+	ActionPortable: true,
+	"install":      true, "upgrade": true, "enable": true, "disable": true, "uninstall": true,
 	ActionUpdateRunQueued:      true,
 	ActionRecoveryBackup:       true,
 	ActionRecoveryVerify:       true,
@@ -1105,7 +1193,17 @@ func (c *Carrier) Dispatch(ctx context.Context, a contract.Actor, r contract.Req
 	}
 	defer func() { _ = resp.Body.Close() }()
 	var result contract.Result
-	e = decode(io.LimitReader(resp.Body, 2<<20), &result)
+	if r.Action == ActionPortable {
+		// contract.Result deliberately limits add-on envelopes. A portable
+		// reply is owner-generated and carries only the recovery payload.
+		var reply struct {
+			Payload json.RawMessage `json:"payload"`
+		}
+		e = decode(io.LimitReader(resp.Body, PortableWireLimit), &reply)
+		result.Payload = reply.Payload
+	} else {
+		e = decode(io.LimitReader(resp.Body, 2<<20), &result)
+	}
 	if e != nil {
 		if mutation(r.Action) {
 			return contract.Result{}, &OutcomeUnknown{OperationID: r.OperationID}

@@ -15,6 +15,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/mudler/LocalAI/core/services/studio/connsets"
@@ -43,6 +44,14 @@ const (
 	// MaxProjectIDRunes is the longest project id an agent may name.
 	MaxProjectIDRunes = 128
 )
+
+// SendTarget is one destination an agent may send messages to: a channel of a
+// messaging connection (connector binding ID) of the agent's owner. The entry
+// with both fields empty is a destination that is not chosen yet (an import):
+// it matches nothing.
+type SendTarget struct {
+	Connection, Channel string
+}
 
 // Agent is a saved agent. The four lists are exact grants: an empty list
 // grants nothing.
@@ -91,6 +100,10 @@ type Agent struct {
 	// chooses in the chat. The service checks that each binding is the
 	// owner's and belongs to the add-on.
 	Connections connsets.Sets
+	// SendTo lists the only destinations the agent may send messages to with
+	// send_message. Empty: the agent has no list, and the usual rules decide.
+	// A list in which no entry can be used sends nowhere.
+	SendTo []SendTarget
 	// Resources names, for each add-on whose resources are scoped per agent
 	// (the manifest opts in), the resources the agent may use and the mode of
 	// each, read or write, by add-on ID. An add-on of that kind with no entry
@@ -108,6 +121,11 @@ type Agent struct {
 	// A profile the add-on does not have, or the user may not use, falls back
 	// at run time.
 	SandboxProfile string
+	// RunsAtOnce is how many runs of this agent may go at the same time,
+	// whatever starts them (a chat, a trigger, an add-on). Zero is no limit of
+	// its own: the server's limit alone holds. The service checks that it does
+	// not pass the server's limit.
+	RunsAtOnce int
 	// ProjectID is the project the agent belongs to, empty for an agent of
 	// no project. It is set when the agent is created and never changes: a
 	// store keeps what it is given, and the service refuses a write that
@@ -137,6 +155,11 @@ type Agent struct {
 	// SetShareRef sets it: Put keeps the stored value whatever the caller
 	// sends, so an edit of the definition never drops the grants.
 	ShareRef string
+	// Paused says that no new run of the agent starts, whatever asks for it.
+	// Runs that are going finish. Only SetPaused sets it: Put keeps the
+	// stored value whatever the caller sends, so an edit of the definition
+	// never pauses or resumes the agent.
+	Paused bool
 	// Inputs and Outputs are what the agent takes and gives as a step of an
 	// automation. No inputs and no outputs is the default: the step gives
 	// one text, "answer", the agent's last reply. Outputs are returned with
@@ -194,6 +217,22 @@ func ValidMemory(v string) bool {
 	}
 	return false
 }
+
+// KeepRunsAtOnce is the value of Agent.RunsAtOnce that a write carries when
+// the client did not send the field: the service keeps the stored limit, so a
+// client that does not know it cannot drop it. A store never keeps it.
+const KeepRunsAtOnce = -1
+
+// KeepSetting is the value of Agent.Network and Agent.SandboxProfile that a
+// write carries when it did not name the field: the service keeps what is
+// stored. Empty is a choice of its own for both, so it cannot mean "not said".
+// It is never stored.
+const KeepSetting = "\x00keep"
+
+// MaxRunsAtOnce is the highest value of Agent.RunsAtOnce that a store takes:
+// the highest value the server limit can have. The server's own limit is
+// checked by the service.
+const MaxRunsAtOnce = 1000
 
 // MaxFolders is the most folders one agent may have.
 const MaxFolders = 8
@@ -258,6 +297,9 @@ type Store interface {
 	// concurrent first shares agree on one record. ErrNotFound when the agent
 	// is not the principal's.
 	SetShareRef(ctx context.Context, principal, id, ref string) (string, error)
+	// SetPaused pauses or resumes an agent of the principal. ErrNotFound when
+	// the agent is not the principal's.
+	SetPaused(ctx context.Context, principal, id string, paused bool) error
 	// GetShared returns an agent by ID whatever its principal, only when it
 	// has a sharing reference; any other agent is ErrNotFound. The caller
 	// must check the grant on the reference before it uses the agent.
@@ -303,6 +345,9 @@ func Validate(a Agent) error {
 	default:
 		return bad("the network must be off, registries or all")
 	}
+	if a.RunsAtOnce < 0 || a.RunsAtOnce > MaxRunsAtOnce {
+		return bad("runs at once must be 1 to %d, or empty for no limit of its own", MaxRunsAtOnce)
+	}
 	if a.SandboxProfile != "" && !contract.ValidProfileID(a.SandboxProfile) {
 		return bad("the sandbox profile is not a profile ID")
 	}
@@ -331,6 +376,24 @@ func Validate(a Agent) error {
 				return bad("a connection needs an add-on ID and a binding ID")
 			}
 		}
+	}
+	if len(a.SendTo) > MaxListEntries {
+		return bad("send to has more than %d entries", MaxListEntries)
+	}
+	seenTo := map[SendTarget]bool{}
+	for _, d := range a.SendTo {
+		if (d.Connection == "") != (d.Channel == "") {
+			return bad("a destination needs a connection and a channel")
+		}
+		for _, v := range []string{d.Connection, d.Channel} {
+			if utf8.RuneCountInString(v) > MaxEntryRunes || strings.ContainsFunc(v, unicode.IsControl) {
+				return bad("a destination is not valid")
+			}
+		}
+		if seenTo[d] {
+			return bad("the same destination is listed twice")
+		}
+		seenTo[d] = true
 	}
 	if err := resourcesets.Validate(a.Resources); err != nil {
 		return bad("%s", err)
@@ -405,6 +468,7 @@ func (a Agent) clone() Agent {
 	a.BuiltinsOn = append([]string(nil), a.BuiltinsOn...)
 	a.Builtins = append([]string(nil), a.Builtins...)
 	a.Connections = connsets.Clone(a.Connections)
+	a.SendTo = append([]SendTarget(nil), a.SendTo...)
 	a.Resources = resourcesets.Clone(a.Resources)
 	return a.normalizeFolders()
 }

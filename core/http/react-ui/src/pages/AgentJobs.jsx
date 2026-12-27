@@ -13,7 +13,7 @@ import { ProjectChip } from '../components/projects/ProjectChip'
 import { filterByProject, projectOfTrigger, projectsWithTriggers } from '../utils/triggerProjects'
 import { browserZone } from '../utils/chatTrigger'
 import {
-  failingTasks, groupByDay, jobDurationMs, jobOfRun, jobsOf, statusCounts, weekSummary,
+  failingTasks, groupByDay, jobDurationMs, jobOfRun, jobsOf, statusCounts, waitSentence, weekSummary,
 } from '../utils/agentJobs'
 import { formatDuration } from '../utils/agentRuns'
 import ChatDeleteConfirm from '../components/ChatDeleteConfirm'
@@ -28,7 +28,7 @@ import ShapePreview from '../components/automations/ShapePreview'
 import { EventSentence } from '../components/chat/EventHook'
 import { useAddonIcons } from '../hooks/useAddonIcons'
 import Icon from '../components/Icon'
-import { Button, Callout, EmptyState, LoadError, Page, PageHeader, Segmented, SkeletonRows, StatusChip, Switch, Tag } from '../components/ui'
+import { Button, Callout, EmptyState, LoadError, Page, PageHeader, Segmented, PageLoading, StatusChip, Switch, Tag } from '../components/ui'
 import './agents.css'
 import './agent-jobs.css'
 import './automations.css'
@@ -229,11 +229,11 @@ export default function AgentJobs() {
   }
 
   return (
-    <Page width="full" className="ag-page aj-page" data-testid="jobs-page">
+    <Page className="ag-page aj-page" data-testid="jobs-page">
       {header}
 
       {loading ? (
-        <div aria-label={t('jobs.loading')}><SkeletonRows count={3} /></div>
+        <div aria-label={t('jobs.loading')}><PageLoading /></div>
       ) : error && tasks.length === 0 ? (
         <LoadError title={t('load.triggers')} error={error} onRetry={fetchData} />
       ) : (
@@ -449,7 +449,7 @@ export default function AgentJobs() {
 // started it, and the way into the chat it started.
 function JobDetail({ job, t, task, icons }) {
   const failed = job.status === 'failed'
-  const why = job.reason || job.error
+  const why = job.reason || job.error || waitSentence(t, job.waiting)
   return (
     <div className={`aj-detail${failed ? ' aj-detail--failed' : ''}`} data-testid="job-detail">
       {why ? (

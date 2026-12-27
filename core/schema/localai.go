@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/mudler/LocalAI/core/services/hosttelemetry"
 	gopsutil "github.com/shirou/gopsutil/v3/process"
 )
 
@@ -208,7 +209,14 @@ type SysInfoModel struct {
 	// EngineDefaults says which devices the backend loaded the model on and
 	// what each switch of LocalAI's llama.cpp patches does there (llama.cpp
 	// only). Absent when the backend sent none.
-	EngineDefaults *EngineDefaults `json:"engine_defaults,omitempty"`
+	EngineDefaults *EngineDefaults          `json:"engine_defaults,omitempty"`
+	Live           *hosttelemetry.LivePoint `json:"live,omitempty"`
+	// TokensPerSecond is the generation rate of the model on this machine
+	// over the last 10 s. Absent when the model did not generate.
+	TokensPerSecond *float64 `json:"tokens_per_second,omitempty"`
+	// TTFTP50Ms is the median time to first token of the model on this
+	// machine over the last 5 min. Absent when no request gave one.
+	TTFTP50Ms *float64 `json:"ttft_p50_ms,omitempty"`
 }
 
 // EngineDefaults is what the llama.cpp backend detected for a load and what
@@ -226,6 +234,22 @@ type EngineDefaults struct {
 	// Drafting is the speculative decoding decision of this load. Absent
 	// when the model has no drafter, or the backend does not report it.
 	Drafting *EngineDrafting `json:"drafting,omitempty"`
+	// PromptCache is the RAM prompt cache of this load. Absent when the
+	// cache is off, or the backend does not report it.
+	PromptCache *EnginePromptCache `json:"prompt_cache,omitempty"`
+}
+
+// EnginePromptCache is the size of the RAM prompt cache of a load.
+type EnginePromptCache struct {
+	// RAMMiB is the size limit of the RAM prompt cache, in MiB.
+	RAMMiB int64 `json:"ram_mib"`
+	// QueueMiB is the size limit of the states waiting for the disk tier,
+	// in MiB. 0 without the disk tier.
+	QueueMiB int64 `json:"queue_mib"`
+	// SetBy is "auto" (the model file sets no cache_ram: the backend sized
+	// it from the free memory after the load) or "model" (cache_ram or
+	// --cache-ram).
+	SetBy string `json:"set_by"`
 }
 
 // EngineDrafting is the draft mode a load resolved to (model option
@@ -257,7 +281,7 @@ type EngineDrafting struct {
 	// pauses; 0 never pauses. Absent in builds without paged serving.
 	MaxStreams *int `json:"max_streams,omitempty"`
 	// MaxStreamsSetBy is "model" (spec_max_streams), "auto" (automatic mode
-	// chose it for the drafter: 1 for MTP, 0 for the others) or "default".
+	// chose it for the drafter: 0 for every drafter) or "default".
 	MaxStreamsSetBy string `json:"max_streams_set_by,omitempty"`
 }
 
@@ -284,8 +308,10 @@ type EngineSwitch struct {
 	// upstream code: switched off, or its automatic choice is off for this
 	// GPU) or "not_used" (the hardware has nothing the patch changes).
 	State string `json:"state"`
-	// SetBy is "default" (nothing set), "model" (the model option) or
-	// "environment" (the variable was set when the backend started).
+	// SetBy is "default" (nothing set), "model" (the model option),
+	// "maximum" (the Maximum level of its speed row turned it on for this
+	// device) or "environment" (the variable was set when the backend
+	// started).
 	SetBy string `json:"set_by"`
 	// Detail lists the weight types the patch is limited to on this GPU,
 	// comma separated, when it is (localai_moe_group_small on Automatic).
@@ -411,7 +437,6 @@ type Detection struct {
 type DepthRequest struct {
 	BasicModelRequest
 	Image             string   `json:"image"`                        // URL or base64-encoded image to analyze
-	Dst               string   `json:"dst,omitempty"`                // optional output directory for exports (glb/colmap)
 	IncludeDepth      bool     `json:"include_depth,omitempty"`      // return the per-pixel depth map
 	IncludeConfidence bool     `json:"include_confidence,omitempty"` // return the per-pixel confidence map (DualDPT)
 	IncludePose       bool     `json:"include_pose,omitempty"`       // return camera extrinsics/intrinsics (DualDPT)
@@ -506,7 +531,7 @@ type DepthResponse struct {
 	NumPoints   int32     `json:"num_points,omitempty"`   // number of 3D points
 	Points      []float32 `json:"points,omitempty"`       // num_points*3 xyz, world space
 	PointColors string    `json:"point_colors,omitempty"` // base64-encoded num_points*3 uint8 rgb
-	ExportPaths []string  `json:"export_paths,omitempty"` // paths written for the requested exports
+	ExportURLs  []string  `json:"export_urls,omitempty"`  // one URL per requested export; a data URI when content may not be stored
 	IsMetric    bool      `json:"is_metric"`              // depth is in metric units
 }
 

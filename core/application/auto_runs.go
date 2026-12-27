@@ -19,7 +19,7 @@ import (
 // The automatic update passes (backends and library backends in the update
 // check, add-ons in the add-on pass) start an upgrade run with the source
 // "auto" instead of installing inside the pass, so the work shows in the
-// Updates page, in Operations and in the inbox like any other run. See
+// Changes page, in Operations and in the inbox like any other run. See
 // docs/content/models/upgrade-runs.md.
 //
 // Only one run runs at a time in a cluster. A pass that finds one running does
@@ -281,7 +281,7 @@ func (s autoAddonStarter) Start(ctx context.Context, actor string, it upgraderun
 	}
 	id := it.Name
 	q.EnqueueAddonOp(galleryop.AddonOp{
-		ID: jobID, AddonID: id, Upgrade: true, InRun: true,
+		ID: jobID, AddonID: id, Upgrade: true, InRun: true, Origin: galleryop.Origin{Source: galleryop.SourceAuto},
 		Run: func(ctx context.Context, _ func(*galleryop.OpStatus)) error {
 			r, ok := m.AutoUpgradeOne(ctx, id)
 			switch {
@@ -355,6 +355,7 @@ func (c ownerAddonChecker) List(ctx context.Context, fresh bool) (upgraderun.Lis
 			continue
 		}
 		l.Candidates = append(l.Candidates, upgraderun.AddonCandidate(upgraderun.AddonVersions{
+			Generation:       st.Generation,
 			ID:               st.AddonID,
 			InstalledVersion: st.InstalledVersion, InstalledDigest: st.InstalledDigest,
 			CandidateVersion: st.CandidateVersion, CandidateDigest: st.CandidateDigest,

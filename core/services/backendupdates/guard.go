@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/mudler/LocalAI/core/gallery"
+	"github.com/mudler/LocalAI/pkg/model"
 	"github.com/mudler/xlog"
 )
 
@@ -68,7 +69,7 @@ type upgradeCheckObserver interface {
 }
 
 // freshChecker is the optional part of the upgrade checker that runs a check
-// and waits for it, the one that "Check now" on the Updates page uses. It
+// and waits for it, the one that "Check now" on the Changes page uses. It
 // shares a check that already runs.
 type freshChecker interface {
 	CheckNow(ctx context.Context) Snapshot
@@ -97,6 +98,7 @@ func (g *UpgradeGuard) Check(ctx context.Context, name, nodeID, expectedTo strin
 	if g == nil {
 		return nil
 	}
+	name = model.ResolveBrandName(name)
 	installed, err := g.installed()
 	if err != nil {
 		xlog.Warn("Could not read the installed backends, not checking the upgrade request", "backend", name, "error", err)

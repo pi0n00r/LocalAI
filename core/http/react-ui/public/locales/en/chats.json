@@ -37,13 +37,64 @@
   "pending": {
     "header_one": "1 message waiting",
     "header_other": "{{count}} messages waiting",
-    "note": "They reach the model together, in order, at its next step.",
-    "afterStop": "You stopped the turn. These messages are waiting for you.",
-    "afterFailure": "The turn ended early. These messages are waiting for you.",
+    "label": "Queued messages",
+    "next_one": "Queued · goes in at the next step",
+    "next_other": "{{count}} queued · go in together at the next step",
+    "loading_one": "Queued · goes in once the model is running",
+    "loading_other": "{{count}} queued · go in together once the model is running",
+    "held": "The message being edited, and what comes after it, waits until the edit ends",
+    "stopped_one": "On hold: you stopped the turn",
+    "stopped_other": "{{count}} on hold: you stopped the turn",
+    "failed_one": "On hold: the last turn failed",
+    "failed_other": "{{count}} on hold: the last turn failed",
+    "lapsed_one": "On hold: no free run of this agent in {{minutes}} minutes",
+    "lapsed_other": "{{count}} on hold: no free run of this agent in {{minutes}} minutes",
+    "idle_one": "On hold",
+    "idle_other": "{{count}} on hold",
+    "also_one": "A new message sends it too.",
+    "also_other": "A new message sends them too.",
+    "earlier_one": "1 earlier message",
+    "earlier_other": "{{count}} earlier messages",
+    "showAll": "Show all",
+    "showLess": "Show less",
     "edit": "Edit",
-    "cancel": "Cancel",
+    "editLabel": "Edit the queued message",
+    "remove": "Remove",
+    "removeAll": "Remove all",
+    "removeAllTitle": "Remove {{count}} queued messages?",
+    "removeAllText": "The model has not read them. You cannot bring them back.",
     "save": "Save",
-    "discard": "Discard"
+    "discard": "Discard",
+    "keys": "Enter saves, Shift+Enter adds a line.",
+    "filesStay": "The files stay with the message.",
+    "elsewhere": "Being edited in another window",
+    "elsewhereError": "Another window is editing this message. Your text stays here; save it when that edit has ended.",
+    "saveFailed": "Not saved: {{message}}",
+    "taken": {
+      "boxed": "The model took this message while you were editing it. Your version is below, ready to send.",
+      "kept": "The model took this message while you were editing it. Your version was not sent:",
+      "same": "The model took this message before you changed it."
+    },
+    "removed": {
+      "boxed": "This message was removed while you were editing it. Your version is below, ready to send.",
+      "kept": "This message was removed while you were editing it. Your version was not sent:",
+      "same": "This message was removed."
+    },
+    "filesWent": "Its files went with the first version.",
+    "addToBox": "Add to the message box",
+    "jump_one": "1 queued",
+    "jump_other": "{{count}} queued",
+    "jumpHold_one": "1 on hold",
+    "jumpHold_other": "{{count}} on hold",
+    "placeholder": "Write more, or send what is waiting.",
+    "line": {
+      "next": "Next in line since {{since}}",
+      "place": "Number {{place}} in line since {{since}}",
+      "agent": "{{going}} of {{limit}} runs of this agent are active",
+      "server": "{{going}} of {{limit}} agent runs on this server are active",
+      "stop": "Stop waiting",
+      "placeholder": "Your message is in line. You can still write."
+    }
   },
   "status": {
     "working": "Working…",
@@ -106,6 +157,8 @@
       "exit": "Exit code {{code}}",
       "notApplied": "Not applied",
       "previewStart": "The first part of the file.",
+      "pageNoDownload": "A web page is not offered for download.",
+      "pageSealed": "This file cannot be downloaded or previewed.",
       "downloadButton": "Download",
       "downloadFile": "Download {{name}}",
       "review": "Review and confirm",
@@ -337,7 +390,8 @@
     "source": {
       "trigger": "Trigger",
       "connector": "Connector",
-      "system": "LocalAI"
+      "system": "LocalAI",
+      "addon": "Add-on: {{name}}"
     },
     "itemUnread": "{{title}}, unread",
     "arrived": "New notification: {{title}}",
@@ -497,7 +551,7 @@
     "ops": {
       "needsAttention": "Needs attention",
       "inProgress": "In progress",
-      "seeAll": "See all activity",
+      "seeAll": "See all changes",
       "waiting": "Waiting",
       "node": "Node {{current}} of {{total}}",
       "emptyTitle": "Nothing running",
@@ -528,7 +582,7 @@
     "runStarted": "Started {{when}}",
     "viewProgress": "View progress",
     "seeRun": "See the run",
-    "openUpdates": "Open Updates",
+    "openUpdates": "Open Changes",
     "updatesPending_one": "{{count}} update available",
     "updatesPending_other": "{{count}} updates available",
     "updatesNone": "Everything is up to date",
@@ -728,6 +782,8 @@
     },
     "builtinBy": "{{tools}} · built-in",
     "onDemand": "Loaded on demand",
+    "bySender": "Depends on who writes",
+    "bySenderHelp": "This chat is on a messaging app. MCP tools and {{appName}} tools (images, video, speech, saved voices) work for what you type here. For anyone else they depend on what that person may do.",
     "builtinByAddon": "{{tools}} · served by {{provider}}",
     "servedBy": "Served by add-on {{provider}}",
     "servedByTool": "{{tool}}: {{provider}}",
@@ -1066,6 +1122,9 @@
       "args": "Arguments",
       "argsHelp": "One argument per line.",
       "signIn": "Sign-in",
+      "oauthScopes": "OAuth scopes",
+      "oauthHint": "Leave both fields blank for automatic setup. Connect saves this server and opens the provider’s sign-in page.",
+      "oauthReplace": "Saving with OAuth replaces the saved token and headers.",
       "signInHelp": "Only if the server asks for a key.",
       "envIntro": "Variables the command gets, for example an API key.",
       "token": "Bearer token",
@@ -1243,7 +1302,21 @@
     "task": "Task",
     "answer": "Answer",
     "waiting": "Waiting for: {{what}}",
-    "looping": "Looping"
+    "looping": "Looping",
+    "waitingForYou": "Waiting for you",
+    "question": "Question #{{code}}",
+    "change": "Change to approve #{{code}}",
+    "answerLabel": "Your answer",
+    "send": "Answer",
+    "approve": "Approve",
+    "deny": "Deny",
+    "summaryOnly": "This is a summary. See the Add-ons page for the whole change.",
+    "connection": "Connection: {{name}}",
+    "ended": {
+      "stopped": "Stopped",
+      "failed": "Failed",
+      "expired": "Expired"
+    }
   },
   "vision": {
     "describedBy": "This model can't look at images. Pick another model, or the image will be described by {{model}}.",
@@ -1307,7 +1380,7 @@
       "rowOff": "Off: the administrator has not allowed network access.",
       "runner": "the add-on that runs commands"
     },
-    "allowedHostsOff": "They apply when the network is on.",
+    "allowedHostsOff": "They are allowed without asking, unless you switch the network to Off for this chat.",
     "allowedHostsNote": "Custom domains added by your administrator: {{count}}.",
     "customDomains": "Custom reaches the package registries and these domains, set by your administrator:",
     "denyDestination": "Block {{host}} in this chat",
@@ -1391,7 +1464,6 @@
     }
   },
   "loops": {
-    "region": "Loops of this chat",
     "unit": {
       "seconds_one": "{{count}} second",
       "seconds_other": "{{count}} seconds",
@@ -1415,7 +1487,6 @@
       "cancel": "Cancel"
     },
     "chip": {
-      "name": "Loop",
       "every": "every {{every}}",
       "selfPaced": "self-paced",
       "run_one": "run {{count}}",
@@ -1456,12 +1527,8 @@
       "stopped_other": "Stopped {{count}} loops."
     },
     "wait": {
-      "name": "Waiting for",
       "kind": "Wait",
-      "pending": "Waiting for your yes",
       "paused": "Wait paused",
-      "stop": "Stop wait",
-      "details": "Details of the wait",
       "watching": "Watching {{source}}",
       "until": "Until {{condition}}",
       "notChecked": "Not checked yet",
@@ -1472,7 +1539,9 @@
       "outcome": {
         "unchanged": "no change",
         "changed": "changed",
-        "error": "failed"
+        "error": "failed",
+        "baseline": "baseline recorded",
+        "not_yet": "not yet"
       },
       "ago": "{{span}} ago",
       "justNow": "just now",
@@ -1496,12 +1565,14 @@
         "failing_other": "Stopped: the source failed {{count}} times in a row",
         "timedOut": "Timed out, the condition was not met",
         "stopped": "Wait stopped",
-        "jobGone": "Stopped: the job is gone with its node"
+        "jobGone": "Stopped: the job is gone with its node",
+        "notMet": "Ended: the condition was not met"
       },
       "waking": {
         "met": "The condition was met. Asking the model what to do.",
         "failing": "The source failed. Asking the model what to do.",
-        "timedOut": "Timed out, the condition was not met. Asking the model what to do."
+        "timedOut": "Timed out, the condition was not met. Asking the model what to do.",
+        "notMet": "The condition was not met. Asking the model what to do."
       },
       "phase": {
         "waiting": "waiting",
@@ -1514,25 +1585,13 @@
         "condition_met": "condition met",
         "source_failing": "source failed",
         "timed_out": "timed out",
-        "stopped": "stopped"
+        "stopped": "stopped",
+        "condition_not_met": "condition not met"
       },
-      "group": {
-        "collapse": "Hide the waits",
-        "deadline": "Nearest deadline {{time}} ({{when}})",
-        "expand": "Show the waits",
-        "lastCheck": "Last check {{ago}}",
-        "paused_one": "{{count}} paused",
-        "paused_other": "{{count}} paused",
-        "stopAll": "Stop all",
-        "title_one": "{{count}} waiting",
-        "title_other": "{{count}} waiting"
-      }
+      "progress": "{{matched}} of {{total}} done"
     },
     "job": {
       "stop": "Stop",
-      "details": "Job details",
-      "done_one": "{{count}} finished job",
-      "done_other": "{{count}} finished jobs",
       "runTime": "running {{span}}",
       "ranFor": "ran for {{span}}",
       "lastOutput": "last output {{ago}} ago",
@@ -1567,6 +1626,45 @@
         "shutdown": "Ended: the server stopped",
         "start_failed": "Could not start"
       }
+    },
+    "tray": {
+      "region": "Activity in this chat",
+      "active": "In progress",
+      "done": "Finished",
+      "count_one": "{{count}} task",
+      "count_other": "{{count}} tasks",
+      "attention_one": "{{count}} to look at",
+      "attention_other": "{{count}} to look at",
+      "next": "next check {{when}}",
+      "soon": "next {{when}}",
+      "earlier_one": "{{count}} earlier check",
+      "earlier_other": "{{count}} earlier checks",
+      "finished_one": "{{count}} finished",
+      "finished_other": "{{count}} finished",
+      "stopWaits": "Stop all waits",
+      "clear": "Clear all",
+      "data": "Full data",
+      "waitedFor": "Waited for: {{reason}}",
+      "again": "waiting again since {{time}}",
+      "name": {
+        "tool": "Waiting for a change",
+        "url": "Watching a web page",
+        "script": "Waiting for a command",
+        "job": "Waiting for a background job",
+        "agent": "Waiting for a sub-agent"
+      },
+      "until": {
+        "change": "Until the output changes",
+        "match": "Until the output matches {{pattern}}",
+        "equals": "Until {{field}} is {{value}}",
+        "exitZero": "Until the command succeeds",
+        "jobExit": "Until the job ends",
+        "jobStall": "Until the job writes nothing for {{span}}",
+        "agentExit": "Until the sub-agent finishes",
+        "agentStall": "Until the sub-agent makes no progress for {{span}}",
+        "all": "Until all items have {{field}}: {{value}}",
+        "allSelected": "Until all selected items have {{field}}: {{value}}"
+      }
     }
   },
   "changes": {
@@ -1581,7 +1679,8 @@
       "dashboard": "Dashboard",
       "knowledge": "Knowledge",
       "voice_profile": "Voice profile",
-      "plugin": "Plugin"
+      "plugin": "Plugin",
+      "delivery": "Delivery place"
     },
     "scope": {
       "user": "All your chats",
@@ -1638,10 +1737,12 @@
     },
     "why": {
       "expired": "It waited more than a day. Nothing was saved.",
-      "stale": "The file changed after this was proposed, so nothing was saved."
+      "stale": "The file changed after this was proposed, so nothing was saved.",
+      "staleDelivery": "The places changed after this was proposed, so nothing was saved."
     },
     "askAgain": "Ask again",
     "askAgainText": "Please propose this change again, the file has changed since: {{summary}} ({{target}})",
+    "askAgainDeliveryText": "Please propose this change again: {{summary}}",
     "announce": {
       "applied": "Change applied.",
       "dismissed": "Change dismissed.",
@@ -1695,6 +1796,45 @@
       "source": "Source",
       "ref": "Branch or tag",
       "marketplace": "Marketplace ID"
+    },
+    "delivery": {
+      "help": "Nothing changes until you confirm.",
+      "title": {
+        "add": "Send {{addon}} messages to {{place}}?",
+        "remove": "Stop sending {{addon}} messages to {{place}}?",
+        "answer": "Change who may answer {{addon}} in {{place}}: from {{old}} to {{new}}?"
+      },
+      "addon": "Add-on",
+      "place": "Place",
+      "before": "Now",
+      "after": "After",
+      "answer": "Who may answer",
+      "none": "No place",
+      "another": "Choose another",
+      "cancel": "Cancel",
+      "answers": {
+        "me": "Only you",
+        "verified": "Verified people",
+        "everyone": "Everyone in the chat"
+      },
+      "type": {
+        "own": "Your chat",
+        "direct": "A direct chat",
+        "chat": "A channel",
+        "inbox": "LocalAI notifications"
+      },
+      "who": {
+        "me": "only you",
+        "verified": "verified people",
+        "everyone": "everyone in the chat"
+      },
+      "warn": {
+        "readers": "Everyone in that chat can read them, also people you have not verified.",
+        "any": "{{addon}} may send any of its messages there.",
+        "everyone": "With Everyone, any member can then approve work in your name.",
+        "still": "{{addon}}’s own settings may still send there or elsewhere.",
+        "stillDefault": "{{bots}} is a default connection of {{addon}} and still gets its messages. Its own settings may still send there or elsewhere."
+      }
     }
   },
   "proposalsPage": {
@@ -1711,6 +1851,8 @@
     "emptyTitle": "No notes yet",
     "emptyBody": "When you ask an assistant to remember something and you confirm it, the notes appear here.",
     "loadError": "Could not load your notes.",
+    "readError": "Could not read this file.",
+    "tooLarge": "This file is too large to edit here. Only its first part is shown.",
     "use": "{{size}} of {{max}} · {{lines}} of {{maxLines}} lines",
     "useBytes": "{{size}} of {{max}}",
     "useLabel": "Size of the index against its cap",

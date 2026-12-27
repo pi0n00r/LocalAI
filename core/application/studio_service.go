@@ -127,14 +127,18 @@ func (a *Application) initStudioService() {
 		Allowed:      a.studioFeatureAllowed,
 		// The tools of an agent run that an add-on started are read from the
 		// delegation at each turn and at each call.
-		AddonRunPolicy: a.addonRunPolicy,
-		AddonRunLimit:  a.applicationConfig.EffectiveChatsTriggerRunLimit,
+		AddonRunPolicy:   a.addonRunPolicy,
+		AddonDelegations: a.addonDelegationsOrNil(),
+		AddonRunLimit:    a.applicationConfig.EffectiveChatsTriggerRunLimit,
+		AgentRunsAtOnce:  a.applicationConfig.EffectiveChatsAgentRunsAtOnce,
 		// Read at each turn, so the runtime setting applies at once.
 		SuggestionsDefault: func() bool { return !a.applicationConfig.DisableChatSuggestions },
-		StateDir:           stateDir,
-		MCP:                a.studioMCP,
-		MCPServers:         a.studioModelMCPServers,
-		Agents:             a.studioAgents,
+		// Read at each model request, so the runtime setting applies at once.
+		TraceCapture: func() bool { return a.applicationConfig.ChatTraceCapture },
+		StateDir:     stateDir,
+		MCP:          a.studioMCP,
+		MCPServers:   a.studioModelMCPServers,
+		Agents:       a.studioAgents,
 		// Saved agents are shared through the policy of the add-on owner.
 		// The owner process holds it; a frontend reaches it through the
 		// add-on carrier (addonSharingForward). Without either no agent is
@@ -232,6 +236,7 @@ func (a *Application) initStudioService() {
 	deps.LocalAIClientOn = func() bool { return !a.applicationConfig.DisableChatsLocalAIClient }
 	deps.LocalAIAdminOn = func() bool { return !a.applicationConfig.DisableChatsLocalAIAdmin }
 	deps.ToolSearchMode = a.applicationConfig.EffectiveChatsToolSearch
+	deps.ToolBudgetPercent = a.applicationConfig.EffectiveChatsToolBudgetPercent
 	deps.ExtractLimits = func() files.ExtractLimits {
 		c := a.applicationConfig
 		return files.ExtractLimits{
@@ -240,6 +245,13 @@ func (a *Application) initStudioService() {
 		}
 	}
 	deps.WorkFolderOn = func() bool { return !a.applicationConfig.DisableChatsWorkFolder }
+	deps.ToolFilesTotalMB = a.applicationConfig.EffectiveChatsMCPResultTotalMB
+	if db := a.authDB; a.Distributed() != nil && db != nil {
+		// Parallel saves of one chat on different frontends take one lock.
+		deps.ToolFilesLock = func(ctx context.Context, chatID string, fn func() error) error {
+			return advisorylock.WithLockCtx(ctx, db, advisorylock.KeyFromString("studio-tool-files:"+chatID), fn)
+		}
+	}
 	deps.GoalLimits = func() (int, int) {
 		return a.applicationConfig.EffectiveChatsGoalMaxTurns(), a.applicationConfig.EffectiveChatsGoalMaxSteps()
 	}
@@ -265,21 +277,27 @@ func (a *Application) initStudioService() {
 	if err := a.RegisterShareKinds(svc); err != nil {
 		xlog.Warn("Chats: saved agents cannot be shared", "error", err)
 	}
-	a.startStudioReaper(svc)
 	a.startStudioEgressPrune(svc)
+	// Before the return of a chat worker: its turns write handover jobs.
+	a.startStudioHandover(svc)
+	// Before the return of a chat worker: its turns write to connections.
+	a.startStudioConnectors(svc)
+	// After the connectors: a turn that is reaped may hold messages whose
+	// senders must be told.
+	a.startStudioReaper(svc)
 	if a.applicationConfig.Distributed.ChatWorker {
 		// The hosts that start unattended runs keep their leader locks on the
 		// frontends; this process runs the turns they send (StartChatWorker).
 		xlog.Info("Chats: this is a chat worker; triggers, connectors and agent jobs start on the frontends")
 		return
 	}
-	a.startStudioConnectors(svc)
 	if a.ownsAddonsOnly() {
 		xlog.Info("Chats: this is the add-on owner; connectors, triggers, loops and agent jobs run on the frontends")
 	} else {
 		a.startStudioTriggers(svc)
 		a.startStudioLoops(svc)
 		a.startStudioJobs(svc)
+		a.driveStudioHandover()
 	}
 	a.prepareStudioConversion(svc)
 }
@@ -329,7 +347,15 @@ func (a *Application) startStudioReaper(svc *studio.Service) {
 	// The same tick resumes the interrupted turns that are due (see
 	// studio.Service.SweepResumes). The store's claim keeps two sweeps from
 	// starting one turn twice, and the lock keeps the work on one frontend.
+	// It also starts the runs that wait for a free place of an agent (runs at
+	// once), in case the end of a run on another frontend did not.
 	sweep := func() {
+		if _, err := svc.SweepHolds(ctx); err != nil {
+			xlog.Warn("Chats: could not go on with the messages of an edit that was left open", "error", err)
+		}
+		if _, err := svc.SweepWaitLine(ctx); err != nil {
+			xlog.Warn("Chats: could not start the runs that wait for an agent", "error", err)
+		}
 		n, err := svc.SweepResumes(ctx)
 		if err != nil {
 			xlog.Warn("Chats: could not resume interrupted turns", "error", err)
@@ -340,9 +366,7 @@ func (a *Application) startStudioReaper(svc *studio.Service) {
 	if a.authDB == nil {
 		// The JSON store settles its own claims when it loads, so nothing is
 		// left to reap; the turns it interrupted may still resume.
-		if a.applicationConfig.ChatsAutoResume {
-			a.everyStudioTick(ctx, sweep)
-		}
+		a.everyStudioTick(ctx, sweep)
 		return
 	}
 	step := func() { reap(); sweep() }
@@ -460,15 +484,20 @@ func (a *Application) studioNodeName(ctx context.Context, nodeID string) string 
 // proxy is not asked: its upstream may refuse a field it does not know.
 func (a *Application) studioPreserveThinking(model string) bool {
 	cfg, ok := a.studioModelConfig(model)
-	if !ok || cfg.IsRemoteProxy() {
+	if !ok || cfg.ServesRemotely() {
 		return false
 	}
-	if v, set := cfg.ChatTemplateKwargs["preserve_thinking"]; set {
-		switch t := v.(type) {
+	// Each target of a chain has its own kwargs; one refusal is enough.
+	for _, m := range append([]config.ModelConfig{cfg}, cfg.ChainTargets()...) {
+		switch t := m.ChatTemplateKwargs["preserve_thinking"].(type) {
 		case bool:
-			return t
+			if !t {
+				return false
+			}
 		case string:
-			return t != "false" && t != "0"
+			if t == "false" || t == "0" {
+				return false
+			}
 		}
 	}
 	return true
@@ -572,14 +601,14 @@ func (a *Application) studioMCP(ctx context.Context, user, model string, only []
 	if d := a.Distributed(); d != nil {
 		control = d.AgentControl
 	}
-	return mcpendpoint.NewToolExecutor(ctx, control, cfg.MCPSessionKey(), remote, stdio, servers), missing
+	return a.studioMCPDiscovery.NewToolExecutor(ctx, control, cfg.MCPSessionKey(), remote, stdio, servers), missing
 }
 
 // studioRemoteModel says whether a model is served by a remote proxy, so the
 // cost of a trigger run can say that its tokens leave this server.
 func (a *Application) studioRemoteModel(model string) bool {
 	cfg, ok := a.ModelConfigLoader().GetModelConfig(model)
-	return ok && cfg.IsRemoteProxy()
+	return ok && cfg.ServesRemotely()
 }
 
 // studioHostExecMode is chats_host_exec as it applies now. Empty is the

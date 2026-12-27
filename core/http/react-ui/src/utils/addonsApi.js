@@ -153,6 +153,12 @@ export function createAddonsApi({ fetch: fetchImpl, base = p => p } = {}) {
     // action: the operation ID is also the confirmation header, which only a
     // same-origin fetch of the host's own page can set.
     recovery: {
+      portable(action, body, signal) {
+        return call(`/api/addons/recovery/portable/${action}`, {
+          method: 'POST', body, signal, classify: classifyRecovery,
+          headers: { 'X-LocalAI-Confirm': body.operationId },
+        })
+      },
       status(id, signal) {
         return call(`/api/addons/${encodeURIComponent(id)}/recovery`, { signal, classify: classifyRecovery })
       },
@@ -266,7 +272,10 @@ export function createAddonsApi({ fetch: fetchImpl, base = p => p } = {}) {
     },
     async installed(signal) {
       const payload = await dispatch({ operationId: newOperationId(), action: 'addons-installed' }, signal)
-      return Array.isArray(payload?.addons) ? payload.addons : []
+      // Absence in a complete list means uninstall. An incomplete answer
+      // must never be mistaken for an empty installation.
+      if (!Array.isArray(payload?.addons) || payload.addons.some(rec => !rec?.id)) throw new AddonsError({ kind: 'unavailable' })
+      return payload.addons
     },
   }
   return api

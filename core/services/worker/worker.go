@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -19,6 +20,7 @@ import (
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/gallery"
 
+	"github.com/mudler/LocalAI/core/services/diskreclaim"
 	"github.com/mudler/LocalAI/core/services/messaging"
 	"github.com/mudler/LocalAI/core/services/nodes"
 	"github.com/mudler/LocalAI/core/services/promptcachesvc"
@@ -40,8 +42,14 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 	xlog.Info("Starting worker", "advertise", cfg.advertiseAddr(), "basePort", cfg.effectiveBasePort())
 	// Before any detection (system state, registration, heartbeats), so the
 	// total the frontend sees is the operator's.
+	xsysinfo.SetWorkerGPUSelectionBudget(cfg.VRAMBudget)
+	defer xsysinfo.SetWorkerGPUSelectionBudget("")
 	xsysinfo.ApplyVRAMTotalSetting(cfg.VRAMTotal)
 	if err := cfg.validateFrontend(); err != nil {
+		return err
+	}
+
+	if err := cfg.validateReclaim(); err != nil {
 		return err
 	}
 
@@ -147,6 +155,13 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 	promptCacheNode := promptcachesvc.NewNode(promptCacheRoot, cfg.ModelsPath, promptCache.Settings,
 		promptcachesvc.WithUsers(promptCache.Users))
 	promptCacheNode.CheckRoot()
+	// Tiers of the disk space reclaimer that a worker owns: abandoned partial
+	// downloads and previous builds of backends. The staged models tier is
+	// added below, once the record of staged models exists.
+	promptCacheNode.AddReclaimSources(
+		&diskreclaim.StagingSource{ModelsPath: cfg.ModelsPath, StagingPath: systemState.StagingPath},
+		&diskreclaim.BackendsSource{BackendsPath: cfg.BackendsPath},
+	)
 	promptCache.Attach(promptCacheNode)
 	ml.SetBackendEnv(promptCacheNode.BackendEnv)
 	promptCacheNode.Start(shutdownCtx)
@@ -180,7 +195,18 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 	}
 	nodeID := res.ID
 	xlog.Info("Registered with frontend", "nodeID", nodeID, "frontend", cfg.RegisterTo, "routes", routes)
-	cfg.dataToken = cmp.Or(regClient.WorkerToken(), workerctl.WorkerAuthToken(cfg.RegistrationToken))
+	// The data plane token guards the file server and the backends of this
+	// worker, and each of them reads it once, when it starts. A frontend gives
+	// it to an approved node only, so a node that waits for approval waits
+	// here: nothing of the worker listens before it has the token.
+	tokenCtx, stopTokenWait := signal.NotifyContext(shutdownCtx, os.Interrupt, syscall.SIGTERM)
+	cfg.dataToken, err = regClient.AwaitWorkerToken(tokenCtx, registerFor(regClient, registrationBody),
+		workerctl.WorkerAuthToken(cfg.RegistrationToken), workerregistry.WorkerTokenWait{})
+	stopTokenWait()
+	if err != nil {
+		xlog.Info("Stopped while the node waited for approval", "nodeID", nodeID)
+		return nil
+	}
 	if cfg.RegistrationAuthRequired() && cfg.dataToken == "" {
 		return fmt.Errorf("registration auth is required but the frontend gave this worker no data plane token: set a registration token on the frontend — refusing to start an unauthenticated file-transfer server")
 	}
@@ -217,13 +243,42 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 	StartEphemeralRootsCleanup(shutdownCtx, ephemeralRoots, ephemeralCapacity, 0, 0)
 	// Output files of finished requests: the HTTP carrier allocates them in
 	// the staging directory, the object storage carrier in the cache.
-	StartOutputTempCleanup(shutdownCtx, []string{stagingDir, outputTempDir(cacheDir)}, 0, 0)
+	// With storage reclaim of the staging category on, the sweep takes the
+	// time to live of that category, so the two agree.
+	outputDirs := []string{stagingDir, outputTempDir(cacheDir)}
+	reclaimControl := cfg.newWorkerReclaim(nodeID)
+	startOutputTempCleanup(shutdownCtx, outputDirs, reclaimControl.sweepTTL, 0)
 	// The readiness gate is created here but only armed once the routes are held
 	// and the backend supervisor exists, below, because the gate probes both.
 	// Until then /readyz reports ready, which is correct: reaching this line
 	// means the worker has already registered with the frontend, so it is
 	// mid-startup rather than broken.
 	readiness := &nodes.WorkerReadiness{}
+	// The models the frontends stage to this worker, and their storage
+	// reclaim. The supervisor that knows which models run comes later; until
+	// then every model counts as running.
+	var running atomic.Pointer[backendSupervisor]
+	stagedModels, err := cfg.newStagedModels(nodeID,
+		reclaimControl.applying(func(ctx context.Context, q workerctl.StagedModelsQuery) (*workerctl.StagedModelsAnswer, error) {
+			return regClient.StagedModels(ctx, nodeID, q)
+		}),
+		func(model string) bool {
+			s := running.Load()
+			return s == nil || s.holdsModel(model)
+		})
+	if err != nil {
+		return fmt.Errorf("initializing the record of staged models: %w", err)
+	}
+	reclaimControl.attach(stagedModels, outputDirs)
+	// The staged copies of models are the last tier of the disk space
+	// reclaimer. The store deletes only files this worker received and the
+	// frontend can send again, and nothing in a directory that may be shared.
+	promptCacheNode.AddReclaimSources(&diskreclaim.StagedModelsSource{
+		Collector: stagedModels,
+		Enabled:   func() bool { return stagedModels.Settings().Enabled },
+	})
+	stopReclaim := reclaimControl.start(shutdownCtx)
+	defer stopReclaim()
 	// The control verbs are served over HTTP on this server when the worker holds
 	// a tunnel, because the tunnel reaches it with the http stream tag. The
 	// control plane is a slot on the server, empty until the tunnel is attached.
@@ -235,7 +290,7 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 		return terr
 	}
 	controlMux := plane.Control()
-	httpServer, err := nodes.StartFileTransferServerWithControl(httpAddr, stagingDir, cfg.ModelsPath, dataDir, cfg.dataToken, config.DefaultMaxUploadSize, readiness, ephemeralCapacity, controlMux, ml.BackendLogs())
+	httpServer, err := nodes.StartFileTransferServerWithStagedModels(httpAddr, stagingDir, cfg.ModelsPath, dataDir, cfg.dataToken, config.DefaultMaxUploadSize, readiness, ephemeralCapacity, controlMux, stagedModels, ml.BackendLogs())
 	if err != nil {
 		return fmt.Errorf("starting HTTP file transfer server: %w", err)
 	}
@@ -271,6 +326,8 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 		bindHost:     bindHost,
 	}
 
+	running.Store(supervisor)
+
 	// registerVerbs claims every verb of the worker on a control server: the
 	// NATS one, or the HTTP one behind the tunnel. It is called for each route
 	// the worker attaches.
@@ -289,7 +346,12 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 		Heartbeat: func(ctx context.Context, body map[string]any) error {
 			return regClient.SendHeartbeat(ctx, nodeID, body)
 		},
-		Body:     cfg.heartbeatBody,
+		Body: func() map[string]any {
+			body := cfg.heartbeatBody()
+			// Also when 0: an override can switch the category off.
+			body["reclaimable_disk"] = stagedModels.Reclaimable()
+			return body
+		},
 		Interval: heartbeatInterval,
 	})
 	defer held.Close()
@@ -336,9 +398,12 @@ func Run(ctx *cliContext.Context, cfg *Config) error {
 		if err := registerPromptCacheVerbs(control, promptCache); err != nil {
 			return fmt.Errorf("serving the prompt cache verbs: %w", err)
 		}
+		if err := registerReclaimVerbs(control, reclaimControl); err != nil {
+			return fmt.Errorf("serving the storage reclaim verbs: %w", err)
+		}
 		// Serve the file staging verbs only when S3 is configured
 		if cfg.StorageURL != "" {
-			if err := cfg.registerFileStagingVerbs(control, ephemeralCapacity); err != nil {
+			if err := cfg.registerFileStagingVerbs(control, ephemeralCapacity, stagedModels); err != nil {
 				return fmt.Errorf("serving the file staging verbs: %w", err)
 			}
 		}

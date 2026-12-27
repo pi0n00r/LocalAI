@@ -65,7 +65,9 @@ type ModelRouter func(ctx context.Context, backend, modelID, modelName, modelFil
 	configRevision string, opts *pb.ModelOptions, parallel bool) (*Model, error)
 
 // BackendLoadEvent describes one actual backend load attempt: a backend
-// process spawn (or remote-address attach) followed by its LoadModel RPC.
+// process spawn (or remote-address attach) followed by its LoadModel RPC. A
+// load whose options cannot be completed is reported too, as a failure with no
+// BackendURI.
 // Cache hits and loads coalesced onto another goroutine's in-flight attempt
 // never produce an event, so observers see real loads only. Distributed-mode
 // routing is excluded too: there grpcModel runs per inference request and the
@@ -110,6 +112,7 @@ type ModelLoader struct {
 	loading                  map[string]*inFlightLoad // tracks models currently being loaded
 	operations               *modelOperationLocks
 	wd                       *WatchDog
+	usage                    UsageRecorder
 	externalBackends         map[string]string
 	lruEvictionMaxRetries    int           // Maximum number of retries when waiting for busy models
 	lruEvictionRetryInterval time.Duration // Interval between retries when waiting for busy models
@@ -121,6 +124,9 @@ type ModelLoader struct {
 	loadLifecycleObserver func(BackendLoadEvent) (func(BackendLoadEvent), error)
 	remoteUnloader        RemoteModelUnloader
 	modelRouter           ModelRouter // distributed mode: route to remote node
+	// retiring holds the models whose local process is being stopped because
+	// a worker serves them again. See retireLocalCopy.
+	retiring              sync.Map
 	backendLogs           *BackendLogStore
 	backendLoggingEnabled atomic.Bool
 	// stoppingProcs marks backend processes that LocalAI is stopping on
@@ -310,6 +316,21 @@ func (ml *ModelLoader) SetLoadFailureCooldown(base, max time.Duration) {
 	}
 }
 
+type explicitLoadKey struct{}
+
+// WithExplicitLoad marks a load that an administrator or the server itself asked
+// for by name. It ignores the cooldown after a failure: the cooldown holds back
+// clients that keep polling a broken model, and a person who repaired the model
+// must not have to wait for it.
+func WithExplicitLoad(ctx context.Context) context.Context {
+	return context.WithValue(ctx, explicitLoadKey{}, true)
+}
+
+func isExplicitLoad(ctx context.Context) bool {
+	explicit, _ := ctx.Value(explicitLoadKey{}).(bool)
+	return explicit
+}
+
 // cooldownRemaining returns how long the modelID's load cooldown still has to
 // run, or 0 if there is none. Callers must hold ml.mu.
 func (ml *ModelLoader) cooldownRemaining(modelID string) (time.Duration, bool, string) {
@@ -365,11 +386,58 @@ func (ml *ModelLoader) GetLoadingCount() int {
 	return len(ml.loading)
 }
 
+// LoadingModelIDs returns the IDs of the models that are being loaded now.
+func (ml *ModelLoader) LoadingModelIDs() []string {
+	ml.mu.Lock()
+	defer ml.mu.Unlock()
+	ids := make([]string, 0, len(ml.loading))
+	for id := range ml.loading {
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 // OnModelUnload registers a hook that is called when a model is unloaded.
 func (ml *ModelLoader) OnModelUnload(hook ModelUnloadHook) {
 	ml.mu.Lock()
 	defer ml.mu.Unlock()
 	ml.onUnloadHooks = append(ml.onUnloadHooks, hook)
+}
+
+// UsageRecorder remembers which models are used, so that something can later
+// tell which ones have not been used for a long time. The loader is the one
+// place every request passes through to reach a model, so it calls Touch there.
+// Touch must not block.
+type UsageRecorder interface {
+	Touch(modelName string)
+	Forget(modelName string)
+}
+
+// SetUsageRecorder sets the recorder that Load updates on every call.
+func (ml *ModelLoader) SetUsageRecorder(r UsageRecorder) {
+	ml.mu.Lock()
+	defer ml.mu.Unlock()
+	ml.usage = r
+}
+
+// ForgetModelUsage drops the usage record of modelName, if a recorder is set.
+// Call it when the model is deleted.
+func (ml *ModelLoader) ForgetModelUsage(modelName string) {
+	ml.mu.Lock()
+	r := ml.usage
+	ml.mu.Unlock()
+	if r != nil {
+		r.Forget(modelName)
+	}
+}
+
+func (ml *ModelLoader) touchModelUsage(modelName string) {
+	ml.mu.Lock()
+	r := ml.usage
+	ml.mu.Unlock()
+	if r != nil {
+		r.Touch(modelName)
+	}
 }
 
 func (ml *ModelLoader) SetWatchDog(wd *WatchDog) {
@@ -528,6 +596,9 @@ func (ml *ModelLoader) SetLRUEvictionRetrySettings(maxRetries int, retryInterval
 }
 
 func (ml *ModelLoader) ExistsInModelPath(s string) bool {
+	if utils.ValidateModelFile(s) != nil {
+		return false
+	}
 	return utils.ExistsInPath(ml.ModelPath, s)
 }
 
@@ -676,21 +747,24 @@ func (ml *ModelLoader) LoadModel(modelID, modelName string, loader func(string, 
 }
 
 func (ml *ModelLoader) LoadModelWithFile(modelID, modelName, modelFileName string, loader func(string, string, string) (*Model, error)) (*Model, error) {
-	return ml.loadModelWithFileContext(context.Background(), modelID, modelName, modelFileName, loader)
+	return ml.loadModelWithFileContext(context.Background(), modelID, modelName, modelFileName, loader, false)
 }
 
-func (ml *ModelLoader) loadModelWithFileContext(ctx context.Context, modelID, modelName, modelFileName string, loader func(string, string, string) (*Model, error)) (*Model, error) {
+func (ml *ModelLoader) loadModelWithFileContext(ctx context.Context, modelID, modelName, modelFileName string, loader func(string, string, string) (*Model, error), local bool) (*Model, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	if modelFileName == "" {
 		modelFileName = modelName
 	}
+	if err := utils.ValidateModelFile(modelFileName); err != nil {
+		return nil, err
+	}
 	release, err := ml.operations.acquireContext(ctx, modelID, false)
 	if err != nil {
 		return nil, &loadWaitCanceledError{err: err}
 	}
-	return ml.loadModel(ctx, modelID, modelName, modelFileName, loader, true, release)
+	return ml.loadModel(ctx, modelID, modelName, modelFileName, loader, true, release, local)
 }
 
 // loadModel is the implementation behind LoadModelWithFile. checkCooldown gates fresh,
@@ -701,7 +775,11 @@ func (ml *ModelLoader) loadModelWithFileContext(ctx context.Context, modelID, mo
 // release is the shared per-model operation lock acquired by the caller; loadModel
 // owns it and releases it unless it transfers ownership to a detached local load
 // goroutine or a recursive follower retry.
-func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelFileName string, loader func(string, string, string) (*Model, error), checkCooldown bool, release func()) (*Model, error) {
+//
+// local marks a load that a distributed frontend runs on this machine (see
+// Load). It takes the single-node path below, where a store entry without a
+// process, the stub of a worker replica, does not count as loaded.
+func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelFileName string, loader func(string, string, string) (*Model, error), checkCooldown bool, release func(), local bool) (*Model, error) {
 	defer func() {
 		if release != nil {
 			release()
@@ -716,7 +794,7 @@ func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelF
 		return nil, &ModelLoadsBlockedError{ModelID: modelID}
 	}
 
-	if distributed {
+	if distributed && !local {
 		// Distributed mode: SmartRouter must run per inference request so
 		// PickBestReplica (core/services/nodes/replicapicker.go) picks the
 		// least-loaded replica each time. The cached *Model returned from a
@@ -752,22 +830,40 @@ func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelF
 		// and listing endpoints see a representative entry. The DB is the
 		// source of truth for cluster-wide state; the local store is just a
 		// stub for in-process callers.
+		//
+		// An entry with a process is a model that this frontend loaded while
+		// no worker could serve it. The stub must not replace it: the process
+		// would keep running with nothing left to stop it. This request uses
+		// the worker, the local copy is retired, and a later request stores
+		// its stub once the entry is free.
 		ml.mu.Lock()
+		if cur, ok := ml.store.Get(modelID); ok && cur.Process() != nil && model.Process() == nil {
+			ml.mu.Unlock()
+			ml.retireLocalCopy(modelID, cur)
+			return model, nil
+		}
 		ml.store.Set(modelID, model)
 		ml.mu.Unlock()
 		return model, nil
 	}
 
+	// loaded reports whether m is the model this load would produce.
+	loaded := func(m *Model) bool {
+		return m != nil && (!local || m.Process() != nil)
+	}
+
 	// Check if we already have a loaded model
-	if model := ml.checkIsLoaded(modelID); model != nil {
-		return model, nil
+	if !local || ml.hasLocalProcess(modelID) {
+		if model := ml.checkIsLoaded(modelID); loaded(model) {
+			return model, nil
+		}
 	}
 
 	ml.mu.Lock()
 	// A concurrent leader can publish its model between the health check above
 	// and this lock acquisition. It is fresh by definition, so avoid starting a
 	// duplicate load without performing another network probe under ml.mu.
-	if model, ok := ml.store.Get(modelID); ok {
+	if model, ok := ml.store.Get(modelID); ok && loaded(model) {
 		ml.mu.Unlock()
 		return model, nil
 	}
@@ -777,7 +873,7 @@ func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelF
 	// polling a broken model from spawning (and leaking) a new backend process
 	// on every request. The coalesced follower-retry below passes
 	// checkCooldown=false so an in-flight burst still gets its one retry.
-	if checkCooldown {
+	if checkCooldown && !isExplicitLoad(ctx) {
 		if retryAfter, backendMissing, outdated := ml.cooldownRemaining(modelID); retryAfter > 0 {
 			ml.mu.Unlock()
 			xlog.Debug("Model load in cooldown after a recent failure", "modelID", modelID, "retryAfter", retryAfter)
@@ -797,15 +893,16 @@ func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelF
 			return nil, &loadWaitCanceledError{err: ctx.Err()}
 		}
 		// Now check if the model is loaded
-		model := ml.checkIsLoaded(modelID)
-		if model != nil {
-			return model, nil
+		if !local || ml.hasLocalProcess(modelID) {
+			if model := ml.checkIsLoaded(modelID); loaded(model) {
+				return model, nil
+			}
 		}
 		// If still not loaded, the other goroutine failed. Retry once as part of
 		// this burst, bypassing the cooldown gate (we are not a new trigger).
 		retryRelease := release
 		release = nil
-		return ml.loadModel(ctx, modelID, modelName, modelFileName, loader, false, retryRelease)
+		return ml.loadModel(ctx, modelID, modelName, modelFileName, loader, false, retryRelease, local)
 	}
 
 	// Don't spawn a new cold load for a request whose context has already ended.
@@ -850,6 +947,13 @@ func (ml *ModelLoader) loadModel(ctx context.Context, modelID, modelName, modelF
 			ml.recordLoadFailure(modelID, nil)
 			flight.err = fmt.Errorf("loader didn't return a model")
 			return
+		}
+
+		// A local load on a distributed frontend can find the stub of a
+		// worker that is gone. Drop it with its client before the model
+		// takes the entry.
+		if local {
+			ml.evictRemoteStub(modelID)
 		}
 
 		// Add to models map and reset any prior failure cooldown for this model.
@@ -954,6 +1058,28 @@ func (ml *ModelLoader) shutdownModel(ctx context.Context, modelName string, forc
 	return ml.deleteProcess(ctx, modelName, force)
 }
 
+// StopLocalCopy stops the process that this frontend runs for modelName, if
+// it runs one. It waits for the running calls of the process, like a graceful
+// shutdown. It does not unload worker replicas and does not touch the stub of
+// one: on a distributed frontend those belong to the cluster. A config change
+// uses it, so that the copy on this machine does not keep serving the old
+// config.
+func (ml *ModelLoader) StopLocalCopy(modelName string) error {
+	// The usual case on a distributed frontend: nothing runs here, and the
+	// change must not wait behind a load that a worker is doing.
+	if !ml.hasLocalProcess(modelName) {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
+	defer cancel()
+	release, err := ml.operations.acquireContext(ctx, modelName, true)
+	if err != nil {
+		return fmt.Errorf("waiting to stop the local copy of model %q: %w", modelName, err)
+	}
+	defer release()
+	return ml.deleteLocalProcess(ctx, modelName)
+}
+
 // isRemoteStub reports whether m is the local stub of a replica that runs on
 // a worker node: distributed mode, and no process of this frontend.
 func (ml *ModelLoader) isRemoteStub(m *Model) bool {
@@ -992,13 +1118,60 @@ func (ml *ModelLoader) evictRemoteStub(modelName string) {
 	ml.mu.Unlock()
 
 	m, ok := store.Get(modelName)
-	if !ok {
+	// An entry with a process is not a stub. The callback of an old stub can
+	// fire after this frontend loaded the model itself.
+	if !ok || m.Process() != nil {
 		return
 	}
 	store.Delete(modelName)
 	if wd != nil {
 		wd.Untrack(m.address)
 	}
+}
+
+// hasLocalProcess reports whether the store holds modelID with a process of
+// this frontend. It never probes the backend.
+func (ml *ModelLoader) hasLocalProcess(modelID string) bool {
+	ml.mu.Lock()
+	store := ml.store
+	ml.mu.Unlock()
+
+	m, ok := store.Get(modelID)
+	return ok && m.Process() != nil
+}
+
+// retireLocalCopy stops, in the background, the process that this frontend
+// started for modelID while no worker could serve it. The router calls for
+// it when a worker serves the model again. It waits for the running calls of
+// the process, stops only this process and leaves the worker replicas alone.
+// One retirement runs per model; a copy that stays busy past the graceful
+// deadline is kept, and the next routed request tries again.
+func (ml *ModelLoader) retireLocalCopy(modelID string, local *Model) {
+	if _, running := ml.retiring.LoadOrStore(modelID, struct{}{}); running {
+		return
+	}
+	go func() {
+		defer ml.retiring.Delete(modelID)
+		ctx, cancel := context.WithTimeout(context.Background(), gracefulShutdownTimeout)
+		defer cancel()
+		release, err := ml.operations.acquireContext(ctx, modelID, true)
+		if err != nil {
+			xlog.Debug("Could not retire the local copy of a model yet", "model", modelID, "error", err)
+			return
+		}
+		defer release()
+
+		ml.mu.Lock()
+		store := ml.store
+		ml.mu.Unlock()
+		if cur, ok := store.Get(modelID); !ok || cur != local {
+			return
+		}
+		xlog.Info("A worker serves the model again, stopping the copy on this machine", "model", modelID)
+		if err := ml.deleteLocalProcess(ctx, modelID); err != nil {
+			xlog.Warn("Could not stop the local copy of a model", "model", modelID, "error", err)
+		}
+	}()
 }
 
 // isResident reports whether the model store already holds an entry for

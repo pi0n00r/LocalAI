@@ -40,6 +40,10 @@ func RegisterAddonRoutesFor(e *echo.Echo, gw *gateway.Gateway, db *gorm.DB, owne
 
 func registerAddonRoutes(e *echo.Echo, gw *gateway.Gateway, db *gorm.DB, ownership string, guard endpoints.SelectionGuard, queue []endpoints.Option, gate ...echo.MiddlewareFunc) {
 	group := e.Group("/api/addons", append(gate, auth.RequireFeature(db, auth.FeatureAddons), auth.CSRFMiddleware(), endpoints.BrowserProtection())...)
+	group.GET("/trusted-publishers", endpoints.ListPublishers(gw, db))
+	group.POST("/trusted-publishers/preview", endpoints.PreviewPublisher(gw, db))
+	group.POST("/trusted-publishers", endpoints.SavePublisher(gw, db))
+	group.DELETE("/trusted-publishers/:id", endpoints.RemovePublisher(gw, db))
 	mode := endpoints.WithOwnership(ownership)
 	var selection []endpoints.Option
 	if guard != nil {
@@ -105,6 +109,11 @@ func registerAddonRoutes(e *echo.Echo, gw *gateway.Gateway, db *gorm.DB, ownersh
 	// data. Administrator-only, accepted only from the administrator's own
 	// browser session, never a tool; the owner decides.
 	group.GET("/:id/recovery", endpoints.GetRecovery(gw, db, mode))
+	group.POST("/recovery/portable/inventory", endpoints.PortableRecovery(gw, db, "inventory", mode))
+	group.POST("/recovery/portable/export", endpoints.PortableRecovery(gw, db, "export", mode))
+	group.POST("/recovery/portable/preview", endpoints.PortableRecovery(gw, db, "preview", mode))
+	group.POST("/recovery/portable/restore", endpoints.PortableRecovery(gw, db, "restore", mode))
+	group.POST("/recovery/portable/handoff", endpoints.PortableRecovery(gw, db, "handoff", mode))
 	group.POST("/:id/recovery/backup", endpoints.CreateBackup(gw, db, mode))
 	group.POST("/:id/recovery/verify", endpoints.VerifyBackup(gw, db, mode))
 	group.POST("/:id/recovery/restore", endpoints.RestoreBackup(gw, db, mode))

@@ -1,15 +1,21 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"unsafe"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	pb "github.com/mudler/LocalAI/pkg/grpc/proto"
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"time"
 )
 
 func TestStableDiffusionGGML(t *testing.T) {
@@ -158,7 +164,9 @@ func (f *fakeSDLib) install() {
 		f.overlapCalls++
 		f.targetOverlap = o
 	}
-	GenImage = func(uintptr, int, string, float32, string, float32, string, []uintptr, int) int { return 0 }
+	GenImage = func(uintptr, int, string, float32, string, float32, string, []uintptr, int) int {
+		return 0
+	}
 	LoadModel = func(string, string, []uintptr, int32, int) int { return 0 }
 }
 
@@ -175,7 +183,7 @@ var _ = Describe("GenerateImage VAE tiling", func() {
 	generate := func(options []string) {
 		sd := &SDGGML{}
 		Expect(sd.Load(&pb.ModelOptions{Options: options})).To(Succeed())
-		Expect(sd.GenerateImage(&pb.GenerateImageRequest{Width: 1024, Height: 1024})).To(Succeed())
+		Expect(sd.GenerateImage(context.Background(), &pb.GenerateImageRequest{Width: 1024, Height: 1024})).To(Succeed())
 	}
 
 	It("forwards custom sigmas to image generation", func() {
@@ -223,6 +231,81 @@ var _ = Describe("GenerateImage VAE tiling", func() {
 
 		Expect(fake.tileSizeCalls).To(BeZero())
 		Expect(fake.overlapCalls).To(BeZero())
+	})
+})
+
+var _ = Describe("GenerateImage cancellation", func() {
+	var fake *fakeSDLib
+
+	BeforeEach(func() {
+		fake = &fakeSDLib{}
+		fake.install()
+	})
+
+	It("does not start when the caller is already gone", func() {
+		calls := 0
+		GenImage = func(uintptr, int, string, float32, string, float32, string, []uintptr, int) int {
+			calls++
+			return 0
+		}
+		sd := &SDGGML{}
+		Expect(sd.Load(&pb.ModelOptions{})).To(Succeed())
+
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+
+		err := sd.GenerateImage(ctx, &pb.GenerateImageRequest{Width: 64, Height: 64, Dst: filepath.Join(GinkgoT().TempDir(), "out.png")})
+		Expect(err).To(MatchError(context.Canceled))
+		Expect(calls).To(BeZero())
+	})
+
+	It("asks the native side to stop when the caller goes away mid-render", func() {
+		entered := make(chan struct{})
+		stopped := make(chan struct{})
+		var requests atomic.Int32
+		original := CancelGen
+		DeferCleanup(func() { CancelGen = original })
+		CancelGen = func() {
+			// Upstream drops a request that arrives before the generation has
+			// started, so the first one must not be the only one.
+			if requests.Add(1) == 2 {
+				close(stopped)
+			}
+		}
+		GenImage = func(uintptr, int, string, float32, string, float32, string, []uintptr, int) int {
+			close(entered)
+			<-stopped
+			return 2
+		}
+		sd := &SDGGML{}
+		Expect(sd.Load(&pb.ModelOptions{})).To(Succeed())
+
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+
+		done := make(chan error, 1)
+		go func() {
+			done <- sd.GenerateImage(ctx, &pb.GenerateImageRequest{Width: 64, Height: 64, Dst: filepath.Join(GinkgoT().TempDir(), "out.png")})
+		}()
+
+		<-entered
+		Expect(requests.Load()).To(BeZero(), "a live caller must not cancel the render")
+		cancel()
+
+		var err error
+		Eventually(done, 5*time.Second).Should(Receive(&err))
+		Expect(status.Code(err)).To(Equal(codes.Canceled))
+	})
+
+	It("reports cancellation when the native side stopped the render", func() {
+		GenImage = func(uintptr, int, string, float32, string, float32, string, []uintptr, int) int {
+			return 2
+		}
+		sd := &SDGGML{}
+		Expect(sd.Load(&pb.ModelOptions{})).To(Succeed())
+
+		err := sd.GenerateImage(context.Background(), &pb.GenerateImageRequest{Width: 64, Height: 64, Dst: filepath.Join(GinkgoT().TempDir(), "out.png")})
+		Expect(status.Code(err)).To(Equal(codes.Canceled))
 	})
 })
 
@@ -516,36 +599,15 @@ var _ = DescribeTable("detectVideoPartition",
 )
 
 var _ = Describe("MiniMax-H3 video conditioning", func() {
-	gather := func(opts *pb.GenerateVideoRequest, params map[string]string) videoReferences {
-		extra, err := parseVideoRequestParams(params)
-		Expect(err).ToNot(HaveOccurred())
-		refs, err := gatherVideoReferences(opts, extra)
-		Expect(err).ToNot(HaveOccurred())
-		return refs
-	}
-
-	It("maps ref_image and ref_video params and ignores unknown keys", func() {
-		extra, err := parseVideoRequestParams(map[string]string{"ref_image": " /tmp/a.png ", "ref_video": "/tmp/frames", "other": "1"})
-		Expect(err).ToNot(HaveOccurred())
-		Expect(extra.refImage).To(Equal("/tmp/a.png"))
-		Expect(extra.refVideo).To(Equal("/tmp/frames"))
-	})
-
-	It("keeps the phase 1 spellings: params.ref_image and audio", func() {
-		refs := gather(&pb.GenerateVideoRequest{Audio: "a.wav"}, map[string]string{"ref_image": "a.png"})
-		Expect(refs.images).To(Equal([]string{"a.png"}))
-		Expect(refs.audios).To(Equal([]string{"a.wav"}))
-		Expect(refs.videos).To(BeEmpty())
-	})
-
-	It("appends the repeated proto fields after the legacy ones", func() {
-		refs := gather(&pb.GenerateVideoRequest{
+	It("puts the single audio field before the reference fields", func() {
+		refs, err := gatherVideoReferences(&pb.GenerateVideoRequest{
 			Audio:     "a.wav",
 			RefImages: []string{"b.png", "c.png"},
 			RefAudios: []string{"d.wav"},
 			RefVideos: []*pb.VideoReference{{FramesDir: "/f1", Fps: 12, Audio: "v.wav"}, {FramesDir: "/f2"}},
-		}, map[string]string{"ref_image": "a.png"})
-		Expect(refs.images).To(Equal([]string{"a.png", "b.png", "c.png"}))
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(refs.images).To(Equal([]string{"b.png", "c.png"}))
 		Expect(refs.audios).To(Equal([]string{"a.wav", "d.wav"}))
 		Expect(refs.videos).To(HaveLen(2))
 		Expect(refs.videos[0].GetFps()).To(Equal(int32(12)))
@@ -564,7 +626,7 @@ var _ = Describe("MiniMax-H3 video conditioning", func() {
 
 	DescribeTable("rejects references the hand-off cannot carry",
 		func(opts *pb.GenerateVideoRequest) {
-			_, err := gatherVideoReferences(opts, videoExtraParams{})
+			_, err := gatherVideoReferences(opts)
 			Expect(err).To(HaveOccurred())
 		},
 		Entry("empty image", &pb.GenerateVideoRequest{RefImages: []string{" "}}),

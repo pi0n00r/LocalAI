@@ -397,6 +397,13 @@ static void test_auto_idle_means_no_drafter_cost() {
 static mode_params waking() {
     mode_params mp;
     mp.wake = 32;
+    mp.multi_streams = 0; // the arms at every number of streams: what these tests exercise
+    return mp;
+}
+
+static mode_params waking_multi() {
+    mode_params mp;
+    mp.wake = 32;
     return mp;
 }
 
@@ -473,6 +480,74 @@ static void test_auto_wake_precedes_drafting() {
         mc.observe(t[a] + (mc.resting() ? 0.0 : 2.0), true, a ? e[a] : 0.0, a ? 4.0 * mode_controller::arm_len(a, 8) : 0.0);
     }
     EXPECT(ok, "a drafter wakes for 32 steps before it drafts");
+}
+
+static void test_auto_floor_arm() {
+    // text that accepts little: the ceiling and its half lose to plain decoding, a draft of 1 does not.
+    // The floor arm is chosen, so the drafter does not rest and needs no wake
+    const double e[4] = { 0.0, 0.2, 0.2, 0.65 };
+    const double t[4] = { 20.0, 65.0, 44.0, 27.0 };
+    mode_params mp = waking();
+    mp.floor_len = 1;
+    mode_controller mc(mp);
+    int rests = 0, floors = 0;
+    for (int i = 0; i < 4000; ++i) {
+        const int a = mc.choose(1, 6, e);
+        if (i >= 2000) {
+            rests  += mc.resting() ? 1 : 0;
+            floors += a == mode_controller::floor_arm ? 1 : 0;
+        }
+        mc.observe(t[a], true, a ? e[a] : 0.0, a ? 1.0 * mode_controller::arm_len(a, 6, 1) : 0.0);
+    }
+    EXPECT(mc.chosen_arm(1) == mode_controller::floor_arm, "the floor arm wins on text that accepts little");
+    EXPECT(rests == 0 && floors > 1900, "the drafter does not rest under the floor arm");
+    EXPECT(mode_controller::arm_len(mode_controller::floor_arm, 6, 1) == 1 && mode_controller::arm_len(mode_controller::floor_arm, 6) == 0,
+           "the floor length");
+
+    // text that accepts whole drafts: the ceiling still wins with a floor arm
+    const double e2[4] = { 0.0, 5.8, 3.0, 1.0 };
+    mode_controller mc2(mp);
+    for (int i = 0; i < 4000; ++i) {
+        const int a = mc2.choose(1, 6, e2);
+        mc2.observe(t[a], true, a ? e2[a] : 0.0, a ? 1.0 * mode_controller::arm_len(a, 6, 1) : 0.0);
+    }
+    EXPECT(mc2.chosen_arm(1) == 1, "the ceiling wins on text that accepts whole drafts");
+
+    // no floor arm: switched off, a floor as long as the half arm, or a drafter that catches up
+    mode_params off = waking();
+    off.floor_len = 0;
+    mode_params half = waking();
+    half.floor_len = 3;
+    mode_params catches = mp;
+    catches.wake = 0;
+    EXPECT(!mode_controller(off).has_floor(6) && !mode_controller(half).has_floor(6) && !mode_controller(catches).has_floor(6),
+           "no floor arm");
+    EXPECT(mode_controller(half).has_floor(16) && mode_controller(mp).has_floor(6) && !mode_controller(mp).has_floor(3), "floor arm");
+    mode_controller mc3(off);
+    bool three = true;
+    for (int i = 0; i < 4000; ++i) {
+        const int a = mc3.choose(1, 6, e);
+        three = three && a < mode_controller::floor_arm;
+        mc3.observe(t[a], true, a ? e[a] : 0.0, a ? 1.0 * mode_controller::arm_len(a, 6) : 0.0);
+    }
+    EXPECT(three, "without the floor the arms are the three of before");
+
+    // the timing before the first choice: plain decoding is timed in one window with the floor arm (its
+    // window rests the drafter and costs a wake), in two without it
+    const auto plain_before_choice = [&](const mode_params & p, int32_t ceiling) {
+        mode_controller c(p);
+        int plain = 0;
+        for (int i = 0; i < 4000 && !c.settled(1); ++i) {
+            const int a = c.choose(1, ceiling, e2);
+            plain += a == 0 ? 1 : 0;
+            c.observe(t[a], true, a ? e2[a] : 0.0, a ? 1.0 * mode_controller::arm_len(a, ceiling, p.floor_len) : 0.0);
+        }
+        return plain;
+    };
+    const int with_floor = plain_before_choice(mp, 6), without_floor = plain_before_choice(off, 6);
+    EXPECT(without_floor >= 2 * (off.window + off.wake), "two plain windows and their wakes without the floor arm");
+    EXPECT(with_floor >= mp.window && with_floor == without_floor - (mp.window + mp.wake),
+           "one plain window and its wake less before the first choice with the floor arm");
 }
 
 static void test_auto_follows_new_prompts() {
@@ -657,6 +732,29 @@ static void test_auto_paused_steps_not_counted() {
     EXPECT(!pol.mode().settled(1), "paused steps do not measure the modes");
 }
 
+static void test_auto_refresh_ends_after_a_surprise() {
+    // A hard stretch turns the choice to plain decoding. The text turns easy again, samples are accepted
+    // whole, and drafting takes over before the series of close samples ends. Plain decoding is timed
+    // again later: that window must end, or the stream never drafts again.
+    policy pol(params(), true, waking());
+    const std::vector<slot_in> one = { { 0, 1, 3, 100 } };
+    const int steps = 20000;
+    int drafted = 0;
+    for (int i = 0; i < steps; ++i) {
+        const auto k = pol.plan(one);
+        if (k[0] > 0) {
+            const bool hard = i >= 1500 && i < 1800;
+            const int  n    = hard ? 0 : i % 3 == 0 ? k[0] : i % 3 == 1 ? 1 : 0;
+            pol.observe_accept(0, k[0], n, nullptr);
+            drafted += i >= steps / 2;
+        }
+        pol.observe_step(10000 + 2000 * k[0], 1 + k[0], true);
+    }
+    EXPECT(pol.mode().switches() >= 2, "plain decoding on the hard stretch, then drafting again");
+    EXPECT(pol.mode().chosen_on(1), "drafting is the choice at the end");
+    EXPECT(drafted > steps / 2 * 9 / 10, "and the stream drafts");
+}
+
 static void test_auto_paused_drafter_wakes() {
     // a drafter that cannot catch up: after a pause it processes `wake` batches before it drafts
     policy pol(params(), true, waking());
@@ -687,7 +785,437 @@ static void test_auto_paused_drafter_wakes() {
     EXPECT(plain == 32, "32 batches before the first draft after a pause");
 }
 
+// One stream of task `task` for `steps` steps with the given step times; returns the steps that drafted
+// the ceiling and, in `first`, the step of the first draft.
+static int run_one(policy & pol, int64_t task, int steps, double accept, int * first = nullptr) {
+    int full = 0;
+    if (first) { *first = -1; }
+    for (int i = 0; i < steps; ++i) {
+        const auto k = pol.plan({ { 0, task, 8, 100 } });
+        if (k[0] > 0) {
+            if (first && *first < 0) { *first = i; }
+            full += k[0] == 8;
+            pol.observe_accept(0, k[0], (int) (k[0] * accept), nullptr);
+        }
+        pol.observe_step(pol.idle() ? 10000 : 11000 + 1000 * k[0], 1 + k[0], true);
+    }
+    return full;
+}
+
+static void test_auto_new_request_drafts_at_once() {
+    // a request on which drafting loses leaves plain decoding chosen and the drafter at rest; the
+    // next request drafts from its first step, without a wake, and keeps drafting when it pays
+    policy pol(params(), true, waking_multi());
+    run_one(pol, 1, 2000, 0.0);
+    EXPECT(!pol.mode().chosen_on(1), "plain decoding after a text with no accepted draft");
+    pol.plan({});                        // the next prompt, read by the drafter
+    pol.observe_step(50000, 500, false);
+    int first = -1;
+    run_one(pol, 2, 200, 1.0, &first);
+    EXPECT(first == 0, "a new request drafts at once");
+    EXPECT(pol.mode().chosen_on(1), "drafting is kept when it pays");
+}
+
+static void test_auto_new_request_without_its_prompt() {
+    // the prompt went by while the drafter rested: a new request does not get the trial
+    policy pol(params(), true, waking_multi());
+    run_one(pol, 1, 2000, 0.0);
+    for (int i = 0; i < 4; ++i) {
+        pol.plan({ { 0, 1, 8, 100 } });
+        if (pol.idle()) {
+            break;
+        }
+        pol.observe_step(11000, 1, true);
+    }
+    EXPECT(pol.idle(), "the drafter rests");
+    pol.observe_step(50000, 500, false); // a prompt read in an idle step
+    int first = -1;
+    run_one(pol, 2, 20, 1.0, &first);
+    EXPECT(first != 0, "no draft without a wake");
+}
+
+static void test_auto_new_request_of_a_drafter_that_catches_up() {
+    // a draft model or n-gram drafting: a new request keeps the last choice
+    policy pol(params(), true);
+    run_one(pol, 1, 2000, 0.0);
+    EXPECT(!pol.mode().chosen_on(1), "plain decoding after a text with no accepted draft");
+    pol.plan({});
+    pol.observe_step(50000, 500, false);
+    int first = -1;
+    run_one(pol, 2, 4, 1.0, &first);
+    EXPECT(first != 0, "no trial for a drafter that catches up");
+}
+
+// Many streams, a drafter that cannot catch up: a fixed short draft kept while its measured
+// break-even holds. The simulation: n streams, a plain step of tp us, a step with drafts of td us,
+// and a mean of `acc` accepted tokens per slot (spread over the steps).
+struct multi_sim {
+    int    n = 4;
+    double tp = 60000.0, td = 130000.0, acc = 2.4;
+    double tokens = 0.0, us = 0.0;
+    int    draft_steps = 0, steps = 0, max_len = 0;
+    double carry = 0.0;
+    bool   idle_seen = false;
+    int    cap = 8;
+};
+
+static void run_multi(policy & pol, multi_sim & m, int steps) {
+    std::vector<slot_in> in;
+    for (int i = 0; i < m.n; ++i) {
+        in.push_back({ i, 1, m.cap, 100 });
+    }
+    for (int s = 0; s < steps; ++s) {
+        const auto k = pol.plan(in);
+        m.idle_seen = m.idle_seen || pol.idle();
+        bool drafting = false;
+        for (int i = 0; i < m.n; ++i) {
+            drafting = drafting || k[i] > 0;
+        }
+        const double t = drafting ? m.td : m.tp;
+        // the server times the step first, then verifies the drafts
+        pol.observe_step((int64_t) t, m.n + (drafting ? m.n * 4 : 0), true);
+        double got = 0.0;
+        for (int i = 0; i < m.n; ++i) {
+            if (k[i] > 0) {
+                m.max_len = std::max(m.max_len, (int) k[i]);
+                m.carry += m.acc;
+                const int a = std::min((int) m.carry, (int) k[i]);
+                m.carry -= a;
+                pol.observe_accept(i, k[i], a, nullptr);
+                got += a;
+            }
+        }
+        m.tokens += m.n + got;
+        m.us += t;
+        m.steps++;
+        m.draft_steps += drafting;
+    }
+}
+
+static void test_multi_drafts_when_it_pays() {
+    multi_sim m;
+    policy pol(params(), true, waking_multi());
+    run_multi(pol, m, 3000);
+    const double plain = m.n / m.tp;
+    EXPECT(m.max_len == 3, "a fixed length of 3");
+    EXPECT(m.draft_steps > 0.9 * m.steps, "drafts nearly every step when (1 + acc) beats the step ratio");
+    EXPECT(m.tokens / m.us > 1.3 * plain, "faster than plain decoding");
+    EXPECT(!m.idle_seen, "the drafter never rests with several streams");
+}
+
+static void test_multi_falls_back_to_plain() {
+    multi_sim m;
+    m.acc = 0.8; // 1.8 tokens per step for a step 2.2 times as long
+    policy pol(params(), true, waking_multi());
+    run_multi(pol, m, 6000);
+    const double plain = m.n / m.tp;
+    EXPECT(m.draft_steps < 0.15 * m.steps, "mostly plain steps when drafts lose");
+    EXPECT(m.tokens / m.us > 0.94 * plain, "within 6% of plain decoding");
+    EXPECT(!m.idle_seen, "the drafter never rests with several streams");
+}
+
+static void test_multi_recovers() {
+    multi_sim m;
+    m.acc = 0.5;
+    policy pol(params(), true, waking_multi());
+    run_multi(pol, m, 2000);
+    EXPECT(m.draft_steps < 0.2 * m.steps, "plain while acceptance is low");
+    m.acc = 2.6;
+    m.draft_steps = 0; m.steps = 0; m.tokens = 0.0; m.us = 0.0;
+    run_multi(pol, m, 3000);
+    EXPECT(m.draft_steps > 0.7 * m.steps, "drafts again after acceptance rises");
+}
+
+static void test_multi_respects_caps_and_one_stream() {
+    // a slot with cap 2 drafts at most 2; one stream keeps the arms and rests like before
+    policy pol(params(), true, waking_multi());
+    std::vector<slot_in> in = { { 0, 1, 2, 100 }, { 1, 1, 8, 100 } };
+    const auto k = pol.plan(in);
+    EXPECT(k[0] <= 2 && k[1] <= 3, "caps and the fixed length bound the draft");
+    pol.observe_step(60000, 2, true);
+    policy one(params(), true, waking_multi());
+    for (int i = 0; i < 400; ++i) {
+        const auto q = one.plan({ { 0, 1, 8, 100 } });
+        one.observe_step(10000 + 2000 * q[0], 1 + q[0], true);
+    }
+    EXPECT(one.mode().settled(1), "one stream still runs the arms");
+}
+
+static void test_multi_takes_the_users_length() {
+    mode_params mp = waking_multi();
+    mp.multi_len = 6; // spec_n_max set by the user
+    multi_sim m;
+    policy pol(params(), true, mp);
+    run_multi(pol, m, 500);
+    EXPECT(m.max_len == 6, "drafts of the user's length");
+    multi_sim lose;
+    lose.acc = 0.8;
+    policy p2(params(), true, mp);
+    run_multi(p2, lose, 4000);
+    EXPECT(lose.draft_steps < 0.15 * lose.steps, "the user's length is still kept only while it pays");
+}
+
+
+// Measured draft length: a step costs base + per_token * length microseconds, every drafted position is
+// accepted with probability `acc` (given the one before). The policy has to settle near the length with the
+// most tokens a second, and a stream count above one gets its own length.
+struct tune_sim {
+    int    n = 1;
+    double base = 30000.0, per_token = 2500.0, acc = 0.8;
+    uint64_t rng = 12345;
+    double tokens = 0.0, us = 0.0;
+    std::vector<int> lens;
+    double u() {
+        rng = rng * 6364136223846793005ULL + 1442695040888963407ULL;
+        return (double) (rng >> 11) / 9007199254740992.0;
+    }
+    double rate(int len) const {
+        double e = 0.0, c = 1.0;
+        for (int j = 0; j < len; ++j) {
+            c *= acc;
+            e += c;
+        }
+        return (1.0 + e) / (base + per_token * len);
+    }
+    int best(int cap) const {
+        int b = 1;
+        for (int l = 1; l <= cap; ++l) {
+            if (rate(l) > rate(b)) {
+                b = l;
+            }
+        }
+        return b;
+    }
+};
+
+static void run_tune(policy & pol, tune_sim & m, int steps, int cap = 8) {
+    std::vector<slot_in> in;
+    for (int i = 0; i < m.n; ++i) {
+        in.push_back({ i, 1, cap, 100 });
+    }
+    for (int s = 0; s < steps; ++s) {
+        const auto k = pol.plan(in);
+        const int len = k[0];
+        const double t = m.base + m.per_token * len;
+        pol.observe_step((int64_t) t, m.n + m.n * len, true);
+        double got = 0.0;
+        for (int i = 0; i < m.n; ++i) {
+            int a = 0;
+            while (a < k[i] && m.u() < m.acc) {
+                ++a;
+            }
+            if (k[i] > 0) {
+                pol.observe_accept(i, k[i], a, nullptr);
+            }
+            got += a;
+        }
+        m.tokens += m.n + got;
+        m.us += t;
+        m.lens.push_back(len);
+    }
+}
+
+static mode_params tuning() {
+    mode_params mp = waking_multi();
+    mp.len_tune = true;
+    mp.multi_streams = 1;
+    mp.multi_len = 3;
+    return mp;
+}
+
+static double tail_mean(const std::vector<int> & v, size_t n) {
+    double s = 0.0;
+    for (size_t i = v.size() - n; i < v.size(); ++i) {
+        s += v[i];
+    }
+    return s / (double) n;
+}
+
+static void test_tune_finds_the_best_length() {
+    for (const double acc : { 0.45, 0.65, 0.8, 0.92 }) {
+        for (const double per_token : { 800.0, 2500.0, 6000.0 }) {
+            tune_sim m;
+            m.acc = acc;
+            m.per_token = per_token;
+            policy pol(params(), true, tuning());
+            run_tune(pol, m, 12000);
+            // the speed of the last 4000 steps against the best fixed length
+            tune_sim chk = m;
+            const int b = m.best(8);
+            double r = 0.0;
+            for (size_t i = m.lens.size() - 4000; i < m.lens.size(); ++i) {
+                r += m.rate(m.lens[i]);
+            }
+            r /= 4000.0;
+            if (std::getenv("DPT_DEBUG")) {
+                std::fprintf(stderr, "tune acc %.2f per_token %.0f: best %d, tail mean length %.2f, speed %.3f of best\n",
+                             acc, per_token, b, tail_mean(m.lens, 4000), r / chk.rate(b));
+            }
+            EXPECT(r > 0.97 * chk.rate(b), "the measured length is within 3% of the best fixed length");
+        }
+    }
+}
+
+static void test_tune_follows_the_text() {
+    tune_sim m;
+    m.acc = 0.9;
+    m.per_token = 1500.0;
+    policy pol(params(), true, tuning());
+    run_tune(pol, m, 8000);
+    EXPECT(tail_mean(m.lens, 2000) >= 4.5, "long drafts while the acceptance is high");
+    m.acc = 0.5;
+    m.lens.clear();
+    run_tune(pol, m, 12000);
+    double r = 0.0;
+    for (size_t k = m.lens.size() - 2000; k < m.lens.size(); ++k) {
+        r += m.rate(m.lens[k]);
+    }
+    EXPECT(r / 2000.0 > 0.97 * m.rate(m.best(8)), "a length near the best one after the acceptance falls");
+}
+
+static void test_tune_many_streams_and_off() {
+    tune_sim m;
+    m.n = 4;
+    m.acc = 0.7;
+    m.per_token = 4000.0;
+    policy pol(params(), true, tuning());
+    run_tune(pol, m, 10000);
+    const int b = m.best(8);
+    EXPECT(std::abs(tail_mean(m.lens, 3000) - b) <= 1.2, "four streams settle near their best length");
+    // without the switch the length stays the fixed one
+    mode_params off = waking_multi();
+    off.multi_streams = 1;
+    tune_sim fix;
+    policy p2(params(), true, off);
+    run_tune(p2, fix, 3000);
+    int most = 0;
+    for (const int l : fix.lens) {
+        most = std::max(most, l);
+    }
+    EXPECT(most == 3, "no tuning without the switch");
+}
+
+static void test_multi_fixed_from_two_streams() {
+    mode_params mp = waking_multi();
+    mp.multi_len = 2;
+    mp.multi_fixed = true;
+    // drafts that lose (acceptance 0.8, a verify step twice the plain one): the verdict path would stop them
+    multi_sim lose;
+    lose.acc = 0.8;
+    policy pol(params(), true, mp);
+    run_multi(pol, lose, 2000);
+    EXPECT(lose.draft_steps >= lose.steps - mp.wake - 1, "fixed drafts at every step, no probes, no verdicts");
+    EXPECT(lose.max_len == 2, "the fixed length");
+    multi_sim two;
+    two.n = 2;
+    policy p2(params(), true, mp);
+    run_multi(p2, two, 500);
+    EXPECT(two.draft_steps >= two.steps - mp.wake - 1 && two.max_len == 2, "two streams are enough");
+    // one stream still runs the arms, as before
+    policy one(params(), true, mp);
+    for (int i = 0; i < 400; ++i) {
+        const auto q = one.plan({ { 0, 1, 8, 100 } });
+        one.observe_step(10000 + 2000 * q[0], 1 + q[0], true);
+    }
+    EXPECT(one.mode().settled(1), "one stream keeps the controller");
+    mode_params off = waking_multi();
+    off.multi_fixed = false;
+    multi_sim lose2;
+    lose2.acc = 0.8;
+    policy p3(params(), true, off);
+    run_multi(p3, lose2, 4000);
+    EXPECT(lose2.draft_steps < 0.15 * lose2.steps, "without the switch the verdict still stops losing drafts");
+}
+
+static void test_multi_fixed_few_streams_length() {
+    mode_params mp = waking_multi();
+    mp.multi_len = 2;
+    mp.multi_fixed = true;
+    mp.multi_few_len = 3;
+    mp.multi_few_streams = 4;
+    for (int n : { 2, 4 }) {
+        multi_sim sim;
+        sim.n = n;
+        policy pol(params(), true, mp);
+        run_multi(pol, sim, 300);
+        EXPECT(sim.max_len == 3, "up to the few-streams limit the longer fixed length is drafted");
+    }
+    multi_sim many;
+    many.n = 8;
+    policy pm(params(), true, mp);
+    run_multi(pm, many, 300);
+    EXPECT(many.max_len == 2, "above the few-streams limit the usual fixed length is drafted");
+    mp.multi_few_len = 0;
+    multi_sim off;
+    off.n = 2;
+    policy po(params(), true, mp);
+    run_multi(po, off, 300);
+    EXPECT(off.max_len == 2, "no few-streams length: one length at every number of streams");
+}
+
+static void test_multi_fixed_from_one_stream() {
+    mode_params mp = waking_multi();
+    mp.multi_len = 2;
+    mp.multi_fixed = true;
+    mp.multi_few_len = 3;
+    mp.multi_streams = 1; // LLAMA_LOCALAI_SPEC_MULTI_STREAMS=1, the GB10 MTP default
+    multi_sim one;
+    one.n = 1;
+    one.acc = 0.8; // drafts that lose: the fixed path drafts anyway, no arms, no rests
+    policy pol(params(), true, mp);
+    run_multi(pol, one, 500);
+    EXPECT(one.draft_steps >= one.steps - mp.wake - 1, "one stream drafts at every step");
+    EXPECT(one.max_len == 3, "one stream drafts the few-streams length");
+    EXPECT(!one.idle_seen, "the drafter never rests");
+    EXPECT(!pol.mode().settled(1), "the arms of one stream are not used");
+    multi_sim four;
+    four.n = 4;
+    policy p4(params(), true, mp);
+    run_multi(p4, four, 300);
+    EXPECT(four.max_len == 3, "four streams keep the few-streams length");
+    setenv("LLAMA_LOCALAI_SPEC_MULTI_STREAMS", "1", 1);
+    EXPECT(mode_params().multi_streams == 1, "the variable sets the first stream count of the path");
+    unsetenv("LLAMA_LOCALAI_SPEC_MULTI_STREAMS");
+    EXPECT(mode_params().multi_streams == 2, "two streams when unset");
+}
+
+static void test_short_mtp_group() {
+    short_mtp_group group;
+    std::vector<slot_in> in;
+    short_mtp_group::request req{128, 127, true};
+    auto get = [&](int) { return req; };
+    for (int i = 0; i < 8; ++i) {
+        in.push_back({i, i, 6, 512});
+        EXPECT(group.pause(in, get) == (i == 7), "only a full burst can start a pause");
+    }
+    req.remaining = 42;
+    EXPECT(group.pause(in, get), "same eight tasks continue together");
+    in.pop_back();
+    EXPECT(!group.pause(in, get), "early completion leaves a long residual");
+    req.remaining = 2;
+    EXPECT(!group.pause(in, get), "a partial batch cannot rejoin");
+    in.push_back({7, 7, 6, 512});
+    req = {512, 96, true};
+    EXPECT(!group.pause(in, get), "use original generation budget, not remaining tokens");
+    req = {-1, -1, true};
+    EXPECT(!group.pause(in, get), "unbounded request");
+    req = {128, 126, false};
+    EXPECT(!group.pause(in, get), "honor sampler and replay exclusions");
+    req = {128, 126, true};
+    EXPECT(!group.pause(in, [&](int i) {
+        return i == 0 ? short_mtp_group::request{64, 63, true} : req;
+    }), "different generation limits");
+    EXPECT(group.pause(in, get), "synchronized burst");
+    req.remaining = 8;
+    in.resize(1);
+    EXPECT(group.pause(in, get), "same task finishes its final eight tokens");
+    in.front().task = 99;
+    EXPECT(!group.pause(in, get), "slot reuse does not inherit the pause");
+    EXPECT(!group.pause({}, get), "empty batch");
+}
+
 int main() {
+    test_short_mtp_group();
     test_counts();
     test_calibration();
     test_curve();
@@ -721,7 +1249,23 @@ int main() {
     test_auto_samples_and_refresh();
     test_auto_buckets_and_dirty_steps();
     test_auto_paused_steps_not_counted();
+    test_auto_refresh_ends_after_a_surprise();
     test_auto_paused_drafter_wakes();
+    test_auto_floor_arm();
+    test_auto_new_request_drafts_at_once();
+    test_auto_new_request_without_its_prompt();
+    test_auto_new_request_of_a_drafter_that_catches_up();
+    test_multi_drafts_when_it_pays();
+    test_multi_falls_back_to_plain();
+    test_multi_recovers();
+    test_multi_respects_caps_and_one_stream();
+    test_multi_fixed_from_two_streams();
+    test_multi_fixed_few_streams_length();
+    test_multi_fixed_from_one_stream();
+    test_multi_takes_the_users_length();
+    test_tune_finds_the_best_length();
+    test_tune_follows_the_text();
+    test_tune_many_streams_and_off();
     if (failures) {
         std::fprintf(stderr, "%d failure(s)\n", failures);
         return 1;

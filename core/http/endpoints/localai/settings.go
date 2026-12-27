@@ -284,6 +284,12 @@ func UpdateSettingsEndpoint(app *application.Application) echo.HandlerFunc {
 				Error:   "Invalid chats_host_exec: use off, ask or on",
 			})
 		}
+		if v := settings.ChatsToolBudgetPercent; v != nil && !config.ValidToolBudgetPercent(*v) {
+			return c.JSON(http.StatusBadRequest, schema.SettingsResponse{
+				Success: false,
+				Error:   "Invalid chats_tool_budget_percent: use 0 to disable or a percentage from 1 to 100",
+			})
+		}
 		if settings.ChatsToolSearch != nil && !config.ValidToolSearch(strings.ToLower(strings.TrimSpace(*settings.ChatsToolSearch))) {
 			return c.JSON(http.StatusBadRequest, schema.SettingsResponse{
 				Success: false,
@@ -325,6 +331,16 @@ func UpdateSettingsEndpoint(app *application.Application) echo.HandlerFunc {
 
 		if msg := validateP2PSettings(app, settings); msg != "" {
 			return c.JSON(http.StatusBadRequest, schema.SettingsResponse{Success: false, Error: msg})
+		}
+
+		if settings.LocalInference != nil {
+			if err := config.ValidateLocalInference(*settings.LocalInference); err != nil {
+				return c.JSON(http.StatusBadRequest, schema.SettingsResponse{Success: false, Error: err.Error()})
+			}
+		}
+
+		if err := config.ValidateReclaimSettings(settings); err != nil {
+			return c.JSON(http.StatusBadRequest, schema.SettingsResponse{Success: false, Error: "Invalid storage reclaim setting: " + err.Error()})
 		}
 
 		stripEnvAPIKeys(&settings, appConfig.FixedAPIKeys(startupConfig.ApiKeys))
@@ -530,8 +546,19 @@ func validateEgressSettings(s config.RuntimeSettings, body []byte, privateOn boo
 	if s.ChatsEgressAuditDays != nil && (*s.ChatsEgressAuditDays < 1 || *s.ChatsEgressAuditDays > 365) {
 		return "Invalid chats_egress_audit_days: use 1 to 365"
 	}
+	for name, v := range map[string]*int{
+		"worker_history_retention_days":       s.WorkerHistoryRetentionDays,
+		"worker_history_daily_retention_days": s.WorkerHistoryDailyRetentionDays,
+	} {
+		if v != nil && (*v < 1 || *v > config.MaxWorkerHistoryDays) {
+			return fmt.Sprintf("Invalid %s: use 1 to %d", name, config.MaxWorkerHistoryDays)
+		}
+	}
 	if s.ChatsIndexMaxTextBytes != nil && (*s.ChatsIndexMaxTextBytes < config.MinChatsIndexMaxTextBytes || *s.ChatsIndexMaxTextBytes > config.MaxChatsIndexMaxTextBytes) {
 		return fmt.Sprintf("Invalid chats_index_max_text_bytes: use %d to %d", config.MinChatsIndexMaxTextBytes, config.MaxChatsIndexMaxTextBytes)
+	}
+	if s.BlobCacheSizeMiB != nil && *s.BlobCacheSizeMiB < -1 {
+		return "Invalid blob_cache_size_mib: use -1 (off), 0 (automatic) or a size in MiB"
 	}
 	if s.PluginsHookTimeoutSeconds != nil && (*s.PluginsHookTimeoutSeconds < 1 || *s.PluginsHookTimeoutSeconds > config.MaxPluginHookTimeoutSeconds) {
 		return fmt.Sprintf("Invalid plugins_hook_timeout_seconds: use 1 to %d", config.MaxPluginHookTimeoutSeconds)
@@ -583,6 +610,14 @@ func validateEgressSettings(s config.RuntimeSettings, body []byte, privateOn boo
 	}{
 		{"chats_trigger_max_per_user", s.ChatsTriggerMaxPerUser, config.MaxChatsTriggerMaxPerUser},
 		{"chats_trigger_max_daily_cap", s.ChatsTriggerMaxDailyCap, config.MaxChatsTriggerMaxDailyCap},
+		{"chats_addon_runs_per_hour", s.ChatsAddonRunsPerHour, config.MaxChatsAddonRunsPerHour},
+		{"chats_addon_runs_at_once", s.ChatsAddonRunsAtOnce, config.MaxChatsAddonRunsAtOnce},
+		{"chats_agent_runs_at_once", s.ChatsAgentRunsAtOnce, config.MaxChatsAgentRunsAtOnce},
+		{"chats_addon_tool_calls_per_hour", s.ChatsAddonToolCallsPerHour, config.MaxChatsAddonToolCallsPerHour},
+		{"chats_addon_tool_calls_at_once", s.ChatsAddonToolCallsAtOnce, config.MaxChatsAddonToolCallsAtOnce},
+		{"chats_mcp_result_max_files", s.ChatsMCPResultMaxFiles, config.MaxChatsMCPResultMaxFiles},
+		{"chats_mcp_result_max_mb", s.ChatsMCPResultMaxMB, config.MaxChatsMCPResultMaxMB},
+		{"chats_mcp_result_total_mb", s.ChatsMCPResultTotalMB, config.MaxChatsMCPResultTotalMB},
 		{"chats_loop_max_runs", s.ChatsLoopMaxRuns, config.MaxChatsLoopMaxRuns},
 		{"chats_loop_max_per_chat", s.ChatsLoopMaxPerChat, config.MaxChatsLoopMaxPerChat},
 		{"chats_loop_max_per_user", s.ChatsLoopMaxPerUser, config.MaxChatsLoopMaxPerUser},

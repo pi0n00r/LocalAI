@@ -217,6 +217,7 @@ func newGalleryVerifier(p *config.GalleryVerification) (*cosignverify.Verifier, 
 //
 // opts change how an installed build is replaced (see WithStartCheck).
 func InstallBackendFromGallery(ctx context.Context, galleries []config.Gallery, systemState *system.SystemState, modelLoader *model.ModelLoader, name string, downloadStatus func(string, string, string, float64), force, requireIntegrity bool, opts ...BackendInstallOption) error {
+	name = model.ResolveModelBackend(name)
 	if !force {
 		// check if we already have the backend installed
 		backends, err := ListSystemBackends(systemState)
@@ -243,7 +244,7 @@ func InstallBackendFromGallery(ctx context.Context, galleries []config.Gallery, 
 
 	xlog.Debug("Installing backend from gallery", "galleries", galleries, "name", name)
 
-	backends, err := AvailableBackends(galleries, systemState)
+	backends, _, err := AvailableBackends(galleries, systemState)
 	if err != nil {
 		return err
 	}
@@ -305,13 +306,13 @@ func InstallBackendFromGallery(ctx context.Context, galleries []config.Gallery, 
 // means the local backend directory. An entry that names no backend reports
 // "" and true: nothing to check.
 func RequiredBackendInstalled(ctx context.Context, galleries []config.Gallery, systemState *system.SystemState, name, pin string, available BackendAvailability) (string, bool, error) {
-	models, err := AvailableGalleryModels(galleries, systemState)
+	models, _, err := AvailableGalleryModels(galleries, systemState)
 	if err != nil {
 		return "", false, err
 	}
 	entry := FindGalleryElement(models, name)
 	if entry == nil {
-		return "", false, fmt.Errorf("no model found with name %q", name)
+		return "", false, fmt.Errorf("%w with name %q", ErrModelNotFound, name)
 	}
 	if entry.HasVariants() {
 		resolved, _, err := ResolveVariant(models, entry, HostResolveEnv(ctx, systemState), pin)
@@ -587,6 +588,7 @@ func InstallBackend(ctx context.Context, systemState *system.SystemState, modelL
 }
 
 func DeleteBackendFromSystem(systemState *system.SystemState, name string) error {
+	name = model.ResolveBrandName(name)
 	backends, err := ListSystemBackends(systemState)
 	if err != nil {
 		return err

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { useAuth } from '../context/AuthContext'
 import { useBranding } from '../contexts/BrandingContext'
 import { apiUrl } from '../utils/basePath'
+import { knownAuthErrorKey } from '../utils/loginerrors'
 import './login.css'
 import Icon from '../components/Icon'
 import BrandName from '../components/BrandName'
@@ -57,6 +58,8 @@ export default function Login() {
 
   const extractError = (data, fallback) => {
     if (!data) return fallback
+    const knownKey = knownAuthErrorKey(data)
+    if (knownKey) return t(knownKey)
     if (typeof data.error === 'string') return data.error
     if (data.error && typeof data.error === 'object') return data.error.message || fallback
     if (typeof data.message === 'string') return data.message
@@ -71,12 +74,16 @@ export default function Login() {
     }
   }, [urlInviteCode])
 
-  // An OAuth redirect can come back with an error (invite_required, or
-  // local_account_exists when a local account already has the email).
+  // An OAuth redirect can come back with an error (invite_required,
+  // user_limit_reached, local_account_exists when a local account already has the email,
+  // or github_org_required / github_org_check_failed when GitHub sign-in is limited to orgs).
   useEffect(() => {
     const code = searchParams.get('error')
     if (code === 'invite_required') setError(t('login.errors.inviteRequired'))
+    else if (code === 'user_limit_reached') setError(t('login.errors.userLimit'))
     else if (code === 'local_account_exists') setError(t('login.errors.localAccountExists'))
+    else if (code === 'github_org_required') setError(t('login.errors.githubOrgRequired'))
+    else if (code === 'github_org_check_failed') setError(t('login.errors.githubOrgCheckFailed'))
   }, [searchParams, t])
 
   useEffect(() => {
@@ -336,7 +343,7 @@ export default function Login() {
       <main className="lg-main">
         <div className="lg-form">
           {stepsOn && (
-            <div className="lg-steps" role="img" aria-label={`Step ${step} of 2`}>
+            <div className="lg-steps" role="img" aria-label={t('login.step', { step })}>
               <span data-on /><span data-on={step === 2 || undefined} />
             </div>
           )}

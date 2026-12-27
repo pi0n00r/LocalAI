@@ -11,10 +11,12 @@ import (
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/http/auth"
 	"github.com/mudler/LocalAI/core/services/galleryop"
+	"github.com/mudler/LocalAI/core/services/notify"
 	"github.com/mudler/LocalAI/core/services/plugins"
 	"github.com/mudler/LocalAI/core/services/plugins/content"
 	"github.com/mudler/LocalAI/core/services/plugins/fetch"
 	"github.com/mudler/LocalAI/core/services/plugins/store"
+	"github.com/mudler/LocalAI/core/services/studio/connectors"
 	"github.com/mudler/LocalAI/core/services/studio/files"
 	"github.com/mudler/LocalAI/core/services/studio/mcpconns"
 	"github.com/mudler/LocalAI/core/services/studio/workspace"
@@ -59,7 +61,7 @@ type pluginQueue struct{ g *galleryop.GalleryService }
 
 func (q pluginQueue) Enqueue(j plugins.Job) {
 	q.g.EnqueuePluginOp(galleryop.PluginOp{
-		ID: j.ID, PluginID: j.PluginID, Update: j.Update, By: j.By,
+		ID: j.ID, PluginID: j.PluginID, Update: j.Update, By: j.By, Origin: pluginOrigin(j),
 		Run: func(ctx context.Context, progress func(*galleryop.OpStatus)) error {
 			progress(&galleryop.OpStatus{Message: "installing", Phase: "installing", Cancellable: true})
 			return j.Run(ctx)
@@ -67,9 +69,19 @@ func (q pluginQueue) Enqueue(j plugins.Job) {
 	})
 }
 
+// pluginOrigin is who asked for a plugin job. On a server without accounts the
+// caller has no account to name.
+func pluginOrigin(j plugins.Job) galleryop.Origin {
+	o := galleryop.Origin{Source: galleryop.Source(j.Via), UserID: j.By}
+	if o.UserID == notify.AnonymousPrincipal {
+		o.UserID = ""
+	}
+	return o
+}
+
 // newPluginsService builds the Plugins service. It reads the settings of cfg
 // at each request. A nil queue runs the jobs at once.
-func newPluginsService(cfg *config.ApplicationConfig, db *gorm.DB, ws workspace.Store, queue plugins.Queue, conns plugins.ConnectorSync, allowed func(context.Context, string) bool) (*plugins.Service, *fetch.Fetcher, error) {
+func newPluginsService(cfg *config.ApplicationConfig, db *gorm.DB, ws workspace.Store, queue plugins.Queue, conns plugins.ConnectorSync, allowed func(context.Context, string) bool, sealKey func(context.Context) ([]byte, error)) (*plugins.Service, *fetch.Fetcher, error) {
 	dp := cfg.DataPath
 	st, err := pluginStoreFor(db, dp)
 	if err != nil {
@@ -107,6 +119,8 @@ func newPluginsService(cfg *config.ApplicationConfig, db *gorm.DB, ws workspace.
 		UserInstalls: func() bool { return !cfg.Plugins.DisableUserInstalls },
 		Connectors:   conns,
 		Allowed:      allowed,
+		SealKey:      sealKey,
+		AllowPrivate: func() bool { return cfg.MCPConnectorsAllowPrivate },
 	}
 	if ws != nil {
 		o.Workspace = content.Workspace{Files: ws, Actor: workspace.Actor{Principal: files.AdminPrincipal}}
@@ -134,7 +148,7 @@ func (a *Application) initPlugins() error {
 	if a.galleryService != nil {
 		queue = pluginQueue{a.galleryService}
 	}
-	svc, fetcher, err := newPluginsService(cfg, a.authDB, ws, queue, a.pluginConnectors(), a.pluginsAllowed)
+	svc, fetcher, err := newPluginsService(cfg, a.authDB, ws, queue, a.pluginConnectors(), a.pluginsAllowed, a.pluginSealKey())
 	if err != nil {
 		return err
 	}
@@ -190,8 +204,20 @@ func (p pluginConnectorSync) DropPluginConnectors(ctx context.Context, principal
 	return p.s.DropPlugin(ctx, principal, installID, all)
 }
 
-func (p pluginConnectorSync) ResyncPluginConnectors(ctx context.Context, installID, plugin, digest string, servers []plugins.RemoteServer) error {
-	return p.s.ResyncPlugin(ctx, installID, plugin, digest, plugins.ConnectorServers(servers))
+func (p pluginConnectorSync) ResyncPluginConnectors(ctx context.Context, installID, plugin, digest string, serversFor func(context.Context, string) ([]plugins.RemoteServer, error)) error {
+	return p.s.ResyncPlugin(ctx, installID, plugin, digest, func(ctx context.Context, owner string) ([]mcpconns.PluginServer, error) {
+		servers, err := serversFor(ctx, owner)
+		return plugins.ConnectorServers(servers), err
+	})
+}
+
+// pluginSealKey returns the sealing key of the connectors, which also seals
+// the secret settings of plugins, or nil when the chats have no store for it.
+func (a *Application) pluginSealKey() func(context.Context) ([]byte, error) {
+	if a.studioConnStore == nil {
+		return nil
+	}
+	return func(ctx context.Context) ([]byte, error) { return a.studioConnStore.EnsureKey(ctx, connectors.NewKey) }
 }
 
 // pluginsAllowed reports whether a user holds the plugins feature, the rule
