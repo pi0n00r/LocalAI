@@ -104,11 +104,24 @@ var _ = Describe("a held write of an add-on in a messaging chat", func() {
 		Expect(sh.addons.confirmed).To(BeEmpty())
 	})
 
+	It("tells the add-on who asked, and whether that is the owner", func() {
+		setup()
+		sayIn(asker, "open", 2)
+		Expect(sh.addons.requesters).To(Equal([]contract.Requester{{Name: "S"}}))
+		got, err := r.store.GetBinding(ctx, b.ID)
+		Expect(err).NotTo(HaveOccurred())
+		got.Paired = append(got.Paired, connectors.PairedSender{SenderID: asker, At: sh.clock.Now(), Me: true})
+		Expect(r.store.PutBinding(ctx, got)).To(Succeed())
+		sh.addons.requesters = nil
+		sayIn(asker, "open", 2)
+		Expect(sh.addons.requesters).To(Equal([]contract.Requester{{Owner: true}}))
+	})
+
 	It("delivers the confirmed add-on receipt to the messaging chat and its next turn", func() {
 		setup()
 		path := "/workspace/output/0123456789abcdef0123456789abcdef/report.txt"
 		payload, _ := json.Marshal(map[string]any{"untrusted": true, "status": map[string]int{"rows": 7}, "files": []map[string]string{{"name": "report.txt", "path": path, "preview": strings.Repeat("preview", 600)}}})
-		sh.addons.outputResult = addontools.HeldOutputResult("reports", "generate", "op1", "resource", payload)
+		sh.addons.outputResult = addontools.HeldOutputResult(context.Background(), "reports", "generate", "op1", "resource", payload)
 		sayIn(asker, "open", 2)
 		reply := sayIn(paired, "yes", 1)[0]
 		Expect(reply).To(ContainSubstring(path))

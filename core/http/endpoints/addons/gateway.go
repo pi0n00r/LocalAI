@@ -14,6 +14,7 @@ import (
 	"github.com/mudler/LocalAI/core/services/galleryop"
 	"github.com/mudler/LocalAI/core/services/upgraderun"
 	"github.com/mudler/LocalAI/pkg/addons/contract"
+	"github.com/mudler/LocalAI/pkg/oci/cosignverify"
 	"github.com/mudler/LocalAI/pkg/sandboxpolicy"
 	"github.com/mudler/xlog"
 	"gorm.io/gorm"
@@ -161,12 +162,18 @@ func noteRequest(c echo.Context, r contract.Request) {
 }
 
 // logDenial writes one Warn line for a request refused with the generic
-// message, so an operator can tell which check fired. The client response
-// is not affected. It logs the action and add-on ID of a parsed request (or
-// the route pattern when the request has none), the fixed rule that refused
-// it or the innermost message of err, and the error kind. It never logs the
-// request body, arguments, headers, cookies or credential references.
+// message, so an operator can tell which check fired.
 func logDenial(c echo.Context, rule string, err error) {
+	logAnswer(c, "Addon request denied", http.StatusForbidden, rule, err)
+}
+
+// logAnswer writes one Warn line for an answer whose message hides its cause.
+// The client response is not affected. It logs the action and add-on ID of a
+// parsed request (or the route pattern when the request has none), the
+// status, the fixed rule that refused it or the innermost message of err, and
+// the error kind. It never logs the request body, arguments, headers, cookies
+// or credential references.
+func logAnswer(c echo.Context, msg string, status int, rule string, err error) {
 	action, _ := c.Get(ctxAction).(string)
 	id, _ := c.Get(ctxAddonID).(string)
 	if action == "" {
@@ -175,7 +182,7 @@ func logDenial(c echo.Context, rule string, err error) {
 	if id == "" {
 		id = c.Param("id")
 	}
-	args := []any{"action", action, "addonId", id, "status", http.StatusForbidden}
+	args := []any{"action", action, "addonId", id, "status", status}
 	if rule != "" {
 		args = append(args, "rule", rule)
 	}
@@ -193,11 +200,14 @@ func logDenial(c echo.Context, rule string, err error) {
 		}
 		args = append(args, "kind", kind, "reason", inner.Error())
 	}
-	xlog.Warn("Addon request denied", args...)
+	xlog.Warn(msg, args...)
 }
 
 func decode(c echo.Context, v any) error {
-	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, 2<<20)
+	return decodeWithLimit(c, v, 2<<20)
+}
+func decodeWithLimit(c echo.Context, v any, limit int64) error {
+	c.Request().Body = http.MaxBytesReader(c.Response(), c.Request().Body, limit)
 	d := json.NewDecoder(c.Request().Body)
 	d.DisallowUnknownFields()
 	if e := d.Decode(v); e != nil {
@@ -230,6 +240,9 @@ func undoStatus(code string) (int, string) {
 // operationCauseMessage is the text for the cause of a failed install or
 // upgrade. The type tells the causes apart; the server log has the detail.
 func operationCauseMessage(code string) string {
+	if msg := cosignverify.PublisherRefusalMessage(code); msg != "" {
+		return msg
+	}
 	switch code {
 	case managerpkg.CauseLibraryUnavailable:
 		return "The library could not be read. Check that it is reachable and refresh it, then try again with a new operation ID. Nothing was installed"
@@ -293,6 +306,11 @@ func resultError(c echo.Context, e error) error {
 		var timeout *gateway.OwnerTimeout
 		if errors.As(e, &timeout) {
 			return ownerNotAnswering(c, e)
+		}
+		if gateway.Unclassified(e) {
+			// No list knows this cause, such as an I/O or archive error of a
+			// staged package, and the answer names none.
+			logAnswer(c, "Addon request failed", http.StatusServiceUnavailable, "", e)
 		}
 		return failure(c, 503, "Addon owner unavailable")
 	}

@@ -42,6 +42,7 @@ var _ = Describe("Auth Middleware", func() {
 		{http.MethodGet, "/swagger"},
 		{http.MethodGet, "/swagger/index.html"},
 		{http.MethodGet, "/.well-known/localai.json"},
+		{http.MethodGet, "/.well-known/localai-mcp-client.json"},
 		{http.MethodGet, "/healthz"},
 		{http.MethodGet, "/readyz"},
 		{http.MethodGet, "/api/auth/status"},
@@ -639,6 +640,12 @@ var _ = Describe("Auth Middleware", func() {
 
 			rec = doRequest(app, http.MethodGet, "/api/backend-logs", withSessionCookie(sessionID))
 			Expect(rec.Code).To(Equal(http.StatusOK))
+
+			rec = doRequest(app, http.MethodGet, "/api/load-outcomes", withSessionCookie(sessionID))
+			Expect(rec.Code).To(Equal(http.StatusOK))
+
+			rec = doRequest(app, http.MethodPost, "/api/load-outcomes/dismiss", withSessionCookie(sessionID))
+			Expect(rec.Code).To(Equal(http.StatusOK))
 		})
 
 		It("blocks non-admin from trace endpoints", func() {
@@ -650,6 +657,12 @@ var _ = Describe("Auth Middleware", func() {
 			Expect(rec.Code).To(Equal(http.StatusForbidden))
 
 			rec = doRequest(app, http.MethodGet, "/api/backend-logs", withSessionCookie(sessionID))
+			Expect(rec.Code).To(Equal(http.StatusForbidden))
+
+			rec = doRequest(app, http.MethodGet, "/api/load-outcomes", withSessionCookie(sessionID))
+			Expect(rec.Code).To(Equal(http.StatusForbidden))
+
+			rec = doRequest(app, http.MethodPost, "/api/load-outcomes/dismiss", withSessionCookie(sessionID))
 			Expect(rec.Code).To(Equal(http.StatusForbidden))
 		})
 

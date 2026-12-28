@@ -619,6 +619,7 @@ func initDistributed(cfg *config.ApplicationConfig, authDB *gorm.DB, configLoade
 		Unloader:         remoteUnloader,
 		ModelCleanup:     modelCleanup,
 		FileStager:       fileStager,
+		InputRoots:       stagedInputRoots(cfg),
 		ClientFactory:    clientFactory,
 		GalleriesJSON:    routerGalleriesJSON,
 		AuthToken:        routerAuthToken,
@@ -681,6 +682,17 @@ func initDistributed(cfg *config.ApplicationConfig, authDB *gorm.DB, configLoade
 	router.StagingTracker().SetPublisher(broadcaster)
 	if _, err := router.StagingTracker().SubscribeBroadcasts(broadcaster); err != nil {
 		xlog.Warn("Failed to subscribe to staging progress broadcasts", "error", err)
+	}
+
+	// A heartbeat reaches one frontend and a request is measured by the one that
+	// serves it, so the replicas share what they observe about the workers.
+	// Without it each shows only its own, which is no reason not to start.
+	if err := registry.StartTelemetrySync(cfg.Context, broadcaster); err != nil {
+		xlog.Warn("Failed to share worker telemetry between frontends", "error", err)
+	}
+
+	if err := registry.StartLiveSync(cfg.Context, broadcaster, cfg.Distributed.InstanceID, clusterReg); err != nil {
+		xlog.Warn("Failed to share live worker throughput between frontends", "error", err)
 	}
 
 	// Create ReplicaReconciler for auto-scaling model replicas. Adapter +

@@ -40,13 +40,14 @@ const (
 // PackageFacts is the trusted identity and format of the package that wrote
 // the data. A restore and an upgrade compare against it.
 type PackageFacts struct {
-	Digest       string `json:"digest"`
-	SourceID     string `json:"sourceId"`
-	Channel      string `json:"channel,omitempty"`
-	Verification string `json:"verification"`
-	Version      string `json:"version"`
-	Generation   uint64 `json:"generation"`
-	DataFormat   uint64 `json:"dataFormat"`
+	PublisherPrincipal string `json:"publisherPrincipal,omitempty"`
+	Digest             string `json:"digest"`
+	SourceID           string `json:"sourceId"`
+	Channel            string `json:"channel,omitempty"`
+	Verification       string `json:"verification"`
+	Version            string `json:"version"`
+	Generation         uint64 `json:"generation"`
+	DataFormat         uint64 `json:"dataFormat"`
 }
 
 // Manifest describes one backup. Its sha256 is the digest of the receipt.
@@ -96,8 +97,9 @@ type Recovery struct {
 }
 
 type lockSet struct {
-	mu   sync.Mutex
-	busy map[string]bool
+	portable sync.Mutex
+	mu       sync.Mutex
+	busy     map[string]bool
 }
 
 // New returns a Recovery. Config.Root must be an absolute path.
@@ -139,7 +141,28 @@ func (r *Recovery) SetPolicy(p PolicyPort) { r.cfg.Policy = p }
 // SetAccount sets the account directory.
 func (r *Recovery) SetAccount(f func(context.Context, string) error) { r.cfg.Account = f }
 
+// Busy reports whether recovery reserved this add-on. The lifecycle
+// owner checks it while holding the same state lock that protects Info.
+func (r *Recovery) Busy(addonID string) bool {
+	r.locks.mu.Lock()
+	defer r.locks.mu.Unlock()
+	return r.locks.busy[addonID] || r.portablePending(addonID)
+}
+
 func (r *Recovery) lock(addonID string) (func(), error) {
+	release, err := r.reserve(addonID)
+	if err != nil {
+		return nil, err
+	}
+	if r.portablePending(addonID) {
+		release()
+		return nil, ErrNeedsRecovery
+	}
+	return release, nil
+}
+
+// Only settlement may reserve an add-on with an interrupted portable restore.
+func (r *Recovery) reserve(addonID string) (func(), error) {
 	r.locks.mu.Lock()
 	defer r.locks.mu.Unlock()
 	if r.locks.busy[addonID] {
@@ -257,7 +280,7 @@ func replaceJSON(path string, v any) error {
 
 func factsOf(info Info) PackageFacts {
 	return PackageFacts{
-		Digest: info.Receipt.Digest, SourceID: info.Receipt.SourceID, Channel: info.Receipt.Channel,
+		PublisherPrincipal: info.Receipt.PublisherPrincipal(), Digest: info.Receipt.Digest, SourceID: info.Receipt.SourceID, Channel: info.Receipt.Channel,
 		Verification: info.Receipt.Verification, Version: info.Receipt.Manifest.Version,
 		Generation: info.Generation, DataFormat: info.Receipt.Manifest.DataFormat.Max,
 	}

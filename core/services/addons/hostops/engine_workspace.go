@@ -9,7 +9,6 @@ import (
 	"io"
 	"os"
 	"path"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -20,13 +19,22 @@ import (
 
 const (
 	featureChats = "chats"
+	// featureAddons is the value of auth.FeatureAddons.
+	featureAddons = "addons"
 	// actOpTimeout bounds the host operations that move a whole sandbox layer.
 	actOpTimeout = 10 * time.Minute
+	// materializeTimeout is only the backstop of workspace.materialize: how
+	// long to wait for the tree is the add-on's choice, which ends the request
+	// by its own deadline. A shorter value here would cut a limit that an
+	// administrator of the add-on set.
+	materializeTimeout = contract.ActTimeout
 	// upperName is the archive an add-on leaves in its data directory.
 	upperName    = "upper.tar"
 	maxMounts    = 16
 	maxOwnRevs   = 4096
-	maxChangeSet = 200
+	maxChangeSet = 1000
+	// maxPaths bounds the paths of one partial materialize.
+	maxPaths = 2000
 	// maxCopyBytes bounds one file moved by export or import.
 	maxCopyBytes = 256 << 20
 )
@@ -117,15 +125,23 @@ func (h *WorkspaceHost) access(ctx context.Context, c Call) (session.Access, err
 }
 
 // target maps a path the add-on names to a workspace path of the access, and
-// says whether the access may write there. The add-on's "/" is the primary
-// folder of the access: the user's home, or the agent's folder of a scoped
-// chat. A scoped chat's add-on may also name the other places of the chat's
-// layout, such as /workspace/chat/x for the chat folder. A parent reference,
-// NUL or a control character is refused; an encoded or look-alike separator is
-// part of a name.
+// says whether the access may write there.
+//
+// A chat's call takes the path forms of the chat's file tools
+// (session.Place.Resolve), because the model that names the path was told
+// those: "/workspace/home/x", "/x" and "x" are x in the primary folder (the
+// user's home, or the agent's folder), and "/workspace/<name>/x" is x in
+// another place of the chat. A real folder "workspace" of the primary folder
+// is therefore /workspace/home/workspace.
+//
+// A call that no chat made comes from a page, which names files as the Files
+// page lists them, so every path is a path of the home as it is written.
+//
+// In both, a parent reference, NUL or a control character is refused; an
+// encoded or look-alike separator is part of a name.
 func target(x session.Access, p string) (abs string, write bool, err error) {
 	pl := x.Place()
-	if x.Scoped() {
+	if guestPaths(x) {
 		t, err := pl.Resolve(p)
 		if err != nil {
 			return "", false, err
@@ -146,11 +162,14 @@ func target(x session.Access, p string) (abs string, write bool, err error) {
 	return primary + strings.TrimSuffix(workspace.JoinPath(segs), "/"), pl.PrimaryWritable(), nil
 }
 
-// addonPath turns a workspace path back into the add-on's terms: a path of the
-// primary folder ("/" is the folder), or the guest path of another place of
-// the chat (/workspace/chat/x). It never names the user's home or another
-// folder by its workspace path.
-func addonPath(x session.Access, abs string) string {
+// guestPaths reports whether the paths of the access are those of a chat.
+func guestPaths(x session.Access) bool { return x.Scoped() || x.Actor().ChatID != "" }
+
+// mountPath turns a workspace path back into the terms of the add-on's mounts:
+// a path of the primary folder ("/" is the folder), or the guest path of
+// another place of the chat (/workspace/chat/x). It never names the user's
+// home or another folder by its workspace path.
+func mountPath(x session.Access, abs string) string {
 	if r := x.Place().Rel(abs); r != "" {
 		return r
 	}
@@ -158,6 +177,17 @@ func addonPath(x session.Access, abs string) string {
 		return g
 	}
 	return ""
+}
+
+// addonPath is the path of abs that target takes back. It is mountPath, but
+// for a real folder "workspace" of the primary folder in a chat: target reads
+// /workspace/... as a place of the chat, so that folder is spelled in full.
+func addonPath(x session.Access, abs string) string {
+	r := mountPath(x, abs)
+	if guestPaths(x) && x.Place().Rel(abs) != "" && (r == session.GuestRoot || strings.HasPrefix(r, session.GuestRoot+"/")) {
+		return session.GuestRoot + "/" + session.GuestHome + r
+	}
+	return r
 }
 
 type mountArg struct {
@@ -222,64 +252,6 @@ func workspaceErr(err error) error {
 	return err
 }
 
-// dataRoot opens the data directory of an add-on. Every file operation of the
-// add-on goes through the result: an os.Root never follows a link out of its
-// folder, even when the add-on, which owns the folder, swaps a folder for a
-// link while the operation runs.
-func (h *WorkspaceHost) dataRoot(addonID string) (*os.Root, error) {
-	dir := h.DataDir(addonID)
-	if dir == "" {
-		return nil, fmt.Errorf("%w: no data directory", ErrBadRequest)
-	}
-	r, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, fmt.Errorf("%w: no data directory", ErrBadRequest)
-	}
-	return r, nil
-}
-
-// dataDir opens the folder rel inside the data directory of the add-on. It
-// refuses an absolute path, a path that names a parent, and any symbolic link
-// on the way. The folders are created when create is set. The caller closes
-// the result. The result stays bound to the folder it opened, so a later swap
-// of one of the folders above it cannot redirect what the caller does.
-func (h *WorkspaceHost) dataDir(addonID, rel string, create bool) (*os.Root, error) {
-	bad := fmt.Errorf("%w: dir must be a relative folder inside the add-on data directory", ErrBadRequest)
-	if rel == "" || strings.ContainsRune(rel, 0) || filepath.IsAbs(rel) || strings.Contains(rel, "\\") {
-		return nil, bad
-	}
-	root, err := h.dataRoot(addonID)
-	if err != nil {
-		return nil, bad
-	}
-	defer func() { _ = root.Close() }()
-	cur := ""
-	for seg := range strings.SplitSeq(rel, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			return nil, bad
-		}
-		cur = path.Join(cur, seg)
-		fi, err := root.Lstat(cur)
-		switch {
-		case err == nil:
-			if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-				return nil, bad
-			}
-		case errors.Is(err, os.ErrNotExist) && create:
-			if err := root.Mkdir(cur, 0o700); err != nil {
-				return nil, err
-			}
-		default:
-			return nil, bad
-		}
-	}
-	dir, err := root.OpenRoot(rel)
-	if err != nil {
-		return nil, bad
-	}
-	return dir, nil
-}
-
 // RegisterWorkspace registers the workspace.* operations: materialize builds
 // the read-only view of some folders in the data directory of the add-on,
 // commit takes the upper layer the add-on left there as one change set, and
@@ -291,9 +263,10 @@ func RegisterWorkspace(b *Broker, h *WorkspaceHost) error {
 		return nil
 	}
 	specs := []Spec{
-		{Op: "workspace.materialize", Scope: "read", Feature: featureChats, Timeout: actOpTimeout, Handler: h.materialize},
+		{Op: "workspace.materialize", Scope: "read", Feature: featureChats, Timeout: materializeTimeout, Handler: h.materialize},
 		{Op: "workspace.commit", Scope: "act", Feature: featureChats, Idempotent: true, Timeout: actOpTimeout, Handler: h.commit},
 		{Op: "workspace.export", Scope: "read", Feature: featureChats, Timeout: actOpTimeout, Handler: h.export},
+		{Op: contract.WorkspaceExportChatOp, Scope: "read", Feature: featureChats, Timeout: actOpTimeout, Handler: h.exportChat},
 		// The apply of a chat's write tool that declares chatFiles may import
 		// too, into that chat's folder only (see importFile).
 		{Op: "workspace.import", Scope: "act", Feature: featureChats, Timeout: actOpTimeout, ChatFiles: true, Handler: h.importFile},
@@ -316,9 +289,34 @@ func (h *WorkspaceHost) materialize(ctx context.Context, c Call) (json.RawMessag
 	var a struct {
 		Mounts []mountArg `json:"mounts"`
 		Dir    string     `json:"dir"`
+		// Paths, when set, are the only paths of the view to build, with the
+		// folders above them: the add-on keeps a tree it built before and
+		// asks for what changed.
+		Paths []string `json:"paths"`
+		// Key asks for the key of the content of the view (contract.
+		// ViewKeyFeatureLevel). With no Dir nothing is built; with a Dir the
+		// tree is built and the key is that of what it holds.
+		Key bool `json:"key"`
 	}
 	if err := decodeArgs(c.Arguments, &a); err != nil {
 		return nil, err
+	}
+	if len(a.Paths) > maxPaths || workspace.CheckViewPaths(a.Paths) != nil {
+		return nil, fmt.Errorf("%w: paths must be clean relative paths, at most %d", ErrBadRequest, maxPaths)
+	}
+	if a.Key && a.Paths != nil {
+		return nil, fmt.Errorf("%w: a key names a whole view, not some paths", ErrBadRequest)
+	}
+	if a.Key && a.Dir == "" {
+		x, err := h.access(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		v, err := h.view(ctx, x, a.Mounts)
+		if err != nil {
+			return nil, err
+		}
+		return json.Marshal(map[string]string{"viewKey": workspace.ViewKey(v)})
 	}
 	dir, err := h.dataDir(c.AddonID, a.Dir, true)
 	if err != nil {
@@ -339,11 +337,38 @@ func (h *WorkspaceHost) materialize(ctx context.Context, c Call) (json.RawMessag
 	if !ok {
 		return nil, errors.New("workspace: the store cannot build a tree in an open folder")
 	}
-	rev, err := rs.MaterializeRoot(ctx, v, dir)
+	var rev int64
+	if a.Paths != nil {
+		ps, ok := h.Store.(workspace.RootPathStore)
+		if !ok {
+			return nil, errors.New("workspace: the store cannot build some paths of a tree")
+		}
+		rev, err = ps.MaterializeRootPaths(ctx, v, dir, a.Paths)
+	} else {
+		rev, err = rs.MaterializeRoot(ctx, v, dir)
+	}
 	if err != nil {
 		return nil, workspaceErr(err)
 	}
-	return json.Marshal(map[string]int64{"revision": rev})
+	if !a.Key {
+		return json.Marshal(map[string]int64{"revision": rev})
+	}
+	// The store asks a gate again while it builds. A key is given only for a
+	// view that did not change meanwhile, so that no tree is filed under the
+	// key of a narrower one.
+	x, err = h.access(ctx, c)
+	if err != nil {
+		return nil, err
+	}
+	after, err := h.view(ctx, x, a.Mounts)
+	if err != nil {
+		return nil, err
+	}
+	key := workspace.ViewKey(v)
+	if workspace.ViewKey(after) != key {
+		return nil, fmt.Errorf("%w: the view changed while it was read", ErrBadRequest)
+	}
+	return json.Marshal(map[string]any{"revision": rev, "viewKey": key})
 }
 
 func (h *WorkspaceHost) commit(ctx context.Context, c Call) (json.RawMessage, error) {
@@ -399,10 +424,10 @@ func (h *WorkspaceHost) commit(ctx context.Context, c Call) (json.RawMessage, er
 		Revision  int64      `json:"revision"`
 		Conflicts []conflict `json:"conflicts"`
 	}{Revision: cs.Rev, Conflicts: []conflict{}}
-	// The paths go back in the add-on's terms, as its mounts are, so it can
-	// name them to the model. A path outside every mount is already a path of
-	// the view.
-	rel := func(p string) string { return addonPath(x, p) }
+	// The paths go back in the terms of the add-on's mounts, so it can join
+	// them to its own view and name them to the model. A path outside every
+	// mount is already a path of the view.
+	rel := func(p string) string { return mountPath(x, p) }
 	for _, k := range conflicts {
 		x := conflict{Path: k.Path, Reason: k.Reason}
 		if k.Reason != workspace.ReasonOutsideView {
@@ -420,6 +445,10 @@ func (h *WorkspaceHost) changes(ctx context.Context, c Call) (json.RawMessage, e
 	var a struct {
 		Since int64 `json:"since"`
 		Limit int   `json:"limit"`
+		// Mounts, when set, scope the answer to a view: only the change sets
+		// that touch it are listed, each with the paths it touched in the
+		// terms of the view (see workspace.DeltaStore).
+		Mounts []mountArg `json:"mounts"`
 	}
 	if err := decodeArgs(c.Arguments, &a); err != nil {
 		return nil, err
@@ -430,6 +459,11 @@ func (h *WorkspaceHost) changes(ctx context.Context, c Call) (json.RawMessage, e
 	x, err := h.access(ctx, c)
 	if err != nil {
 		return nil, err
+	}
+	if len(a.Mounts) > 0 {
+		if ds, ok := h.Store.(workspace.DeltaStore); ok {
+			return h.changesOfView(ctx, ds, x, a.Mounts, a.Since, a.Limit)
+		}
 	}
 	// The store lists only the change sets the access's actor may read: for
 	// a scoped chat, none outside its folders.
@@ -448,30 +482,25 @@ func (h *WorkspaceHost) changes(ctx context.Context, c Call) (json.RawMessage, e
 	return json.Marshal(map[string]any{"changes": rows})
 }
 
-// dataFile opens the folder that holds the file rel inside the data directory
-// of the add-on, and returns it with the name of the file. The folders above
-// the file are created when create is set; the file itself must not be a
-// link. The caller closes the folder.
-func (h *WorkspaceHost) dataFile(addonID, rel string, create bool) (*os.Root, string, error) {
-	dir, name := filepath.Split(rel)
-	if name == "" || name == "." || name == ".." || strings.ContainsAny(name, "\\\x00") {
-		return nil, "", fmt.Errorf("%w: the file must be a relative file inside the add-on data directory", ErrBadRequest)
-	}
-	var base *os.Root
-	var err error
-	if dir != "" {
-		base, err = h.dataDir(addonID, strings.TrimSuffix(dir, "/"), create)
-	} else {
-		base, err = h.dataRoot(addonID)
-	}
+// changesOfView answers workspace.changes for the view the mounts name.
+func (h *WorkspaceHost) changesOfView(ctx context.Context, ds workspace.DeltaStore, x session.Access, mounts []mountArg, since int64, limit int) (json.RawMessage, error) {
+	v, err := h.view(ctx, x, mounts)
 	if err != nil {
-		return nil, "", err
+		return nil, err
 	}
-	if fi, err := base.Lstat(name); err == nil && !fi.Mode().IsRegular() {
-		_ = base.Close()
-		return nil, "", fmt.Errorf("%w: the file must be a regular file", ErrBadRequest)
+	d, err := ds.ViewDelta(ctx, v, since, limit)
+	if err != nil {
+		return nil, workspaceErr(err)
 	}
-	return base, name, nil
+	type row struct {
+		Revision int64    `json:"revision"`
+		Paths    []string `json:"paths"`
+	}
+	rows := make([]row, 0, len(d.Sets))
+	for _, s := range d.Sets {
+		rows = append(rows, row{Revision: s.Rev, Paths: s.Paths})
+	}
+	return json.Marshal(map[string]any{"changes": rows, "truncated": d.Truncated, "scanned": d.Scanned, "scoped": true})
 }
 
 // export copies one file the access reaches to the data directory of the
@@ -628,6 +657,9 @@ func (h *WorkspaceHost) chatTarget(ctx context.Context, x session.Access, name s
 	if act.ChatID == "" || h.ChatFolder == nil {
 		return "", errNoChat
 	}
+	// target trims a path as the file tools do; a name with outer spaces must
+	// not read as a path that leaves the chat folder.
+	name = strings.TrimSpace(name)
 	bad := fmt.Errorf("%w: with chatFolder, path is a file name", ErrBadRequest)
 	if name == "" || strings.ContainsAny(name, "/\\") || session.CheckGuestPath(name) != nil {
 		return "", bad

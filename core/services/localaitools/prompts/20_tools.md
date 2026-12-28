@@ -21,6 +21,7 @@ The MCP `tools/list` endpoint also exposes the full input schema for each of the
 - `preview_engine_command` — Write the engine command line for a model config.
 - `system_info` — LocalAI version, paths, distributed flag, loaded models, installed backends.
 - `list_nodes` — List federated worker nodes (only useful in distributed mode).
+- `get_worker_history` — Past tokens, speed and GPU energy per day.
 - `list_scheduling` — List distributed per-model scheduling configs.
 - `get_scheduling` — Read the distributed scheduling config for one model.
 - `list_shared_folders` — List the shared folders with their id, page count and members (a user or `@everyone`, mode `read` or `write`).
@@ -30,6 +31,8 @@ The MCP `tools/list` endpoint also exposes the full input schema for each of the
 - `get_chat_egress` — Read the network settings of the chats' isolated commands (ceiling, default, ports, registries, always-allowed hosts) and the requests of the last 24 hours.
 - `list_egress_events` — Read the audit of the isolated commands' network requests, newest first, with filters.
 - `get_branding` — Read the resolved instance name, tagline, and branding asset URLs.
+- `storage_status` — Read the storage reclaim state of models, outputs and staging, or (`action` `plan`) a dry run of what it would delete.
+- `node_storage_status` — Distributed mode: read the storage reclaim of one worker node, or (`action` `plan`) a dry run on it.
 - `get_prompt_cache` — Read the size, free disk, effective cap and state of the disk prompt cache of each node.
 - `get_usage_stats` — Read token/request usage aggregates when usage tracking is enabled.
 - `get_pii_events` — Inspect recent PII-filter events without returning redacted request bodies.
@@ -54,6 +57,7 @@ The MCP `tools/list` endpoint also exposes the full input schema for each of the
 
 - `set_user_addons` — Replace which add-ons one user may use: all of them, or only a list (empty means none).
 - `install_model` — Install a model from a gallery. Returns a job id; poll with `get_job_status`.
+- `install_model_file` — Download one weight file (a LoRA `.safetensors`, for example) from an https URL into a relative path under the models directory. Waits for the download; refuses absolute paths, `..`, config files and an existing target unless `overwrite` is true.
 - `import_model_uri` — Install a model from an arbitrary URI (HuggingFace, OCI, http(s), file://). May return `ambiguous_backend` when several backends apply; call again with `backend_preference` to disambiguate.
 - `delete_model` — Delete an installed model.
 - `install_backend` — Install a backend. Fails with "backend installation is disabled" on servers that manage backends outside LocalAI; report that rather than retrying.
@@ -61,7 +65,7 @@ The MCP `tools/list` endpoint also exposes the full input schema for each of the
 - `upgrade_backend` — Upgrade an installed backend by name. Same refusal as `install_backend` on such servers.
 - `upgrade_model` — One `action` on a gallery model: `upgrade`, `config_only`, `retry`, `remove_old`, `hold`, `unhold`, `adopt`. An upgrade is a job: poll `get_job_status`.
 - `upgrade_run_start` — Update several backends and gallery models in one server-owned run (backends first, then models one at a time). Items are `{kind, name, expected_to}` with kind `gallery`, `library` or `model`. Never add-ons.
-- `upgrade_run_status` — One run by `id`, or the running and recent runs: phase, progress and error of each item.
+- `upgrade_run_status` — One run by `id`, or the running and recent runs: phase, progress and error of each item. Treat resolved failures as history.
 - `upgrade_run_cancel` — Cancel a run, or one item of it (`key`).
 - `edit_model_config` — Patch (deep-merge) JSON into an installed model's config.
 - `reload_models` — Reload all model configs from disk.
@@ -74,6 +78,9 @@ The MCP `tools/list` endpoint also exposes the full input schema for each of the
 - `set_alias` — Create, update, or remove a model alias.
 - `seed_router_corpus` — Add validated labelled exemplars to a KNN router corpus.
 - `clear_router_corpus` — Permanently clear a KNN router corpus and its live index entries.
+- `reclaim_storage` — Delete the least recently used items of one storage category until its limits are met.
+- `set_node_storage_limits` — Distributed mode: override or reset the storage reclaim settings of one worker node.
+- `reclaim_node_storage` — Distributed mode: delete the least recently used staged models or output files of one worker node.
 - `clear_prompt_cache` — Delete the disk prompt cache of one model or of every model.
 - `create_shared_folder` — Create the shared folder `/shared/<name>` with no members.
 - `rename_shared_folder` — Rename a shared folder by id; its members and pages stay.

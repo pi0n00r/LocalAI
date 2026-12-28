@@ -3,6 +3,7 @@ import HttpBackend from 'i18next-http-backend'
 import LanguageDetector from 'i18next-browser-languagedetector'
 import { initReactI18next } from 'react-i18next'
 import { apiUrl } from '../utils/basePath'
+import { setRequestLanguage } from '../utils/requestLanguage'
 
 export const SUPPORTED_LANGUAGES = [
   { code: 'en', name: 'English', flag: 'EN' },
@@ -48,6 +49,7 @@ export const NAMESPACES = [
   'addons',
   'upgrade',
   'updates',
+  'changes',
   'viewas',
 ]
 
@@ -70,6 +72,12 @@ i18n
     },
     detection: {
       order: ['querystring', 'localStorage', 'navigator', 'htmlTag'],
+      // i18next checks every exact match before trying base languages.
+      // Otherwise the page's lang="en" takes precedence over e.g. it-IT.
+      convertDetectedLanguage(code) {
+        const base = code.split('-')[0].toLowerCase()
+        return SUPPORTED_LANGUAGES.some((l) => l.code === base) ? base : code
+      },
       lookupQuerystring: 'lng',
       lookupLocalStorage: 'localai-language',
       caches: [],
@@ -81,6 +89,8 @@ i18n
 
 i18n.on('languageChanged', (lng) => {
   document.documentElement.setAttribute('lang', lng)
+  // The server writes the notes an add-on tool gets in this language.
+  setRequestLanguage(lng)
 })
 
 export function setAppName(name) {

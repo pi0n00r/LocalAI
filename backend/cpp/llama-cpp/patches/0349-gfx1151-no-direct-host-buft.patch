@@ -1,0 +1,24 @@
+Upstream-Author: lichang <liangliang.chang@amd.com>
+Upstream-Commit: https://github.com/pi0n00r/llama.cpp/commit/47210b31834a5af36d5a576d48e6f6f0291b5f08
+Adapted-by: pi0n00r (LocalAI pinned backend)
+
+Disable direct host-buffer use on integrated gfx1151 while retaining it on
+other integrated devices.
+
+diff --git a/ggml/src/ggml-cuda/ggml-cuda.cu b/ggml/src/ggml-cuda/ggml-cuda.cu
+--- a/ggml/src/ggml-cuda/ggml-cuda.cu
++++ b/ggml/src/ggml-cuda/ggml-cuda.cu
+@@ -4113,5 +4113,11 @@
++static bool ggml_cuda_is_gfx1151(const int device) {
++    return ggml_cuda_info().devices[device].cc == GGML_CUDA_CC_RDNA3_5 + 1;
++}
++
+ static bool ggml_backend_cuda_device_supports_buft(ggml_backend_dev_t dev, ggml_backend_buffer_type_t buft) {
+     ggml_backend_cuda_device_context * dev_ctx = (ggml_backend_cuda_device_context *) dev->context;
+-    const bool integrated = ggml_cuda_info().devices[dev_ctx->device].integrated;
+-    return (ggml_backend_buft_is_cuda(buft) && buft->device == dev) || (integrated && ggml_backend_buft_is_cuda_host(buft));
++    const bool integrated         = ggml_cuda_info().devices[dev_ctx->device].integrated;
++    const bool direct_host_access = integrated && !ggml_cuda_is_gfx1151(dev_ctx->device);
++    return (ggml_backend_buft_is_cuda(buft) && buft->device == dev) ||
++           (direct_host_access && ggml_backend_buft_is_cuda_host(buft));
+ }

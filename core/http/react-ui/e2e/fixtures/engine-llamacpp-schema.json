@@ -244,8 +244,8 @@
         "auto",
         "on"
       ],
-      "default": "off",
-      "doc": "Sample tokens on the GPU. off: on the CPU. auto: on the GPU when the model runs on a GPU with several parallel requests and the request does not need grammar or logprobs. on: always on the GPU, turned off for a request with a grammar, a reasoning budget or logprobs.",
+      "default": "GPU for a greedy request that runs alone",
+      "doc": "Sample tokens on the GPU. Without the entry: on the GPU for a greedy request that runs alone, on the CPU otherwise. off: always on the CPU. auto: on the GPU when the model runs on a GPU with several parallel requests and the request does not need grammar or logprobs. on: always on the GPU, turned off for a request with a grammar, a reasoning budget or logprobs.",
       "group": "speed",
       "localai_only": true
     },
@@ -560,8 +560,8 @@
       ],
       "type": "int",
       "min": -1,
-      "default": "8192",
-      "doc": "System memory in MiB for the prompt cache that keeps the KV cache of earlier prompts. 0 turns it off, -1 sets no limit.",
+      "default": "automatic, at most 8192",
+      "doc": "System memory in MiB for the prompt cache that keeps the KV cache of earlier prompts. 0 turns it off, -1 sets no limit. Unset, the backend sizes it from the free memory after the model is loaded, at most 8192.",
       "group": "memory"
     },
     {
@@ -642,7 +642,7 @@
       "type": "int",
       "min": 0,
       "default": "the server setting (0)",
-      "doc": "Free disk, in MiB, under which the disk prompt cache stops writing and shrinks. 0: the larger of 15% of the disk and 10 GiB.",
+      "doc": "Free disk, in MiB, under which the disk prompt cache stops writing and shrinks. 0: 15% of the disk, between 10 GiB and 50 GiB.",
       "group": "memory",
       "localai_only": true
     },
@@ -654,7 +654,7 @@
       "type": "int",
       "min": 0,
       "default": "the server setting (0)",
-      "doc": "Free disk, in MiB, under which the disk prompt cache turns off until the free space is back above the low mark. 0: 5% of the disk.",
+      "doc": "Free disk, in MiB, under which the disk prompt cache turns off until the free space is back above the low mark. 0: 5% of the disk, at most 10 GiB.",
       "group": "memory",
       "localai_only": true
     },
@@ -685,7 +685,19 @@
       "type": "int",
       "min": 1,
       "default": "16",
-      "doc": "With GPU sampling on Auto: the fewest parallel requests that turn GPU sampling on.",
+      "doc": "With GPU sampling on Auto: the fewest parallel requests that turn GPU sampling on for any request.",
+      "group": "engine_advanced",
+      "localai_only": true
+    },
+    {
+      "key": "backend_sampling_greedy_max_slots",
+      "target": "option",
+      "path": "options",
+      "option": "backend_sampling_greedy_max_slots",
+      "type": "int",
+      "min": 0,
+      "default": "8",
+      "doc": "With GPU sampling on Default or Auto: the most parallel requests while a greedy request is sampled on the GPU. 0 turns this rule off.",
       "group": "engine_advanced",
       "localai_only": true
     },
@@ -822,7 +834,7 @@
       "min": 0,
       "max": 1,
       "default": "0",
-      "doc": "With the MoE expert cache: share of cache misses the CPU computes instead of copying the experts to the GPU.",
+      "doc": "With the MoE expert cache: once the cache is full, the share of cache misses the CPU computes instead of copying the experts to the GPU. It can help when the CPU reads the experts in system memory faster than the GPU gets them, for example with fast RAM, PCIe 4, or experts that are not pinned. Not verified together with the host tier (moe_cache_host_mib).",
       "group": "engine_advanced"
     },
     {
@@ -833,10 +845,29 @@
       "cli": [
         "--moe-cache-host-mib"
       ],
-      "type": "int",
+      "type": "string",
+      "named": [
+        {
+          "value": "0",
+          "word": "off"
+        }
+      ],
       "min": 0,
-      "default": "0",
-      "doc": "With the MoE expert cache: MiB of pinned RAM the experts are read into from the model file, which then is not loaded. Disk streaming sets it by itself.",
+      "default": "auto",
+      "doc": "With the MoE expert cache: MiB of pinned RAM the experts are read into from the model file, which then is not loaded. Left unset, disk streaming sizes it by itself. The backend ignores a number here when there is no GPU expert cache and the memory fit is off.",
+      "group": "engine_advanced"
+    },
+    {
+      "key": "no_host",
+      "target": "option",
+      "path": "options",
+      "option": "no_host",
+      "cli": [
+        "--no-host"
+      ],
+      "type": "bool",
+      "default": "off",
+      "doc": "Keep the weights in pageable memory instead of the pinned host buffer of the GPU. Disk streaming sets it by itself when it reads the experts from the SSD, whatever is set here.",
       "group": "engine_advanced"
     },
     {
@@ -914,8 +945,8 @@
         "--rpc"
       ],
       "type": "string",
-      "default": "none",
-      "doc": "Comma-separated llama.cpp RPC workers to spread the model over.",
+      "default": "the workers in LLAMACPP_GRPC_SERVERS, if set",
+      "doc": "Comma-separated llama.cpp RPC workers (host:port) to spread the model over, or none for no worker at all. Unset, the model uses the workers in LLAMACPP_GRPC_SERVERS, which a split server sets.",
       "group": "engine_advanced"
     },
     {
@@ -1205,7 +1236,7 @@
         "--spec-type"
       ],
       "type": "string",
-      "default": "none, or draft-simple with a draft model",
+      "default": "unset: draft-simple with a draft model, else text drafting; none turns drafting off",
       "doc": "Kind of speculative decoding, or several comma-separated: draft-simple, draft-mtp, draft-eagle3, ngram-simple, ngram-mod and others.",
       "group": "speculative"
     },
@@ -1216,8 +1247,8 @@
       "option": "spec_max_streams",
       "type": "int",
       "min": 0,
-      "default": "on Automatic 1 for MTP and 0 for other drafters, else 4",
-      "doc": "Drafting pauses while more than this many requests generate, and resumes when the count drops by a quarter. 0 never pauses. With spec_mode auto (the default) LocalAI drafts with MTP for one request at a time and leaves other drafters unpaused; set a higher number to let more requests draft, or spec_mode off to stop drafting.",
+      "default": "on Automatic 0, else 4",
+      "doc": "Drafting pauses while more than this many requests generate, and resumes when the count drops by a quarter. 0 never pauses. With spec_mode auto (the default) LocalAI pauses no drafter (MTP and the DFlash family draft a short fixed length while it pays; MTP keeps one request when the model sets spec_p_min above 0), except the text drafter it adds on its own to a mixture-of-experts model, which drafts for one request at a time; set a number to pause drafting above it, or spec_mode off to stop drafting.",
       "group": "speculative",
       "localai_only": true
     },
@@ -1885,7 +1916,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_MMQ_STREAM_K_ORDER",
-      "hardware": "NVIDIA CUDA"
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Tiles are summed in another order, so the last digits differ; in one Qwen4 test on an RTX 5090 only 2 of 18 greedy replies matched."
     },
     {
       "key": "localai_fa_ncols2",
@@ -1898,7 +1931,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_FA_NCOLS2",
-      "hardware": "NVIDIA CUDA"
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "A different tile width; in one test on an RTX 5090 a 63-token prompt gave the same reply, and longer prompts matched for the first 20 and 61 tokens."
     },
     {
       "key": "localai_pdl_stage",
@@ -1924,7 +1959,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_MMQ_FEW_START",
-      "hardware": "NVIDIA GB10 and Thor"
+      "hardware": "NVIDIA GB10 and Thor",
+      "changes_output": true,
+      "quality": "Mean KL 0.012 against the old path and the same top token at about 96% of positions, the size of a batch-shape change (Qwen4-35B-A3B)."
     },
     {
       "key": "localai_moe_group_small",
@@ -1937,7 +1974,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_MOE_GROUP_SMALL",
-      "hardware": "NVIDIA CUDA"
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "No comparison of its output with the upstream kernel is recorded."
     },
     {
       "key": "localai_drop_page_cache",
@@ -1985,7 +2024,7 @@
       "option": "localai_split_gate",
       "type": "bool",
       "default": "auto",
-      "doc": "Decode of models with short rows (small models): the mat-vec kernel reads the gate weights in a loop of their own. Backport of an open llama.cpp pull request, with identical results. Auto runs it only on Jetson Thor, where Qwen2.5 1.5B and 3B decoded 3% to 4% faster. On runs it on every GPU that has this kernel: on GB10 it changed nothing, and its author reports 11% to 21% on an RTX 3060, which LocalAI did not measure. Off runs the upstream code.",
+      "doc": "No effect: llama.cpp now always reads the gate weights of short rows in a separate loop, on every GPU that takes the short-row mat-vec kernel. The option stays so that model files that set it keep loading; Automatic, On and Off do the same.",
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_SPLIT_GATE",
@@ -1998,11 +2037,54 @@
       "option": "localai_small_k_inclusive",
       "type": "bool",
       "default": "auto",
-      "doc": "Decode of models whose rows are exactly at the short-row limit (2048 values for Q4_K, for example): they also take the short-row mat-vec kernel. From an earlier revision of an open llama.cpp pull request, with identical results. Auto runs it only on Jetson Thor, where Qwen2.5-3B Q4_K_M decoded 18% faster and OLMoE 7% faster, or 22% and 18% together with the gate weight loop. On runs it on every GPU that has this kernel: on GB10 it was 1% to 3% slower. Off runs the upstream code.",
+      "doc": "Decode of models whose rows are exactly at the short-row limit (2048 values for Q4_K, for example): they also take the short-row mat-vec kernel. From an earlier revision of an open llama.cpp pull request, with identical results. Upstream llama.cpp does this on every GPU. Auto runs it only on Jetson Thor, where Qwen2.5-3B Q4_K_M decoded 18% faster and OLMoE 7% faster, or 22% and 18% together with the gate weight loop; other GPUs use the shorter limit. On runs it on every GPU that has this kernel, as upstream does: on GB10 it was 1% to 3% slower, on an RTX 5090 up to 2.5% faster. Off uses the shorter limit on every GPU.",
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_SMALL_K_INCLUSIVE",
-      "hardware": "NVIDIA CUDA and AMD ROCm (not RDNA)"
+      "hardware": "NVIDIA CUDA and AMD ROCm (not RDNA); Automatic: Jetson Thor only"
+    },
+    {
+      "key": "localai_mmvq_geom",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mmvq_geom",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Launch geometry of the mat-vec kernel for single-token decode matmuls of mixture-of-experts models with Q5_K, Q6_K and Q8_0 weights: a block of 1 or 2 warps on 4 rows instead of 4 warps on one row, for one token of an expert matmul and for 1 to 3 columns of the other matmuls. Auto runs it only on Jetson Thor, where decode of a 35B-A3B model with 3B active parameters was 5% to 8% faster, a window of 2 or 3 tokens 7% to 9% faster in llama-bench, and decode with MTP up to 1% faster. On GB10 it was measured and is not on by default: forced on, plain decode is slower. On runs it on every NVIDIA GPU. Off (0) runs the upstream geometry. The sum of a row is added in another order, so plain decode can differ from the upstream result in the last bits; MTP output was identical.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MMVQ_GEOM",
+      "hardware": "NVIDIA CUDA; Automatic: Jetson Thor only",
+      "changes_output": true,
+      "quality": "The sum of a row is added in another order, so plain decode can differ in the last bits; MTP output was identical."
+    },
+    {
+      "key": "localai_li_small_tile",
+      "target": "option",
+      "path": "options",
+      "option": "localai_li_small_tile",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Decode of several sequences and speculative verify of models with a 4-head block selection indexer (Qwen4): for 2 to 7 tokens the indexer reads the keys once for several tokens instead of once per token. From an open llama.cpp pull request. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer; it was measured on DGX Spark (GB10) and Jetson Thor. On Thor, a 35B-A3B model with 3B active parameters decoding 4 or 6 sequences was 3% to 5% faster at a 32K context and 11% faster with 4 sequences at 100K; one stream with MTP gained up to 2%. On GB10, 6 sequences were 5% faster at 32K and 34% faster at 100K, and 4 sequences 18% faster at 100K. On runs it on every GPU. Off runs the upstream code. Prompt processing does not change.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_LI_SMALL_TILE",
+      "hardware": "NVIDIA CUDA and AMD ROCm; Automatic: NVIDIA with shared memory, 11.0 or newer",
+      "changes_output": true,
+      "quality": "Keys are rounded to half precision for 2 to 7 tokens, so greedy results can differ; seen on GB10 with MTP at 8K and 100K."
+    },
+    {
+      "key": "localai_hc_norm",
+      "target": "option",
+      "path": "options",
+      "option": "localai_hc_norm",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of models with hyper-connection residual streams (Qwen4): the norm in front of each mix does not write its normalised stream. The matmul quantises its input straight from the raw stream and the mix computes the norm again, so each mix moves less memory. The output is bit-identical to the upstream nodes. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer, and on AMD RDNA3.5; it was measured on DGX Spark (GB10), Jetson Thor and AMD Strix Halo. With a 35B-A3B model, GB10 read prompts of 4K, 16K and 100K tokens 4% to 5% faster, Thor prompts of 4K and 16K tokens about 2% faster, and Strix Halo prompts of 16K tokens 5% faster and 8 streams of 512 and 4K tokens 4% to 6% faster (with the residual-update fusion that follows it). On runs it on every NVIDIA GPU and on RDNA3.5. Off runs the upstream code. Decode and prompts below 32 tokens do not change.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_HC_NORM",
+      "hardware": "NVIDIA CUDA and AMD ROCm, RDNA3.5; Automatic: NVIDIA with shared memory, 11.0 or newer, and RDNA3.5"
     },
     {
       "key": "localai_rdna35_q6k_mmq",
@@ -2011,11 +2093,13 @@
       "option": "localai_rdna35_q6k_mmq",
       "type": "bool",
       "default": "on",
-      "doc": "Q6_K weights with 257 to 512 prompt tokens use the quantized matmul kernel instead of a dequantize and a hipBLAS matmul. Prompt processing 8.7% to 10.1% faster for a Q6_K 8B model on Strix Halo.",
+      "doc": "Q6_K weights with 257 to 512 prompt tokens use the quantized matmul kernel instead of a dequantize and a hipBLAS matmul, for the weight shapes where it measured faster (rows of a multiple of 2048 values, 3072 or more rows). Prompt processing 8.7% to 10.1% faster for a Q6_K 8B model on Strix Halo. The output can differ slightly, in the last bits, so a greedy text can diverge after some tens of tokens. Off runs the upstream code.",
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_RDNA35_Q6K_MMQ",
-      "hardware": "AMD ROCm, RDNA3.5"
+      "hardware": "AMD ROCm, RDNA3.5",
+      "changes_output": true,
+      "quality": "The last bits can differ, so a greedy text can diverge after some tens of tokens."
     },
     {
       "key": "localai_rdna35_fa_wmma_nogqa",
@@ -2028,7 +2112,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_RDNA35_FA_WMMA_NOGQA",
-      "hardware": "AMD ROCm, RDNA3.5"
+      "hardware": "AMD ROCm, RDNA3.5",
+      "changes_output": true,
+      "quality": "No comparison of its output with the upstream kernel is recorded."
     },
     {
       "key": "localai_metal_moe_fewrow",
@@ -2041,7 +2127,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_METAL_MOE_FEWROW",
-      "hardware": "Apple Metal"
+      "hardware": "Apple Metal",
+      "changes_output": true,
+      "quality": "No comparison of its output with the upstream kernel is recorded."
     },
     {
       "key": "localai_metal_fa_gqa",
@@ -2054,7 +2142,9 @@
       "group": "localai_patches",
       "localai_only": true,
       "env": "LLAMA_LOCALAI_METAL_FA_GQA",
-      "hardware": "Apple Metal"
+      "hardware": "Apple Metal",
+      "changes_output": true,
+      "quality": "No comparison of its output with the upstream kernel is recorded."
     },
     {
       "key": "localai_moe_stream",
@@ -2081,6 +2171,788 @@
       "localai_only": true,
       "env": "LLAMA_LOCALAI_MOE_PREFETCH",
       "hardware": "Any GPU, for mixture-of-experts models that run partly from disk"
+    },
+    {
+      "key": "localai_moe_cache_preload",
+      "target": "option",
+      "path": "options",
+      "option": "localai_moe_cache_preload",
+      "type": "bool",
+      "default": "on",
+      "doc": "When a model uses a MoE cache, one prompt-size batch at load counts the experts each layer uses and copies the most used ones into the cache on the device, so the first prompts do not read them from the model file. On GB10, with a 47 GB MoE model streamed under a 31 GiB budget, the first short prompt answered in 0.72 s instead of 2.15 s and the first 6K-token prompt in 6.6 s instead of 7.8 s, for 3 s more load time, with the same output; later prompts and decode did not change. Off leaves the cache empty at load.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MOE_CACHE_PRELOAD",
+      "hardware": "Any GPU, for mixture-of-experts models with a MoE cache"
+    },
+    {
+      "key": "localai_prompt_sweep",
+      "target": "option",
+      "path": "options",
+      "option": "localai_prompt_sweep",
+      "type": "bool",
+      "default": "on",
+      "doc": "DeepSeek V4.1 needs its last layers only near the end of each call that reads a prompt. A call now takes 16384 prompt tokens in the same micro-batches, so these layers run once per call and read fewer experts from the disk. On GB10 with a 64 GiB MoE cache, a 123,000-token prompt went from 253 to 350 tokens per second and a 5,000-token prompt ran 1.12x faster, with the same output. A request that arrives while another one reads its prompt waits for the call to end. Off reads one micro-batch per call.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_PROMPT_SWEEP",
+      "hardware": "Any GPU, for DeepSeek V4.1 models with a MoE cache"
+    },
+    {
+      "key": "localai_mmq_fused_iq",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mmq_fused_iq",
+      "type": "bool",
+      "default": "on",
+      "doc": "Prompt processing of mixture-of-experts models with IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS or IQ3_S experts: the gate and up matmuls and the GLU of a layer run as one kernel, which upstream llama.cpp does for Q4_K, Q5_K, Q6_K, Q8_0, IQ4_XS and NVFP4 only. The activations are quantized and the experts sorted once instead of twice, and the GLU kernel is gone. On GB10, Qwen3.8 Flash-Next IQ3_XXS read prompts of 3.9K and 5.8K tokens 2.5% to 2.8% faster at a ubatch of 2048 and 4.0% to 4.8% faster at 4096; decode and prompts of a model streamed from disk did not change. Each value is summed in one block, as in the upstream fused kernel, so the last digits can differ from the unfused path (the same size as changing the ubatch). Off runs the upstream path.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MMQ_FUSED_IQ",
+      "hardware": "NVIDIA CUDA, Turing and newer",
+      "changes_output": true,
+      "quality": "The last digits can differ from the unfused path, the size of a ubatch change; no KL figure is recorded."
+    },
+    {
+      "key": "localai_fa_q4_0_rows",
+      "target": "option",
+      "path": "options",
+      "option": "localai_fa_q4_0_rows",
+      "type": "bool",
+      "default": "on",
+      "doc": "Decode of models that read only some cells of a long context (the sparse attention layers of Qwen4) with a q4_0 K/V cache: only the cells they need are converted to f16 and the sparse MMA kernel runs, where the dense kernel read every cell. Backport of an open llama.cpp pull request. On GB10, Qwen3.8 Flash-Next IQ3_XXS decoded 10% faster at a 32K context and 21% faster at 64K; short contexts did not change. It is a different kernel from the dense one, so a long greedy answer can diverge after a few dozen words. Off runs the upstream path.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_FA_Q4_0_ROWS",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "A different kernel from the dense one, so a long greedy answer can diverge after a few dozen tokens."
+    },
+    {
+      "key": "localai_ngram_auto",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ngram_auto",
+      "type": "bool",
+      "default": "on",
+      "doc": "With no draft model and no MTP, the server drafts from the text itself: it copies what followed the last time the current words appeared, and the model checks every drafted token, so the output is the same. It times what drafting costs and stops it where it does not pay, so models that run partly from disk lose nothing. On GB10 with Qwen3-8B at 1 stream, answers that repeat their input (code edits, quotes) ran 2.7x to 5.4x faster; other text ran within 1% of the speed without it. A mixture-of-experts model drafts only while one request generates (spec_max_streams changes that); one that streams its experts from disk gets this drafter only with a single slot. A model with spec_type: none never gets this drafter, also with this switch on. Off keeps upstream behaviour: no drafting without a draft model.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_NGRAM_AUTO",
+      "hardware": "Every backend, for models with no draft model and no MTP"
+    },
+    {
+      "key": "localai_mtp_lookup",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mtp_lookup",
+      "type": "bool",
+      "default": "on",
+      "doc": "With one slot and automatic MTP, try copying a continuation after 64 generated tokens match the prompt. The model verifies every proposal. Resume MTP if copying saves no time. A fixed draft length or confidence threshold disables lookup.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MTP_LOOKUP",
+      "hardware": "Every backend with native MTP"
+    },
+    {
+      "key": "localai_mmq_group",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mmq_group",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Process the last rows of a prompt with smaller tiles for eligible experts. Auto selects supported shapes on SM80 or integrated NVIDIA GPUs with compute capability 11.0 or later. On also tries other compatible NVIDIA GPUs and shapes.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MMQ_GROUP",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_gdn_mma",
+      "target": "option",
+      "path": "options",
+      "option": "localai_gdn_mma",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Auto also permits the tensor core kernel on SM80, Jetson AGX Orin and Thor. Off keeps the upstream choice: the kernel runs only where upstream runs it. Results can differ even with greedy decoding.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_GDN_MMA",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Greedy replies to 4K code prompts differed in all three paired runs; perplexity +0.080% on one test."
+    },
+    {
+      "key": "localai_ssm_conv_prefill",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ssm_conv_prefill",
+      "type": "bool",
+      "default": "on",
+      "doc": "Read the prompt and convolution state in one pass for eligible state space models. This applies to batches of 512 to 2,048 tokens per sequence on SM80, SM120, SM121 and integrated SM110 GPUs. On AMD gfx1151, batches must contain 128 to 2,048 tokens per sequence. Off keeps the upstream implementation.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_SSM_CONV_PREFILL",
+      "hardware": "NVIDIA CUDA, SM80, SM120, SM121 and integrated SM110, or AMD ROCm gfx1151"
+    },
+    {
+      "key": "localai_direct_pack",
+      "target": "option",
+      "path": "options",
+      "option": "localai_direct_pack",
+      "type": "bool",
+      "default": "on",
+      "doc": "Pack SwiGLU output directly into Q8_1 for the Q5_K down projection. Use one visible GB10 or a discrete SM120 GPU with 170 or 188 streaming multiprocessors, such as the RTX 5090 or RTX PRO 6000 Blackwell Server Edition. On SM120, leave GGML_CUDA_ENABLE_UNIFIED_MEMORY unset. This requires native NVFP4 gate and up projections, 8 of 256 experts and a microbatch of 2,044 or 2,048 tokens. Off runs the packing step separately.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_DIRECT_PACK",
+      "hardware": "One visible CUDA device, GB10 or discrete SM120 with 170 or 188 SMs"
+    },
+    {
+      "key": "localai_expert_pf",
+      "target": "option",
+      "path": "options",
+      "option": "localai_expert_pf",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Decode of mixture-of-experts models: once a mat-vec block knows its expert, it asks for all the weight rows of that expert into the L2 cache before it reads them, so the loop does not wait for each step. The output is bit-identical. Auto runs it only on DGX Spark (GB10), where a 35B-A3B model with 3B active parameters decoded one stream 2.3% faster and four and eight streams were unchanged; on Jetson Thor it was 0.8% to 2.5% slower. On runs it on every NVIDIA GPU. Off runs the upstream code.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXPERT_PF",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_moe_groups",
+      "target": "option",
+      "path": "options",
+      "option": "localai_moe_groups",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Mixture-of-experts models with 25 to 128 tokens in one batch (many streams decoding or drafting at once, verify rounds of a draft model, short prompt chunks): the few-row quantized matmul takes up to 64 tokens instead of 24, and the full one uses a 16 column tile instead of 8. This changes the numerical output slightly, in the last bits, for batches of 25 to 64 tokens. Auto runs it only on Jetson Thor, where decode and drafting with 8 and 16 streams were 2% to 22% faster and prompts and one-stream decode were unchanged; on DGX Spark (GB10) it was within noise. On runs it on every NVIDIA GPU. Off runs the upstream choice and keeps the old output.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MOE_GROUPS",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Not bit-identical for batches of 25 to 64 tokens: the last bits differ."
+    },
+    {
+      "key": "localai_int8_dense",
+      "target": "option",
+      "path": "options",
+      "option": "localai_int8_dense",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt batches of 128 tokens or more: the attention, state space and output projections from layer 8 on run as an int8 matrix multiplication instead of the quantized one. The int8 rows are built from the weights when first used and take about 1 GiB of GPU memory. This changes the numerical output: on Qwen4-35B-A3B the mean KL divergence to the old output is 0.012, about the size of the change that the few-row MMQ start of patch 0015 makes, and the top token stays the same at 96 of 100 positions. Auto runs it on Jetson Thor and DGX Spark (GB10), where a prompt of 16,384 tokens was read 12% and 6% faster. Discrete GPUs of compute capability 12.0 (RTX 5090, RTX PRO 6000) keep MMQ unless it is on: on an RTX 5090 the output moved by a mean KL divergence of 0.062 (4K) and 0.058 (16K) against stock llama.cpp, past the accepted floor, and with localai_gdn_ninfer on it added no speed. On runs it on every NVIDIA GPU from Ampere on, which was not measured on other cards. Off keeps the quantized matmul and the old output.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_INT8_DENSE",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Mean KL 0.012 to 0.013 against the exact path and the same top token at about 96% of positions (Qwen4-35B-A3B); 4 of 5 greedy replies differed on Thor."
+    },
+    {
+      "key": "localai_glue",
+      "target": "option",
+      "path": "options",
+      "option": "localai_glue",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing of Qwen4 (qwen4exp) models: the closing norm of a gated delta net layer, the output gate of a full attention layer and the q8_1 quantiser of the matmul after each of them run in one kernel, and the q8_1 image of a matmul input is kept for the next matmul that reads the same tensor. The result does not change: the output is bit-identical. Auto runs it on DGX Spark (GB10), Jetson Thor and discrete GPUs of compute capability 12.0 (measured on the RTX 5090; the RTX PRO 6000 has the same compute capability), where prompt processing was about 3% to 6% faster (a 16K prompt: GB10 +6.1%, Thor +3.6%, RTX 5090 +3.6%) and decode was unchanged. On runs it on every NVIDIA GPU. Off runs the upstream nodes.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_GLUE",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_gdn_ninfer",
+      "target": "option",
+      "path": "options",
+      "option": "localai_gdn_ninfer",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing of models with gated delta net layers (16 query/key heads and 32 value heads, as in Qwen3.5 and Qwen4 35B-A3B): a chunked kernel adapted from NInfer keeps the state in registers and streams the chunks through a producer warp. It rounds q, k and the value tile to BF16 for the tensor cores, so the output changes slightly, in the last bits, and a greedy reply can differ. Auto runs it on DGX Spark (GB10) and Jetson Thor, where prompts of 4K and 16K tokens were 1.7% to 1.9% faster on GB10 and about 5% faster on Thor, and decode was unchanged. Discrete GPUs of compute capability 12.0 (RTX 5090, RTX PRO 6000) keep the upstream kernels unless it is on: on an RTX 5090 the first token came 15% (4K) and 7% (16K) sooner, but the output moved by a mean KL divergence of 0.068 and 0.060 against stock llama.cpp, past the accepted floor. On runs it on every NVIDIA GPU with compute capability 8.0 or higher. Off runs the upstream kernels and keeps the old output.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_GDN_NINFER",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Mean KL 0.0064 at a 4K and 0.0138 at a 16K context, the same top token at 98.3% and 96.3% (Qwen4-35B-A3B)."
+    },
+    {
+      "key": "localai_gdn_heads",
+      "target": "option",
+      "path": "options",
+      "option": "localai_gdn_heads",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing of models with gated delta net layers that do not have 16 query/key heads and 32 value heads, for example 24 and 24 (NemoChonk Nano): these ran the kernel that goes one token at a time, and the chunked kernels adapted from NInfer now run these layouts too. The padded value heads of NemoChonk Nano (64 live columns of 128) run through it too. The chunked kernels round q, k and the value tile to BF16 for the tensor cores, so the output changes slightly, in the last bits, and a greedy reply can differ. It acts only where the chunked kernels of the switch for Qwen3.5 and Qwen4 models run. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer; on the measured devices prompts of 512, 4K and 16K tokens ran 9.2%, 12.7% and 12.4% faster on Jetson Thor and 7.7%, 8.4% and 7.5% faster on GB10 (NemoChonk Nano; the GB10 clocks were capped, so its absolute times are below a stock GB10). Discrete GPUs, the RTX 5090 included, keep the upstream path unless it is on, because none was measured. On runs it on every GPU where those kernels run. Off keeps the kernel that goes one token at a time for these layouts.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_GDN_HEADS",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer",
+      "changes_output": true,
+      "quality": "Mean KL 0.0040 at a 4K and 0.0028 at a 16K context against the output without the switch, the same top token at 98.39% and 98.30% (NemoChonk Nano)."
+    },
+    {
+      "key": "localai_qkv_conv",
+      "target": "option",
+      "path": "options",
+      "option": "localai_qkv_conv",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing, batches of 64 tokens or more, of models whose recurrent layers feed the short convolution with the concatenation of the query, key and value projections (NemoChonk Nano): the convolution reads each projection where it is instead of a concatenated copy, and one kernel also writes the convolution state. The arithmetic is the same: the output is bit-identical. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer; on the measured devices, on top of the switch for other head layouts, prompts of 512, 4K and 16K tokens ran 3.4%, 6.0% and 5.9% faster on Jetson Thor and 2.5%, 4.8% and 5.1% faster on GB10 (NemoChonk Nano; the GB10 clocks were capped, so its absolute times are below a stock GB10). Discrete GPUs, the RTX 5090 included, keep the upstream path unless it is on, because none was measured. On runs it on every NVIDIA GPU. Off copies the projections into one tensor first, as before. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_QKV_CONV",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_gdn_close_split",
+      "target": "option",
+      "path": "options",
+      "option": "localai_gdn_close_split",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing of Qwen4 (qwen4exp) models whose file keeps the gate projection of the gated delta net layers as a tensor of its own (attn_gate, as the public NVFP4 file of Qwen4-35B-A3B does): the closing norm and the output gate of each such layer run in one kernel with the quantizer of the next matrix multiplication, as localai_glue does for a file with one merged projection, also when that multiplication takes the int8 path of localai_int8_dense. The arithmetic is the same: the output is bit-identical. On Jetson Thor (Qwen4-35B-A3B, public NVFP4 file) prompts of 512, 4K and 16K tokens ran 1.1%, 1.3% and 1.1% faster, and 0.3%, 1.2% and 1.0% faster with localai_int8_dense_wide on; on DGX Spark (GB10) prompts of 4K and 16K tokens ran 2.2% and 3.2% faster. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer. Discrete GPUs, the RTX 5090 included, keep the separate nodes unless it is on, because none was measured. On runs it on every NVIDIA GPU where localai_glue runs. Off keeps the separate nodes. No effect when localai_glue is off.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_GDN_CLOSE_SPLIT",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_prefill_fusion",
+      "target": "option",
+      "path": "options",
+      "option": "localai_prefill_fusion",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing on NVIDIA GPUs: a framework in the CUDA backend lets one kernel do the work of several graph nodes and write the quantized input of the next matrix multiplication directly, so the separate quantize pass is skipped. This option covers only the fusions whose output is bit-identical to the unfused path; a fusion that changes the numbers gets its own option. Auto runs the exact fusions that are marked for it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer; they were measured on DGX Spark (GB10) and Jetson Thor. These are the shared-expert tail of mixture-of-experts models (sigmoid gate, multiply and add in one kernel), which was 0.2% to 0.8% faster on prompts of 4K and 16K tokens in every round on GB10 and Thor, and two fusions for models with 1-bit and ternary weights (the Bonsai models): the Hadamard rotation of Bonsai 2 and the SwiGLU of the models without a rotation. Prompts of 512 tokens ran 23% faster with Bonsai 2 27B on GB10 and 10% faster with Bonsai 2 9B on Thor. A self-test fusion (RMS norm and multiply writing the quantized input of the next matrix multiplication) runs only when the option is on. Off runs the upstream code. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_PREFILL_FUSION",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_ext_hc_pre",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_pre",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of Qwen4 models whose hyper-connection mix stores its down and inject weights as two tensors (the layout of the public NVFP4 file): the norm, both matmuls, the gate and the stream mix run as one operation that the model graph builder emits, so the mix reads the stream once. The output is bit-identical to the upstream nodes. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer. On the measured devices, DGX Spark (GB10) and Jetson Thor, prompts of 4K and 16K tokens were 19% and 5% faster and decode was unchanged. On runs it on every NVIDIA GPU. Off runs the upstream nodes. Files that keep the down and inject weights in one tensor are not changed by this switch: they keep the fusion of the hc_norm switch. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_PRE",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_ext_hc_gate_mma",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_gate_mma",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of Qwen4 models, inside the mix operation of localai_ext_hc_pre: the integer dot products of the gate (a Q8_0 weight of 256 columns) run on the int8 tensor cores instead of dp4a instructions, and the kernel reads each group of weight rows once for up to 256 tokens. Both kernels add the same integer block sums in the same order, so the output is bit-identical. Auto runs it on Jetson Thor for prompt batches of 1024 tokens or more, where prompts of 4K and 16K tokens were read 2.7% faster; smaller batches keep the dp4a kernel. DGX Spark (GB10) keeps the dp4a kernel, which measured 1.7% to 1.9% faster there. On runs it for every batch on every NVIDIA GPU with int8 tensor cores (Ampere or newer) where the mix operation runs. Off keeps the dp4a kernel. No effect when localai_ext_hc_pre is off.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_GATE_MMA",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_ext_hc_gate_tile",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_gate_tile",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of Qwen4 models, inside the mix operation of localai_ext_hc_pre: the gate product and the stream mix run in one tensor-core kernel that keeps its weight rows in shared memory and copies the next 32 tokens (their low-rank input, the streams and their row scales) into shared memory while the tensor cores work on the current ones. It computes the same int32 block sums and the same float expressions in the same order as the kernel of localai_ext_hc_gate_mma, so the output is bit-identical. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer (measured on Jetson Thor and NVIDIA GB10) for prompt batches of 256 tokens or more, where it takes the place of the kernel that localai_ext_hc_gate_mma chooses. On Qwen4-35B-A3B prompts of 512, 4K and 16K tokens were read 3.1%, 1.1% and 1.1% faster on Jetson Thor and 1.2%, 2.3% and 2.4% faster on GB10. The other GPUs keep the kernel that localai_ext_hc_gate_mma chooses. On runs it for every batch on every NVIDIA GPU with int8 tensor cores (Ampere or newer) and enough shared memory, where the mix operation runs. Off keeps the kernel of localai_ext_hc_gate_mma. No effect when localai_ext_hc_pre is off. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_GATE_TILE",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_ext_moe_fp4",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_moe_fp4",
+      "type": "bool",
+      "default": "off",
+      "doc": "Prompt reading of mixture-of-experts models whose experts are stored as NVFP4 (the public NVFP4 file of Qwen4-35B-A3B), for prompt batches of 256 tokens or more: one operation runs the gate, up and down products of the routed experts of a layer on the FP4 tensor cores, with a kernel that streams the weights into shared memory while the tensor cores work (adapted from NInfer, Apache-2.0), where three expert matrix multiplications ran before, each with its own sort and quantization. The activations are quantized by the same rule as before, but the sums are made in another order, so the output changes: on Qwen4-35B-A3B the mean KL divergence to the default output is 0.072 at a 4K and 0.061 at a 16K context, the same top token at 89.4% and 90.4% of positions. Against a reference with 8-bit activations it is as close as the default path: 0.05 at 4K and 0.05 at 16K for both. It keeps a second copy of the expert weights on the GPU, in the layout the kernel reads: 432 MiB per layer, 16.9 GiB for Qwen4-35B-A3B. A prompt of 4096 tokens was read in 14.3% less time and one of 16,384 tokens in 14.5% less time on DGX Spark (GB10), in every round. Off by default; On runs it on DGX Spark when that copy needs at most half of the free memory, and other GPUs keep the default path.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_MOE_FP4",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Mean KL 0.072 at a 4K and 0.061 at a 16K context against the default output, the same top token at 89.4% and 90.4%; against a reference with 8-bit activations it is as close as the default path (0.05 for both at both contexts) (Qwen4-35B-A3B)."
+    },
+    {
+      "key": "localai_ext_hc_post",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_post",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of Qwen4 models whose mix runs as the operation of localai_ext_hc_pre (the public NVFP4 file): the update of the residual streams after each block runs as one operation that the model graph builder emits, and its kernel handles four values per thread where the upstream kernel handles one. It computes the expression of the upstream kernel, so the output is bit-identical. Auto runs it on Jetson Thor, where prompts of 4K and 16K tokens were read 3.6% and 3.3% faster. On runs it on every NVIDIA GPU where localai_ext_hc_pre runs. Off runs the upstream nodes.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_POST",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_ext_ffn_post",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_ffn_post",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of Qwen4 models where localai_ext_hc_post runs (the public NVFP4 file), batches of 32 tokens or more: the weighted sum of the routed experts, the gate of the shared expert and the update of the residual streams after the feed-forward block run as one operation, so the sum and the output of the block are no longer written to memory and read again. With localai_ext_moe_fp4 the expert operation makes the sum and this operation does the rest. It computes the expressions of the upstream kernels in the same order, so the output is bit-identical. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer. On Jetson Thor prompts of 4K and 16K tokens were read 0.9% and 1.0% faster, and on NVIDIA GB10 1.8% and 2.3% faster. On runs it on every NVIDIA GPU where localai_ext_hc_post runs. Off runs the upstream nodes. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_FFN_POST",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_int8_dense_wide",
+      "target": "option",
+      "path": "options",
+      "option": "localai_int8_dense_wide",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt batches of 128 tokens or more: the attention input projections (attn_qkv, attn_gate, attn_k, attn_v and the indexer projections) and the shared expert from layer 8 on run as the int8 matrix multiplication of localai_int8_dense, where the quantized one ran before. A model whose file keeps attn_qkv and attn_gate as separate tensors, such as the public NVFP4 file of Qwen4-35B-A3B, gains the most. This changes the numerical output: on Qwen4-35B-A3B the mean KL divergence to the default output is 0.039 at a 4K and 0.053 at a 16K context, the same top token at 93.4% and 93.4% of positions, which is as much as a change of the batch size alone gives on the same text (0.040 and 0.053). A prompt of 4096 tokens was read 4.5% faster and one of 16,384 tokens 4.0% faster on DGX Spark (GB10). Auto runs it on Jetson Thor and DGX Spark (GB10), both with unified memory, where it was measured. Every other GPU, the RTX 5090 included, keeps the quantized matrix multiplication unless it is on, because none was measured. On runs it on every NVIDIA GPU from Ampere on. Off keeps the quantized matrix multiplication. Needs localai_int8_dense to be on or Auto for the GPU.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_INT8_DENSE_WIDE",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Mean KL 0.039 at a 4K and 0.053 at a 16K context against the default output, the same top token at 93.4% and 93.4%; a change of the batch size alone gives 0.040 and 0.053 on the same text (Qwen4-35B-A3B)."
+    },
+    {
+      "key": "localai_int8_dense_band",
+      "target": "option",
+      "path": "options",
+      "option": "localai_int8_dense_band",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt batches wider than the default where the int8 matrix multiplication of localai_int8_dense runs: the tokens are taken in bands whose int8 image fits in a third of the L2 cache of the GPU, read from the device, so that each weight tile reads the activation from L2 and not from memory. Wider prompt batches (for example -ub 8192) no longer lose speed: on DGX Spark (GB10, Qwen4-35B-A3B, public NVFP4 file, one slot) a 16K-token prompt read with -ub 8192 took 3344.5 ms instead of 3559.5 ms (6.0% faster) and with -ub 16384 3507.7 ms instead of 4045.5 ms (13.3% faster). At the default batch of 2048 tokens the image fits in L2 and nothing changes. Every tile is computed with the same sums, so the output is bit-identical. Auto runs it on every NVIDIA GPU where the int8 path runs; Off keeps the upstream order of the tiles.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_INT8_DENSE_BAND",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_ext_rows16",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_rows16",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of Qwen4 models (the public NVFP4 file, where localai_ext_hc_pre and localai_ext_hc_post run) and of NemoChonk models, batches of 32 tokens or more: the residual streams between the layers are stored in half precision (16 bits) and no longer in 32 bits, so the operations that read and write them move half the bytes. Each value is rounded to the nearest half-precision number. This changes the numerical output: the mean KL divergence to the output with 32-bit streams is 0.020 at a 4K and 0.017 at a 16K context on Qwen4-35B-A3B, the same top token at 94.0% and 94.8% of positions, and 0.0022 and 0.0020, 98.0% and 98.1% on NemoChonk Nano. On Jetson Thor prompts of 4K and 16K tokens were read 2.8% and 2.9% faster on Qwen4 and 4.4% and 4.4% faster on NemoChonk Nano. On NVIDIA GB10 the same figures are 0.071 and 0.060, 89.2% and 90.5% on Qwen4-35B-A3B and 0.036 and 0.032, 92.4% and 93.3% on NemoChonk Nano, and prompts of 4K and 16K tokens were read 6.3% and 6.4% faster on Qwen4 and 9.0% and 9.3% faster on NemoChonk Nano. Auto and On run it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer; on the measured devices, Jetson Thor and NVIDIA GB10, this change is at the level of the output changes already accepted. Other GPUs keep the 32-bit streams. Off keeps the 32-bit streams and the exact output.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_ROWS16",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer",
+      "changes_output": true,
+      "quality": "Mean KL 0.020 at a 4K and 0.017 at a 16K context against the output with 32-bit streams, the same top token at 94.0% and 94.8% (Qwen4-35B-A3B); 0.0022 and 0.0020, 98.0% and 98.1% on NemoChonk Nano. On NVIDIA GB10: 0.071 and 0.060, 89.2% and 90.5% (Qwen4-35B-A3B); 0.036 and 0.032, 92.4% and 93.3% (NemoChonk Nano)."
+    },
+    {
+      "key": "localai_nvfp4_mmvq_geom",
+      "target": "option",
+      "path": "options",
+      "option": "localai_nvfp4_mmvq_geom",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed of mixture-of-experts models whose experts are stored as NVFP4 (the public NVFP4 file of Qwen4-35B-A3B), one token at a time: one warp reads one row of an expert matrix, where the upstream kernel lets two or four warps share a block of rows, so the weight reads come closer to the memory bandwidth. The sum of every row is added in the same order, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on DGX Spark (GB10) and Jetson Thor, where decode with one stream was 3% to 4% faster on GB10 and 19% faster on Thor without a draft model, in every round, and 3% to 5% (GB10) and 2% to 8% (Thor) faster with MTP drafting. Rows longer than 2048 columns keep the upstream kernel. On runs it on every NVIDIA GPU. Off runs the upstream kernel. The RTX 5090 keeps the upstream kernel unless the option is on.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_NVFP4_MMVQ_GEOM",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_ext_moe_few",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_moe_few",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed of mixture-of-experts models whose experts are stored as NVFP4 (the public NVFP4 file of Qwen4-35B-A3B), for steps of 1 to 8 tokens (one token of a reply, or the check of up to 7 drafted tokens): the routed experts of a layer run as one operation of three kernels where the upstream graph runs five, and the weights of an expert are read and decoded once for all the tokens of the step that use it. Each value keeps the sums of the upstream kernels in their order, so the output is bit-identical (same logits and same greedy text on Jetson Thor and DGX Spark). Auto runs it on Jetson Thor, where a step was 7% faster with 1 token, 2% with 2, 5% with 4 and 15% with 8 tokens. Steps of 9 tokens or more keep the upstream kernels. On runs it on every NVIDIA GPU. Off runs the upstream kernels. DGX Spark and the RTX 5090 keep the upstream kernels unless the option is on.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_MOE_FEW",
+      "hardware": "NVIDIA CUDA"
+    },
+    {
+      "key": "localai_ext_hc_few",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_few",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed of Qwen4 models whose hyper-connection mix stores its down and inject weights as two tensors (the layout of the public NVFP4 file), for steps of 1 to 16 tokens (one token of a reply, or the check of up to 15 drafted tokens): the norm, the down and inject matmuls, the gate and the stream mix run as one operation of four to six kernels where the upstream graph runs eleven, the normalised stream is quantised once for both matmuls, and up to 8 tokens the gate and the mix run in one kernel. Each value keeps the sums of the upstream kernels in their order, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer. On the measured devices a step was 3% faster with 1 token, 4% with 2, 3% with 4 and 2% with 8 tokens on DGX Spark, and 2% to 11% faster on Thor; steps of 9 to 16 tokens were as fast as before. On runs it on every NVIDIA GPU. Off runs the upstream kernels. Discrete GPUs, the RTX 5090 included, keep the upstream kernels unless the option is on. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_FEW",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_ext_gdn",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_gdn",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt speed of Qwen4 models in their linear attention layers, for batches of 512 to 16,384 tokens and up to 4 sequences: the convolution of the q, k and v channels, the SiLU, the norm of q and k and the preparation of the chunks of the delta rule run as one kernel, and the recurrence reads the values as BF16, the precision it already used, instead of F32. Each value keeps the expression and the order of the kernels it replaces, so the output is bit-identical (same logits and same greedy text on Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer, while the prefill convolution and the NInfer delta rule are on: on Jetson Thor the chain takes 343 ms instead of 482 ms of a 16K prompt at a microbatch of 4,096, and a prompt of 4K or 16K tokens is 1.8% faster. On runs it on every NVIDIA GPU from Hopper on. Off runs the separate kernels. Discrete GPUs keep the separate kernels unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_GDN",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_ext_hc_link",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_link",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt speed of Qwen4 models where localai_ext_hc_pre runs, for batches of 32 tokens or more: the step that writes the hyper-connection streams after a block (localai_ext_hc_post or localai_ext_ffn_post) also computes the norm and the 8-bit copy of the streams that the next mix reads, so the next mix does not read the streams again. The output is bit-identical. Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer: on Jetson Thor a prompt of 4K tokens is 2.6% faster and one of 16K tokens 1.8% faster. On runs it on every NVIDIA GPU. Off keeps the norm in the next mix. Discrete GPUs keep it off unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_LINK",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_q1_mmvq",
+      "target": "option",
+      "path": "options",
+      "option": "localai_q1_mmvq",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed of models whose weights are stored as Q1_0, one bit per weight (the 1-bit Bonsai models), with up to 8 tokens in one step: the matrix-vector products run on the kernel of the packed ternary type PTQ1_0, which reads each block of activations once for several rows. The integer sums are the same, but the partial sums of a row are added in another order, so the last bits of the output differ. Auto runs it on NVIDIA GPUs with unified memory (Jetson, DGX Spark). On runs it on every NVIDIA GPU from Turing on. Off runs the upstream kernel. Discrete GPUs keep the upstream kernel unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_Q1_MMVQ",
+      "hardware": "NVIDIA CUDA",
+      "changes_output": true,
+      "quality": "Mean KL 0.0002 against the kernels of the PrismML llama.cpp fork, the same top token at 99.2% (Bonsai 8B 1-bit, Jetson Thor)."
+    },
+    {
+      "key": "localai_ext_hc_few_pair",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_few_pair",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed of Qwen4 models with localai_ext_hc_few, for steps of 3 tokens or more on DGX Spark (the check of drafted tokens): the down and inject matmuls of the hyper-connection mix run as one launch on the same quantised input, where they ran as two, so the small inject matmul runs on SMs the down matmul leaves idle. Each row keeps the sums of its own matmul kernel, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on DGX Spark (GB10) only, where a step of 4, 8 and 16 tokens was 1.6%, 1.7% and 1.5% faster, in every prompt. Steps of 1 and 2 tokens do not change. On Jetson Thor it stays off: a step of 4 tokens was 0.9% slower on the mean (one prompt 8.6% slower), while 8, 9 and 16 tokens were 1.1%, 1.8% and 0.6% faster. On runs it on every NVIDIA GPU. Off keeps two launches. The RTX 5090 keeps two launches unless the option is on.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_FEW_PAIR",
+      "hardware": "NVIDIA GB10"
+    },
+    {
+      "key": "localai_ext_qsa_pick",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_qsa_pick",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt speed of Qwen4 models (the sparse attention over blocks of the cache): for each group of 8 prompt tokens one kernel finds the 512 best blocks of every token, lists them in block order and marks the tokens that see each block, where the upstream graph runs a top-k of six kernels over the whole score matrix and two list kernels. The selected blocks are the same, ties included, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer (measured on DGX Spark and Jetson Thor): a prompt of 16K tokens takes 1.7% less time on DGX Spark and 0.8% less on Jetson Thor (microbatch 4,096). On runs it on every NVIDIA GPU. Off runs the upstream kernels. Discrete GPUs keep the upstream kernels unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_QSA_PICK",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_ext_qsa_score",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_qsa_score",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt speed of Qwen4 models: the scores of the blocks of the cache for a prompt batch (the lightning indexer, 4 heads) run on a kernel that computes 128 blocks against 32 tokens per CUDA block and skips the tiles that the causal mask hides, where the upstream kernel computes 64 blocks against 8 tokens and every tile. Each score keeps the float operations of the upstream kernel in their order, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer (measured on DGX Spark and Jetson Thor): a prompt of 16K tokens takes 1.0% less time on DGX Spark and 0.5% less on Jetson Thor than with localai_ext_qsa_pick alone (microbatch 4,096). On runs it on every NVIDIA GPU. Off runs the upstream kernel. Discrete GPUs keep the upstream kernel unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_QSA_SCORE",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_ext_qsa_kv_max",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_qsa_kv_max",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt speed of Qwen4 models with localai_ext_qsa_pick: the attention over the selected blocks takes the end of each list from the selection, where it scanned the whole mask, most of which is padding, to find it, and the mask past that end is filled without reading the selection. The mask has the same values and the attention reads the same blocks, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer (measured on DGX Spark and Jetson Thor): a prompt of 16K tokens takes 0.4% less time at a microbatch of 4,096 and 1.0% less at 8,192 on DGX Spark, and 0.2% less on Jetson Thor, than with localai_ext_qsa_pick and localai_ext_qsa_score. On runs it on every NVIDIA GPU that runs localai_ext_qsa_pick. Off scans the whole mask. Discrete GPUs scan the whole mask unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_QSA_KV_MAX",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_ext_q8_few",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_q8_few",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed for steps of 1 to 16 tokens (one token of a reply, or the check of up to 15 drafted tokens): the matrix-vector and few-row matrix kernels quantise their input to 8 bits before each matmul, so an input that several matmuls read (the layer input of Qwen4 feeds up to eight projections) was quantised once per matmul. Now the first matmul keeps its quantised copy and the next matmuls of the same step read it. They read the bits that their own quantiser would write, so the output is bit-identical (same logits and same greedy text). On Jetson Thor, with localai_ext_hc_few_tr on, a step of 1 to 8 tokens was up to 0.8% faster and no step was slower in two rounds. Automatic runs it on NVIDIA GPUs that share memory with the CPU (DGX Spark, Jetson Thor). On runs it on every NVIDIA GPU. Off quantises the input for each matmul. Discrete GPUs keep the upstream path unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_Q8_FEW",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_ext_hc_few_tr",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_hc_few_tr",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply speed of Qwen4 models with localai_ext_hc_few, for steps of 1 to 8 tokens: the gate kernel of the hyper-connection mix adds 4 dot products per token over the 32 lanes of a warp, and it added them one after the other with 5 shuffles each (80 shuffles for 4 tokens). Now it adds them together, each lane passing half of its values on at each step (16 shuffles for 4 tokens). Each sum is still made of the same additions in the same order, so the output is bit-identical (same logits and same greedy text). On Jetson Thor a step of 8 tokens was 4.4% to 4.9% faster and a step of 4 tokens 1.7% to 3.6% faster. With localai_ext_q8_few, 8 served streams on DGX Spark went from 182.4 to 185.4 tok/s in all (1.7% faster) and one stream from 61.8 to 62.0 tok/s. Automatic runs it on NVIDIA GPUs that share memory with the CPU (DGX Spark, Jetson Thor). On runs it on every NVIDIA GPU that runs localai_ext_hc_few. Off adds the sums one after the other. Discrete GPUs keep the older kernel unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_HC_FEW_TR",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_ext_moe_down",
+      "target": "option",
+      "path": "options",
+      "option": "localai_ext_moe_down",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt speed of mixture-of-experts models whose experts have no gate and a squared ReLU, soft-capped or not (NemoChonk Nano): the activation of the experts ran as its own pass over the hidden rows, and the down product then read them again to quantise them. Now the quantiser of the down product applies the activation as it reads the up product, so the hidden rows are read once and never written. The product is the upstream code with the same tiles, and the activation and the quantiser keep the float operations of the upstream kernels, so the output is bit-identical (same logits and same greedy text on DGX Spark and Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 11.0 or newer (measured on DGX Spark and Jetson Thor): a prompt of 16K tokens takes 7.0% less time on DGX Spark at a microbatch of 2,048 and 7.7% less at 4,096, and 4.0% less on Jetson Thor at 2,048. On runs it on every NVIDIA GPU. Off runs the activation as its own kernel. Discrete GPUs keep the upstream path unless the option is on, because none was measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_EXT_MOE_DOWN",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 11.0 or newer"
+    },
+    {
+      "key": "localai_mxfp4_gb10",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mxfp4_gb10",
+      "type": "bool",
+      "default": "off",
+      "doc": "Experimental single-token MXFP4 expert projections on DGX Spark for NemoChonk Nano 95B-A7B. Off by default. A different summation order can change the generated text.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MXFP4_GB10",
+      "hardware": "NVIDIA GB10",
+      "changes_output": true,
+      "quality": "The standalone test matched compact and indexed results across 28 layers with synthetic activations. Output differences against the standard kernel are unmeasured."
+    },
+    {
+      "key": "localai_result_batch",
+      "target": "option",
+      "path": "options",
+      "option": "localai_result_batch",
+      "type": "bool",
+      "default": "on",
+      "doc": "The tokens that one decode step makes for the running requests reach the response streams together: one lock and one wake-up per step, where upstream takes the lock and wakes every waiting stream once for each request. The tokens and their order are the same. Off sends each token at once, as upstream does.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_RESULT_BATCH",
+      "hardware": "Every backend"
+    },
+    {
+      "key": "localai_yield_park",
+      "target": "option",
+      "path": "options",
+      "option": "localai_yield_park",
+      "type": "bool",
+      "default": "auto",
+      "doc": "A decode step runs while a helper thread answers metrics and slot queries. When the step ends and the helper holds no task, the server starts the next step without waking the helper and waiting for its answer. The queries are answered as before and the output is the same. On by default when every GPU of the load shares its memory with the CPU. It was measured on DGX Spark and Jetson Thor; the same rule also covers Jetson Orin, AMD APUs and integrated GPUs under Vulkan, where it was not measured. Off elsewhere, which keeps the upstream hand-over.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_YIELD_PARK",
+      "hardware": "GPU that shares memory with the CPU"
+    },
+    {
+      "key": "localai_kpool_reuse",
+      "target": "option",
+      "path": "options",
+      "option": "localai_kpool_reuse",
+      "type": "bool",
+      "default": "on",
+      "doc": "Models with a pooled indexer (Qwen4): each decode step built its list of the pools to compute again in new vectors with one entry for every cell of the context, and cleared them. The server now keeps these vectors from one step to the next. The pools that a step computes are the same, so the output is the same. Off allocates and clears the vectors in every step, as before.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_KPOOL_REUSE",
+      "hardware": "Every backend"
+    },
+    {
+      "key": "localai_kv_pad",
+      "target": "option",
+      "path": "options",
+      "option": "localai_kv_pad",
+      "type": "bool",
+      "default": "on",
+      "doc": "With several parallel requests, the window that each step attends over is rounded up to a multiple of 256 cells, and the pool list of a Qwen4 indexer to 64 pools. Eight requests cross one of these roundings every 32 steps, and the server then builds the step again and runs it once without its captured graph: a step of +40 ms on a 55 ms step. The roundings now grow with the number of parallel requests (up to 2048 cells), so this happens about every 128 steps. The padded cells are masked, so the output is the same. One request keeps the upstream rounding. On by default on a GPU that shares its memory with the CPU (DGX Spark, Jetson Thor), where it was measured; every other load keeps the upstream rounding until it is measured there. Off uses the upstream rounding.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_KV_PAD",
+      "hardware": "Every backend"
+    },
+    {
+      "key": "localai_softcap_relu_sqr",
+      "target": "option",
+      "path": "options",
+      "option": "localai_softcap_relu_sqr",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt processing of Nemotron and NemoChonk models, whose expert layers use a clamped squared ReLU: the five graph nodes (scale, tanh, scale, relu, square) run as one kernel, so the activation is read and written once instead of twice. The same float operations run in the same order, so the output is bit-identical (the same greedy text and the same logits on Jetson Thor). Auto runs it on NVIDIA GPUs that share memory with the CPU, at compute capability 8.0 or newer. On the measured devices, DGX Spark (GB10) and Jetson Thor, prompts of 512, 4,096 and 16,384 tokens of NemoChonk Nano 95B-A7B were 5.4% to 6.3% faster on GB10 and 2.5% to 3.4% faster on Thor, in every round, and decode was unchanged. On runs it on every NVIDIA GPU. Off runs the two older fusions. On Jetson Orin the output was checked with op tests; its speed was not measured.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_SOFTCAP_RELU_SQR",
+      "hardware": "NVIDIA CUDA; Automatic: NVIDIA with shared memory, 8.0 or newer"
+    },
+    {
+      "key": "localai_mmq_few_dense",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mmq_few_dense",
+      "type": "bool",
+      "default": "on",
+      "doc": "Reply speed on Jetson Thor with 4 to 16 sequences or verify tokens in one step, for dense (not expert) weights stored as Q8_0 or Q6_K: the few-row matrix multiplication first prefetches the weight rows of its block into the cache in address order, which the upstream kernel does on DGX Spark (GB10) only. The sums and their order do not change, so the output is bit-identical. On Jetson Thor these matrix products ran 1% to 16% faster with 4 to 8 sequences. It runs for weights of 6 MiB or more: Q8_0 with up to 16 sequences, Q6_K with up to 8 sequences and rows of up to 4096 values; the other shapes measured slower or the same and keep the upstream code. Off runs the upstream kernel. Other GPUs, DGX Spark and the RTX 5090 included, are not changed.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MMQ_FEW_DENSE",
+      "hardware": "NVIDIA Thor"
+    },
+    {
+      "key": "localai_mmq_few_short",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mmq_few_short",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Reply and prompt speed with several tokens in one step (decoding sequences, the verify batch of a draft, a small prompt chunk), for dense (not expert) weights stored as Q8_0 or Q6_K whose rows are shorter than 2048 values, such as the output projection of an attention block with a narrow inner width or the down projection of a shared expert: these rows run on the few-row matrix multiplication, where the mat-vec kernel (up to 8 tokens) and the batch kernel (9 to 24 tokens) ran before. Jetson Thor: from 4 tokens, where these matrix products ran 17% to 560% faster and models decoded up to 1.9% faster with 4 to 16 sequences; Automatic runs it there. DGX Spark (GB10): from 9 tokens, where these matrix products ran 39% to 135% faster but models ran the same within the noise, so it runs there only when the option is on. The kernels round differently, so the last bits of the output can differ. Off runs the upstream kernels. Other GPUs, the RTX 5090 included, are not changed.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MMQ_FEW_SHORT",
+      "hardware": "NVIDIA GB10 and Thor",
+      "changes_output": true,
+      "quality": "Not bit-identical: against the default kernels the largest relative difference of a matrix product was 2.9e-04 with 4 to 8 columns and 3.1e-07 with 9 to 24 columns; a greedy reply can differ."
+    },
+    {
+      "key": "localai_mtp_wide",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mtp_wide",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Models with a multi-token prediction (MTP) head in Automatic drafting, one request at a time: a draft has up to 16 tokens instead of 6, and text that accepts few draft tokens gets drafts of two tokens instead of a rest of the drafter. The model verifies every draft token. Qwen4-35B-A3B on Jetson Thor replied 12.8% faster over ten prompts (lists 18.5%, code 17.7%, series 16.5%, JSON 13.8%, tables 2.2%, prose equal). On a DGX Spark a draft limit of 16 was not faster, and a model with a separate MTP draft file (NemoChonk) was slower with wide drafts, so Automatic turns this on only on Jetson Thor for an MTP head inside the model file. A draft length the model sets wins.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_MTP_WIDE",
+      "hardware": "Every backend with native MTP"
+    },
+    {
+      "key": "localai_mtp_one_stream",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mtp_one_stream",
+      "type": "bool",
+      "default": "auto",
+      "doc": "A model with a multi-token prediction (MTP) head inside its file, one request at a time: the drafter drafts a fixed 3 tokens at every step and does not rest, as it already does for several requests, where before it timed three drafting arms and rested between them. The model verifies every draft token. Qwen4-35B-A3B NVFP4 on a DGX Spark, one request: documents 22%, conversation 42%, structured text 11% and prose 8% faster, and the speed varies 0.5% from round to round instead of up to 25%. With 4 and 8 requests the speed is between 3% lower and 7% higher. Automatic turns it on only on a GB10 for a model with its MTP head inside the file and no draft length set; other GPUs, Jetson Thor and block drafters keep their defaults. false goes back to the earlier behaviour (the variable is then 2).",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_SPEC_MULTI_STREAMS",
+      "hardware": "DGX Spark (GB10), a model with its MTP head inside the file"
+    },
+    {
+      "key": "localai_mtp_vocab_paired",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mtp_vocab_paired",
+      "type": "bool",
+      "default": "auto",
+      "doc": "The guard of the draft vocabulary of an MTP head decides between the short list of tokens (1.0 ms per drafted token) and the full head (2.7 ms). With paired probes it tries both heads on the same replies, in turns of 4 steps, so the choice no longer depends on which text came first; the full head must be 10% faster to win. The model verifies every draft token. With the one-stream drafts on a DGX Spark, one request, it is part of the gain of localai_mtp_one_stream (paired probes alone: +9% to +18% on three kinds of text). Automatic turns it on on a GB10 and, with localai_mtp_wide, on Jetson Thor. false keeps the windows that compare the heads one after the other.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_SPEC_VOCAB_PAIRED",
+      "hardware": "DGX Spark (GB10) and Jetson Thor, a model with its MTP head inside the file"
+    },
+    {
+      "key": "localai_mtp_len_tune",
+      "target": "option",
+      "path": "options",
+      "option": "localai_mtp_len_tune",
+      "type": "bool",
+      "default": "auto",
+      "doc": "A model with a multi-token prediction (MTP) head inside its file: the number of tokens the drafter proposes in a step is measured on your machine instead of fixed. The server times its steps at the current length and, now and then, at one token longer and one shorter, follows how many draft tokens the model accepts at each position, and moves to the length with the most predicted tokens per second. A single request also drafts the way several requests do, without resting the drafter, and the guard of the draft vocabulary compares its two heads on the same replies. The model verifies every draft token, so the output does not change. Qwen4-35B-A3B NVFP4 on an RTX 5090, one request, 3 rounds: decoding 18% faster than stock llama.cpp MTP with a 512-token prompt and 13% faster with a 4K prompt, where the earlier Automatic mode was 8% and 3% slower. With 4 and 8 requests it is equal to stock llama.cpp MTP or faster. Automatic turns it on when every GPU of the load is an NVIDIA card with its own memory, for a model with its MTP head inside the file and no draft length set; Jetson Thor and DGX Spark keep their fixed lengths and other GPUs keep automatic mode. false goes back to automatic mode.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_SPEC_LEN_TUNE",
+      "hardware": "NVIDIA GPU with its own memory, a model with its MTP head inside the file"
+    },
+    {
+      "key": "localai_prompt_chunk",
+      "target": "option",
+      "path": "options",
+      "option": "localai_prompt_chunk",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt reading of a model on a GPU, when the batch size is the one LocalAI picked (not one you set): the batch and the micro-batch grow from 2048 to 4096 tokens, so a prompt is read in fewer chunks and a mixture-of-experts model reads its expert weights fewer times. This changes the numerical output: the kernels sum in another order for another batch size, so the last bits differ, as for any change of the batch size. The compute buffer grows with the chunk, and the memory fit counts it. A model with a batch or micro-batch of your own, an embedding model and a model on the CPU keep their sizes. Automatic turns it on on DGX Spark (GB10) for a model with one parallel slot (parallel 1) when localai_ext_moe_fp4 is on, the experts are NVFP4 and the free memory holds the second copy of the experts that this operation keeps: it reads every expert weight once per micro-batch, and with it prompts of 4K and 16K tokens of Qwen4-35B-A3B were read 6.9% and 6.0% faster. Other GPUs and other loads keep 2048 on Automatic, and so do models with several slots unless localai_prompt_chunk_slots is on (then the Automatic rule applies to them too, and the longer chunk runs only in steps where no slot decodes); On sets the longer chunk on every GPU and for any number of slots, and with several slots it runs only in steps where no slot decodes while localai_prompt_chunk_slots is on.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_PROMPT_CHUNK",
+      "hardware": "GPU",
+      "changes_output": true,
+      "quality": "A change of the micro-batch alone (2048 to 1024) gives mean KL 0.040 at a 4K and 0.053 at a 16K context against the default output, the same top token at 93.0% and 93.3% (Qwen4-35B-A3B on GB10); the 4096 chunk gives 0.042 and 0.060, the same top token at 93.2% and 93.1%; with localai_ext_moe_fp4 on, the 4096 chunk against the 2048 chunk gives 0.071 and 0.062, the same top token at 89.3% and 89.9%."
+    },
+    {
+      "key": "localai_prompt_chunk_slots",
+      "target": "option",
+      "path": "options",
+      "option": "localai_prompt_chunk_slots",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Prompt chunk of a load with several parallel slots (paged serving gives 8 to a model that does not set parallel). The longer prompt chunk of localai_prompt_chunk runs only in steps where no slot decodes. While one or more slots decode, a step holds at most the batch the load had before the chunk (2048 tokens), so the gap between the tokens of the decoding slots stays as it is without the chunk. Automatic is on: the Automatic rule of localai_prompt_chunk (localai_ext_moe_fp4 on DGX Spark, NVFP4 experts, enough free memory) then also applies to loads with several slots, and an explicit chunk (localai_prompt_chunk on, or the Maximum level) is held back in steps with decoding slots. Off keeps the earlier behaviour: Automatic needs one slot, and an explicit chunk runs in every step. No effect when localai_prompt_chunk gives no longer chunk.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_PROMPT_CHUNK_SLOTS",
+      "hardware": "GPU",
+      "changes_output": true,
+      "quality": "Only where localai_prompt_chunk gives a longer chunk: prompts read in a step next to decoding slots use the batch of the load before the chunk, so their output is that of a load without the chunk; prompts read alone use the chunk (see localai_prompt_chunk)."
+    },
+    {
+      "key": "localai_gpu_sample_temp",
+      "target": "option",
+      "path": "options",
+      "option": "localai_gpu_sample_temp",
+      "type": "bool",
+      "default": "auto",
+      "doc": "Replies with a temperature above 0 and the usual filters (top-k, top-p, min-p): the GPU picks the token, so a step no longer copies the logits of the whole vocabulary to the CPU and samples there. On Jetson Thor that CPU work cost 0.7 ms per step for one request and 2.9 ms for four; the GPU does it in under 0.1 ms. Reply speed at temperature 1.0 was 3 percent faster with one request and 7 percent faster with four, the same as at temperature 0. A request with a penalty, a grammar, a logit bias, XTC, typical-p, Mirostat, DRY, top-n-sigma or token probabilities keeps the CPU path, as do more than 8 requests at once and a model that drafts (MTP or a draft model). The seeded token can differ from the CPU token in a few draws, because the GPU adds in another order; the distribution is the same. On by default when every GPU of the load shares its memory with the CPU. It was measured on DGX Spark and Jetson Thor; the same rule also covers Jetson Orin, AMD APUs and integrated GPUs under Vulkan, where it was not measured. Off elsewhere.",
+      "group": "localai_patches",
+      "localai_only": true,
+      "env": "LLAMA_LOCALAI_GPU_SAMPLE_TEMP",
+      "hardware": "GPU that shares memory with the CPU",
+      "changes_output": true,
+      "quality": "With the same seed, the GPU gives the CPU token in 100 percent of 1000 draws with top-k 40 and top-p 0.95, and in 93 percent of 200 draws without top-k. With min-p alone the token for a seed differs, because the candidates are in another order, but the token histograms agree with the CPU (chi-square 2.0 on 2 degrees of freedom). Qwen4-35B-A3B on Jetson Thor."
+    },
+    {
+      "key": "localai_maximum_prompts",
+      "target": "option",
+      "path": "options",
+      "option": "localai_maximum_prompts",
+      "type": "bool",
+      "default": "off",
+      "doc": "The Maximum level of the faster prompts row: turns its Maximum steps on, only on devices where they were measured (Jetson Thor and GB10 today). A step that the model or the environment sets keeps that value.",
+      "group": "localai_patches",
+      "localai_only": true
+    },
+    {
+      "key": "localai_maximum_replies",
+      "target": "option",
+      "path": "options",
+      "option": "localai_maximum_replies",
+      "type": "bool",
+      "default": "off",
+      "doc": "The Maximum level of the faster replies row: turns its Maximum steps on, only on devices where they were measured (Jetson Thor and GB10 today). A step that the model or the environment sets keeps that value.",
+      "group": "localai_patches",
+      "localai_only": true
     }
   ],
   "groups": [
@@ -2179,16 +3051,24 @@
         "backend_sampling"
       ],
       "unset": {
-        "backend_sampling": "off"
+        "backend_sampling": "default"
       },
       "choices": [
+        {
+          "value": "default",
+          "label": "Default",
+          "set": {
+            "backend_sampling": null
+          },
+          "doc": "Sample tokens on the GPU for a greedy request that runs alone, on the CPU otherwise. Nothing is written to the file."
+        },
         {
           "value": "off",
           "label": "Off",
           "set": {
-            "backend_sampling": null
+            "backend_sampling": "off"
           },
-          "doc": "Sample tokens on the CPU. Nothing is written to the file."
+          "doc": "Always sample tokens on the CPU."
         },
         {
           "value": "auto",
@@ -2218,6 +3098,7 @@
         "fit": null,
         "gpu_layers": null,
         "moe_cache_cpu_share": null,
+        "moe_cache_host_mib": null,
         "n_cpu_ffn": null,
         "override_tensor": null
       },
@@ -2281,6 +3162,56 @@
       "best_for": "One person, or a few."
     },
     {
+      "id": "streams2",
+      "name": "2 streams",
+      "description": "2 slots with paged serving: two requests at once, and a request waits instead of failing when the KV cache is full. On a GPU with 4 to 8 GiB, Default already picks 2.",
+      "settings": {
+        "paged_kv": true,
+        "paged_preempt": true,
+        "parallel": 2
+      },
+      "profile": true,
+      "set": "concurrency",
+      "streams": 2,
+      "best_for": "You and one more person or tool.",
+      "memory": {
+        "discrete": {
+          "min_memory": 8589934592
+        },
+        "system": {
+          "min_memory": 17179869184
+        },
+        "unified": {
+          "min_memory": 17179869184
+        }
+      }
+    },
+    {
+      "id": "streams4",
+      "name": "4 streams",
+      "description": "4 slots with paged serving: requests share the KV cache and wait instead of failing when it is full. On a GPU with 8 to 32 GiB, Default already picks 4.",
+      "settings": {
+        "paged_kv": true,
+        "paged_preempt": true,
+        "parallel": 4
+      },
+      "profile": true,
+      "set": "concurrency",
+      "streams": 4,
+      "best_for": "A small group, or a person with a few tools at once.",
+      "memory": {
+        "discrete": {
+          "min_memory": 8589934592
+        },
+        "system": {
+          "min_memory": 17179869184
+        },
+        "unified": {
+          "min_memory": 17179869184
+        }
+      }
+    },
+    {
       "id": "streams8",
       "name": "8 streams",
       "description": "8 slots with paged serving: requests share the KV cache and wait instead of failing when it is full.",
@@ -2298,15 +3229,9 @@
           "min_memory": 8589934592
         },
         "system": {
-          "settings": {
-            "cache_ram": 4096
-          },
           "min_memory": 17179869184
         },
         "unified": {
-          "settings": {
-            "cache_ram": 4096
-          },
           "min_memory": 17179869184
         }
       }
@@ -2333,16 +3258,12 @@
         },
         "system": {
           "settings": {
-            "backend_sampling": null,
-            "cache_ram": 4096
+            "backend_sampling": null
           },
           "min_memory": 17179869184,
           "note": "No GPU: tokens are sampled on the CPU."
         },
         "unified": {
-          "settings": {
-            "cache_ram": 4096
-          },
           "min_memory": 17179869184
         }
       }
@@ -2378,9 +3299,6 @@
           "note": "Not offered without a GPU: a CPU shared by 32 streams makes each one too slow."
         },
         "unified": {
-          "settings": {
-            "cache_ram": 4096
-          },
           "tight": {
             "cache_type_k": "q8_0",
             "cache_type_v": "q8_0",
@@ -2391,14 +3309,72 @@
       }
     },
     {
+      "id": "promptCacheOff",
+      "name": "Off",
+      "description": "No prompt cache: every request reads its whole prompt again, and the disk tier is off.",
+      "settings": {
+        "cache_ram": 0
+      },
+      "profile": true,
+      "set": "promptCache",
+      "best_for": "One-shot prompts that never repeat, or very little memory."
+    },
+    {
+      "id": "promptCacheAuto",
+      "name": "Automatic",
+      "description": "The backend sizes the prompt cache from the free memory after the model is loaded, at most 8 GiB.",
+      "settings": {
+        "cache_ram": null
+      },
+      "profile": true,
+      "set": "promptCache",
+      "best_for": "Most uses."
+    },
+    {
+      "id": "promptCacheLarge",
+      "name": "Large",
+      "description": "A 16 GiB prompt cache and a write queue of half that: more chats come back without reading their prompt again, and long chats reach the disk.",
+      "settings": {
+        "cache_ram": 16384
+      },
+      "profile": true,
+      "set": "promptCache",
+      "best_for": "Many long chats, or agents that come back to earlier conversations.",
+      "memory": {
+        "discrete": {
+          "min_host_memory": 68719476736,
+          "note": "The prompt cache is in system memory, not on the GPU."
+        },
+        "system": {
+          "min_host_memory": 68719476736
+        },
+        "unified": {
+          "min_host_memory": 68719476736
+        }
+      }
+    },
+    {
       "id": "draftOff",
       "name": "Off",
-      "description": "No drafting: every token comes from the model alone.",
+      "description": "No drafting at all: no draft model, no MTP and no drafting from the text. Writes spec_type: none.",
       "settings": null,
       "profile": true,
       "set": "drafting",
       "draft_mode": "off",
       "best_for": "Many parallel requests, and speed comparisons."
+    },
+    {
+      "id": "draftAuto",
+      "name": "Automatic",
+      "description": "Nothing is set. LocalAI can draft from the text of the request and the answer, and stops where that does not pay.",
+      "settings": {
+        "spec_adaptive": null,
+        "spec_mode": null
+      },
+      "profile": true,
+      "set": "drafting",
+      "draft_mode": "auto",
+      "best_for": "Normal chat."
     },
     {
       "id": "draftChat",
@@ -2436,58 +3412,6 @@
       "set": "drafting",
       "draft_mode": "mtp",
       "best_for": "Models with an MTP head: no second model to load."
-    },
-    {
-      "id": "patchesRecommended",
-      "name": "Recommended (default)",
-      "description": "Every LocalAI speed patch does what its own default says: it runs on the hardware it measured faster on, and nowhere else.",
-      "settings": {
-        "localai_drop_page_cache": null,
-        "localai_fa_ncols2": null,
-        "localai_fast_sample": null,
-        "localai_graph_arenas": null,
-        "localai_metal_fa_gqa": null,
-        "localai_metal_moe_fewrow": null,
-        "localai_mmq_few_start": null,
-        "localai_mmq_stream_k_order": null,
-        "localai_moe_group_small": null,
-        "localai_moe_prefetch": null,
-        "localai_moe_stream": null,
-        "localai_pdl_stage": null,
-        "localai_rdna35_fa_wmma_nogqa": null,
-        "localai_rdna35_q6k_mmq": null,
-        "localai_small_k_inclusive": null,
-        "localai_split_gate": null
-      },
-      "profile": true,
-      "set": "patches",
-      "best_for": "Most models."
-    },
-    {
-      "id": "patchesUpstream",
-      "name": "Upstream llama.cpp",
-      "description": "Every LocalAI speed patch off, to compare with or debug against upstream llama.cpp.",
-      "settings": {
-        "localai_drop_page_cache": false,
-        "localai_fa_ncols2": false,
-        "localai_fast_sample": false,
-        "localai_graph_arenas": false,
-        "localai_metal_fa_gqa": false,
-        "localai_metal_moe_fewrow": false,
-        "localai_mmq_few_start": false,
-        "localai_mmq_stream_k_order": false,
-        "localai_moe_group_small": false,
-        "localai_moe_prefetch": false,
-        "localai_moe_stream": false,
-        "localai_pdl_stage": false,
-        "localai_rdna35_fa_wmma_nogqa": false,
-        "localai_rdna35_q6k_mmq": false,
-        "localai_small_k_inclusive": false,
-        "localai_split_gate": false
-      },
-      "profile": true,
-      "set": "patches",
-      "best_for": "Speed comparisons and bug reports."
     },
     {
       "id": "bigMoe",
@@ -2565,7 +3489,7 @@
     "off_type": "none",
     "streams": {
       "option": "spec_max_streams",
-      "default": "on Automatic 1 for MTP and 0 for other drafters, else 4",
+      "default": "on Automatic 0, else 4",
       "fixed_default": "4",
       "doc": "Pause drafting while more than this many requests generate, and resume when the load drops. 0 never pauses. Set a higher number to let more requests draft, or set spec_mode to off to stop drafting."
     },
@@ -2586,7 +3510,13 @@
       {
         "id": "off",
         "label": "Off",
-        "doc": "No drafting. Every token comes from the model alone."
+        "doc": "No drafting at all: no draft model, no MTP and no drafting from the text. Writes spec_type: none."
+      },
+      {
+        "id": "auto",
+        "label": "Automatic",
+        "doc": "Nothing is set. LocalAI can draft from the text of the request and the answer, and stops where that does not pay.",
+        "unset": true
       },
       {
         "id": "ngram",
@@ -2668,5 +3598,351 @@
         "doc": "On unified memory, a memory-mapped model is held twice while it is copied to the GPU. Default lets llama.cpp skip mmap on integrated GPUs."
       }
     ]
-  }
+  },
+  "speed_rows": [
+    {
+      "id": "prompts",
+      "levels": [
+        "off",
+        "auto",
+        "max"
+      ],
+      "switches": [
+        {
+          "key": "localai_mmq_stream_k_order",
+          "changes_output": true,
+          "quality": "Tiles are summed in another order, so the last digits differ; in one Qwen4 test on an RTX 5090 only 2 of 18 greedy replies matched."
+        },
+        {
+          "key": "localai_fa_ncols2",
+          "changes_output": true,
+          "quality": "A different tile width; in one test on an RTX 5090 a 63-token prompt gave the same reply, and longer prompts matched for the first 20 and 61 tokens."
+        },
+        {
+          "key": "localai_hc_norm"
+        },
+        {
+          "key": "localai_mmq_fused_iq",
+          "changes_output": true,
+          "quality": "The last digits can differ from the unfused path, the size of a ubatch change; no KL figure is recorded."
+        },
+        {
+          "key": "localai_mmq_group"
+        },
+        {
+          "key": "localai_gdn_mma",
+          "changes_output": true,
+          "quality": "Greedy replies to 4K code prompts differed in all three paired runs; perplexity +0.080% on one test."
+        },
+        {
+          "key": "localai_ssm_conv_prefill"
+        },
+        {
+          "key": "localai_direct_pack"
+        },
+        {
+          "key": "localai_int8_dense",
+          "changes_output": true,
+          "quality": "Mean KL 0.012 to 0.013 against the exact path and the same top token at about 96% of positions (Qwen4-35B-A3B); 4 of 5 greedy replies differed on Thor.",
+          "maximum": true
+        },
+        {
+          "key": "localai_glue"
+        },
+        {
+          "key": "localai_gdn_ninfer",
+          "changes_output": true,
+          "quality": "Mean KL 0.0064 at a 4K and 0.0138 at a 16K context, the same top token at 98.3% and 96.3% (Qwen4-35B-A3B).",
+          "maximum": true
+        },
+        {
+          "key": "localai_gdn_heads",
+          "changes_output": true,
+          "quality": "Mean KL 0.0040 at a 4K and 0.0028 at a 16K context against the output without the switch, the same top token at 98.39% and 98.30% (NemoChonk Nano).",
+          "maximum": true
+        },
+        {
+          "key": "localai_qkv_conv"
+        },
+        {
+          "key": "localai_gdn_close_split"
+        },
+        {
+          "key": "localai_int8_dense_wide",
+          "changes_output": true,
+          "quality": "Mean KL 0.039 at a 4K and 0.053 at a 16K context against the default output, the same top token at 93.4% and 93.4%; a change of the batch size alone gives 0.040 and 0.053 on the same text (Qwen4-35B-A3B).",
+          "maximum": true
+        },
+        {
+          "key": "localai_int8_dense_band"
+        },
+        {
+          "key": "localai_ext_rows16",
+          "changes_output": true,
+          "quality": "Mean KL 0.020 at a 4K and 0.017 at a 16K context against the output with 32-bit streams, the same top token at 94.0% and 94.8% (Qwen4-35B-A3B); 0.0022 and 0.0020, 98.0% and 98.1% on NemoChonk Nano. On NVIDIA GB10: 0.071 and 0.060, 89.2% and 90.5% (Qwen4-35B-A3B); 0.036 and 0.032, 92.4% and 93.3% (NemoChonk Nano).",
+          "maximum": true
+        },
+        {
+          "key": "localai_ext_gdn"
+        },
+        {
+          "key": "localai_ext_hc_link"
+        },
+        {
+          "key": "localai_prefill_fusion"
+        },
+        {
+          "key": "localai_ext_hc_pre"
+        },
+        {
+          "key": "localai_ext_hc_gate_mma"
+        },
+        {
+          "key": "localai_ext_hc_gate_tile"
+        },
+        {
+          "key": "localai_ext_moe_fp4",
+          "changes_output": true,
+          "quality": "Mean KL 0.072 at a 4K and 0.061 at a 16K context against the default output, the same top token at 89.4% and 90.4%; against a reference with 8-bit activations it is as close as the default path (0.05 for both at both contexts) (Qwen4-35B-A3B).",
+          "maximum": true
+        },
+        {
+          "key": "localai_ext_hc_post"
+        },
+        {
+          "key": "localai_ext_ffn_post"
+        },
+        {
+          "key": "localai_ext_qsa_pick"
+        },
+        {
+          "key": "localai_ext_qsa_score"
+        },
+        {
+          "key": "localai_ext_qsa_kv_max"
+        },
+        {
+          "key": "localai_ext_moe_down"
+        },
+        {
+          "key": "localai_softcap_relu_sqr"
+        },
+        {
+          "key": "localai_prompt_chunk",
+          "changes_output": true,
+          "quality": "A change of the micro-batch alone (2048 to 1024) gives mean KL 0.040 at a 4K and 0.053 at a 16K context against the default output, the same top token at 93.0% and 93.3% (Qwen4-35B-A3B on GB10); the 4096 chunk gives 0.042 and 0.060, the same top token at 93.2% and 93.1%; with localai_ext_moe_fp4 on, the 4096 chunk against the 2048 chunk gives 0.071 and 0.062, the same top token at 89.3% and 89.9%.",
+          "maximum": true
+        },
+        {
+          "key": "localai_prompt_chunk_slots",
+          "changes_output": true,
+          "quality": "Only where localai_prompt_chunk gives a longer chunk: prompts read in a step next to decoding slots use the batch of the load before the chunk, so their output is that of a load without the chunk; prompts read alone use the chunk (see localai_prompt_chunk)."
+        }
+      ],
+      "quality": "Maximum turns its steps on only on the devices where they were measured: Jetson Thor and GB10 today. Output differs slightly: mean KL 0.006 to 0.014 against the exact path, same top token at 96% to 98% of positions; the wider int8 matrix multiplication adds a change about the size of a change of the batch size; the 16-bit residual streams add a change of that size or less; the NVFP4 expert kernel on DGX Spark adds a larger one, mean KL 0.061 to 0.072 against the default output (Qwen4-35B-A3B).",
+      "max_key": "localai_maximum_prompts"
+    },
+    {
+      "id": "replies",
+      "levels": [
+        "off",
+        "auto",
+        "max"
+      ],
+      "switches": [
+        {
+          "key": "localai_pdl_stage"
+        },
+        {
+          "key": "localai_mmq_few_start",
+          "changes_output": true,
+          "quality": "Mean KL 0.012 against the old path and the same top token at about 96% of positions, the size of a batch-shape change (Qwen4-35B-A3B)."
+        },
+        {
+          "key": "localai_moe_group_small",
+          "changes_output": true,
+          "quality": "No comparison of its output with the upstream kernel is recorded."
+        },
+        {
+          "key": "localai_fast_sample"
+        },
+        {
+          "key": "localai_graph_arenas"
+        },
+        {
+          "key": "localai_split_gate"
+        },
+        {
+          "key": "localai_small_k_inclusive"
+        },
+        {
+          "key": "localai_mmvq_geom",
+          "changes_output": true,
+          "quality": "The sum of a row is added in another order, so plain decode can differ in the last bits; MTP output was identical.",
+          "maximum": true
+        },
+        {
+          "key": "localai_li_small_tile",
+          "changes_output": true,
+          "quality": "Keys are rounded to half precision for 2 to 7 tokens, so greedy results can differ; seen on GB10 with MTP at 8K and 100K.",
+          "maximum": true
+        },
+        {
+          "key": "localai_fa_q4_0_rows",
+          "changes_output": true,
+          "quality": "A different kernel from the dense one, so a long greedy answer can diverge after a few dozen tokens."
+        },
+        {
+          "key": "localai_ngram_auto"
+        },
+        {
+          "key": "localai_mtp_lookup"
+        },
+        {
+          "key": "localai_expert_pf"
+        },
+        {
+          "key": "localai_moe_groups",
+          "changes_output": true,
+          "quality": "Not bit-identical for batches of 25 to 64 tokens: the last bits differ.",
+          "maximum": true
+        },
+        {
+          "key": "localai_nvfp4_mmvq_geom"
+        },
+        {
+          "key": "localai_ext_moe_few"
+        },
+        {
+          "key": "localai_ext_hc_few"
+        },
+        {
+          "key": "localai_q1_mmvq",
+          "changes_output": true,
+          "quality": "Mean KL 0.0002 against the kernels of the PrismML llama.cpp fork, the same top token at 99.2% (Bonsai 8B 1-bit, Jetson Thor)."
+        },
+        {
+          "key": "localai_ext_hc_few_pair"
+        },
+        {
+          "key": "localai_ext_q8_few"
+        },
+        {
+          "key": "localai_ext_hc_few_tr"
+        },
+        {
+          "key": "localai_result_batch"
+        },
+        {
+          "key": "localai_yield_park"
+        },
+        {
+          "key": "localai_kpool_reuse"
+        },
+        {
+          "key": "localai_kv_pad"
+        },
+        {
+          "key": "localai_mtp_wide"
+        },
+        {
+          "key": "localai_mmq_few_dense"
+        },
+        {
+          "key": "localai_mmq_few_short",
+          "changes_output": true,
+          "quality": "Not bit-identical: against the default kernels the largest relative difference of a matrix product was 2.9e-04 with 4 to 8 columns and 3.1e-07 with 9 to 24 columns; a greedy reply can differ."
+        },
+        {
+          "key": "localai_mtp_one_stream"
+        },
+        {
+          "key": "localai_mtp_vocab_paired"
+        },
+        {
+          "key": "localai_mtp_len_tune"
+        },
+        {
+          "key": "localai_gpu_sample_temp",
+          "changes_output": true,
+          "quality": "With the same seed, the GPU gives the CPU token in 100 percent of 1000 draws with top-k 40 and top-p 0.95, and in 93 percent of 200 draws without top-k. With min-p alone the token for a seed differs, because the candidates are in another order, but the token histograms agree with the CPU (chi-square 2.0 on 2 degrees of freedom). Qwen4-35B-A3B on Jetson Thor."
+        }
+      ],
+      "quality": "Maximum turns its steps on only on the devices where they were measured: Jetson Thor and GB10 today. Output can differ in the last bits, and a greedy reply can differ.",
+      "max_key": "localai_maximum_replies"
+    },
+    {
+      "id": "larger_than_memory",
+      "levels": [
+        "off",
+        "auto"
+      ],
+      "switches": [
+        {
+          "key": "localai_moe_stream"
+        },
+        {
+          "key": "localai_moe_prefetch"
+        },
+        {
+          "key": "localai_moe_cache_preload"
+        },
+        {
+          "key": "localai_prompt_sweep"
+        }
+      ],
+      "needs": "disk"
+    }
+  ],
+  "behaviors": [
+    {
+      "id": "balanced",
+      "name": "Balanced",
+      "description": "Everything on Automatic: LocalAI and llama.cpp pick the values for the hardware.",
+      "picks": {
+        "batch": "balanced",
+        "concurrency": "concurrencyDefault",
+        "promptCache": "promptCacheAuto",
+        "speed:prompts": "auto",
+        "speed:replies": "auto"
+      }
+    },
+    {
+      "id": "speedy",
+      "name": "Speedy",
+      "description": "Faster prompts and replies at the normal context: the speed steps on Maximum, which can change the output slightly.",
+      "picks": {
+        "batch": "balanced",
+        "concurrency": "concurrencyDefault",
+        "promptCache": "promptCacheAuto",
+        "speed:prompts": "max",
+        "speed:replies": "max"
+      }
+    },
+    {
+      "id": "longContexts",
+      "name": "Long contexts",
+      "description": "The model's full context (at most 128K tokens), the long-prompt batch and a large prompt cache.",
+      "picks": {
+        "batch": "longPrompts",
+        "concurrency": "concurrencyDefault",
+        "promptCache": "promptCacheLarge",
+        "speed:prompts": "auto",
+        "speed:replies": "auto"
+      },
+      "long_context": 131072
+    },
+    {
+      "id": "manyChats",
+      "name": "Many chats",
+      "description": "8 streams and a large prompt cache: several people or tools at once, and their chats stay cached.",
+      "picks": {
+        "batch": "balanced",
+        "concurrency": "streams8",
+        "promptCache": "promptCacheLarge",
+        "speed:prompts": "auto",
+        "speed:replies": "auto"
+      }
+    }
+  ]
 }

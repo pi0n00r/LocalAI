@@ -1,7 +1,7 @@
 // What the Activity tab of the notification inbox says about long-running
 // operations, as pure functions so the unit tests can check them without a
 // browser. The words come from two language files: `operate` (the verbs, the
-// phases and the add-on stages, shared with the Activity page so the two never
+// phases and the add-on stages, shared with the Changes page so the two never
 // word one operation differently) and `chats` (the few strings that exist only
 // in the inbox). `t` is a translator that can reach both.
 import { formatBytes } from './format.js'
@@ -101,6 +101,17 @@ export function reasonOf(op, t) {
   return op?.error || ''
 }
 
+// The server can omit the phase or report an add-on stage newer than the UI.
+export function phaseOf(op, t) {
+  if (op?.isQueued) return ''
+  if (op?.isAddon) {
+    const stage = op.stage || op.phase
+    return stage ? t(`activity.addonStage.${stage}`, { ...OP, defaultValue: '' }) : ''
+  }
+  const key = PHASE_KEYS[op?.phase]
+  return key ? t(key, OP) : ''
+}
+
 // The one line under the title:
 //   "Node 3 of 5 · Downloading · 1.2 / 1.9 GB · 48 MB/s"
 // A queued operation says it waits. The pieces a job does not report are left
@@ -128,10 +139,7 @@ export function detailOf(op, t) {
   if (op?.isAddon && op.fromVersion && op.toVersion) {
     parts.push(t('activity.upgradeVersions', { ...OP, from: op.fromVersion, to: op.toVersion }))
   }
-  const stage = op?.stage || op?.phase
-  let phaseText = ''
-  if (op?.isAddon) phaseText = stage ? t(`activity.addonStage.${stage}`, OP) : ''
-  else if (PHASE_KEYS[op?.phase]) phaseText = t(PHASE_KEYS[op.phase], OP)
+  const phaseText = phaseOf(op, t)
   // Only the managed-artifact path reports phases, so the server's own message
   // is all a legacy install has to say.
   const file = fileOf(op, t)
@@ -168,7 +176,7 @@ export function canCancel(op, cancelling = false) {
 // The finished operations "Recent" lists: the ones that completed, newest
 // first, within the last day, at most `max`. A cancelled operation is not a
 // result and a failed one that was dismissed was already read, so neither is
-// listed (the Activity page keeps both in its record). Add-on records have no
+// listed (the Changes page keeps both in its record). Add-on records have no
 // outcome of their own in this list beyond completed.
 export function recentRecords(history, { now = Date.now(), max = RECENT_MAX, maxAgeMs = RECENT_MAX_AGE_MS } = {}) {
   const seen = new Set()

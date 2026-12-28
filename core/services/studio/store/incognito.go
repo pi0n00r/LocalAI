@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"errors"
+	"sort"
 	"sync"
 	"time"
 
@@ -194,6 +196,15 @@ func (s *Incognito) Entries(ctx context.Context, chatID string, after int64, lim
 	return s.pick(chatID).Entries(ctx, chatID, after, limit)
 }
 
+// LastEntries implements session.TailStore.
+func (s *Incognito) LastEntries(ctx context.Context, chatID string, n int) ([]session.Entry, error) {
+	st := s.pick(chatID)
+	if t, ok := st.(session.TailStore); ok {
+		return t.LastEntries(ctx, chatID, n)
+	}
+	return st.Entries(ctx, chatID, 0, 0)
+}
+
 func (s *Incognito) SavePartial(ctx context.Context, chatID string, turn int, text string) error {
 	return s.pick(chatID).SavePartial(ctx, chatID, turn, text)
 }
@@ -210,12 +221,59 @@ func (s *Incognito) AddPendingFrom(ctx context.Context, principal, chatID, text 
 	return s.pick(chatID).AddPendingFrom(ctx, principal, chatID, text, sender)
 }
 
+func (s *Incognito) AddPendingTyped(ctx context.Context, principal, chatID, text string) (Pending, error) {
+	return s.pick(chatID).AddPendingTyped(ctx, principal, chatID, text)
+}
+
+func (s *Incognito) Stranded(ctx context.Context, lined bool) ([]ReapedTurn, error) {
+	out, err := s.Store.Stranded(ctx, lined)
+	if err != nil {
+		return nil, err
+	}
+	private, err := s.mem.Stranded(ctx, lined)
+	return append(out, private...), err
+}
+
+func (s *Incognito) AddPendingTo(ctx context.Context, principal, chatID, text string, to *session.Destination) (Pending, error) {
+	return s.pick(chatID).AddPendingTo(ctx, principal, chatID, text, to)
+}
+
+func (s *Incognito) AddPendingSetBy(ctx context.Context, principal, chatID, text string, to *session.Destination, by *session.SetBy) (Pending, error) {
+	return s.pick(chatID).AddPendingSetBy(ctx, principal, chatID, text, to, by)
+}
+
 func (s *Incognito) Pending(ctx context.Context, principal, chatID string) ([]Pending, error) {
 	return s.pick(chatID).Pending(ctx, principal, chatID)
 }
 
-func (s *Incognito) EditPending(ctx context.Context, principal, chatID, pendingID, text string) error {
-	return s.pick(chatID).EditPending(ctx, principal, chatID, pendingID, text)
+func (s *Incognito) EditPending(ctx context.Context, principal, chatID, pendingID, text string, typed bool, hold string) error {
+	return s.pick(chatID).EditPending(ctx, principal, chatID, pendingID, text, typed, hold)
+}
+
+func (s *Incognito) HoldPending(ctx context.Context, principal, chatID, pendingID, hold string, d time.Duration) (Pending, error) {
+	return s.pick(chatID).HoldPending(ctx, principal, chatID, pendingID, hold, d)
+}
+
+func (s *Incognito) ReleasePending(ctx context.Context, principal, chatID, pendingID, hold string) error {
+	return s.pick(chatID).ReleasePending(ctx, principal, chatID, pendingID, hold)
+}
+
+func (s *Incognito) OweStart(ctx context.Context, principal, chatID string) (bool, error) {
+	return s.pick(chatID).OweStart(ctx, principal, chatID)
+}
+
+func (s *Incognito) ForgetStart(ctx context.Context, principal, chatID string) error {
+	return s.pick(chatID).ForgetStart(ctx, principal, chatID)
+}
+
+func (s *Incognito) HoldsEnded(ctx context.Context) ([]ReapedTurn, error) {
+	out, err := s.Store.HoldsEnded(ctx)
+	private, merr := s.mem.HoldsEnded(ctx)
+	return append(out, private...), errors.Join(err, merr)
+}
+
+func (s *Incognito) DropEndedHolds(ctx context.Context, principal, chatID string) error {
+	return s.pick(chatID).DropEndedHolds(ctx, principal, chatID)
 }
 
 func (s *Incognito) CancelPending(ctx context.Context, principal, chatID, pendingID string) error {
@@ -310,8 +368,60 @@ func (s *Incognito) TruncateEntries(ctx context.Context, principal, chatID strin
 	return s.pick(chatID).TruncateEntries(ctx, principal, chatID, keep)
 }
 
+func (s *Incognito) PutTrace(ctx context.Context, principal, chatID string, t session.TurnTrace) error {
+	return s.pick(chatID).PutTrace(ctx, principal, chatID, t)
+}
+
+func (s *Incognito) TurnTrace(ctx context.Context, principal, chatID string, turn int) (session.TurnTrace, bool, error) {
+	return s.pick(chatID).TurnTrace(ctx, principal, chatID, turn)
+}
+
+func (s *Incognito) DropTraces(ctx context.Context, principal, chatID string) error {
+	return s.pick(chatID).DropTraces(ctx, principal, chatID)
+}
+
+func (s *Incognito) TraceTurns(ctx context.Context, principal, chatID string) ([]int, error) {
+	return s.pick(chatID).TraceTurns(ctx, principal, chatID)
+}
+
 func (s *Incognito) ClaimTurn(ctx context.Context, principal, chatID, runID string) error {
 	return s.pick(chatID).ClaimTurn(ctx, principal, chatID, runID)
+}
+
+func (s *Incognito) ClaimTurnFor(ctx context.Context, principal, chatID, runID string, l RunLimits) error {
+	return s.pick(chatID).ClaimTurnFor(ctx, principal, chatID, runID, l)
+}
+
+// RunsOf adds the turns of the chats kept in memory to the stored ones.
+func (s *Incognito) RunsOf(ctx context.Context, agent string) (RunCount, error) {
+	a, err := s.Store.RunsOf(ctx, agent)
+	if err != nil {
+		return a, err
+	}
+	b, err := s.mem.RunsOf(ctx, agent)
+	return RunCount{Agent: a.Agent + b.Agent, Server: a.Server + b.Server}, err
+}
+
+func (s *Incognito) JoinWaitLine(ctx context.Context, principal, chatID, agent string, max int, timeout time.Duration) (Waiter, error) {
+	return s.pick(chatID).JoinWaitLine(ctx, principal, chatID, agent, max, timeout)
+}
+
+func (s *Incognito) LeaveWaitLine(ctx context.Context, principal, chatID string) error {
+	return s.pick(chatID).LeaveWaitLine(ctx, principal, chatID)
+}
+
+func (s *Incognito) WaitLine(ctx context.Context, agent string) ([]Waiter, error) {
+	a, err := s.Store.WaitLine(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.mem.WaitLine(ctx, agent)
+	if err != nil {
+		return nil, err
+	}
+	out := append(a, b...)
+	sort.SliceStable(out, func(i, k int) bool { return out[i].Since.Before(out[k].Since) })
+	return out, nil
 }
 
 func (s *Incognito) ReleaseTurn(ctx context.Context, principal, chatID, runID string, status TurnStatus) error {

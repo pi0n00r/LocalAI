@@ -9,10 +9,12 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/labstack/echo/v4"
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/http/endpoints/localai"
+	"github.com/mudler/LocalAI/core/services/hosttelemetry"
 	"github.com/mudler/LocalAI/core/services/nodes"
 	"github.com/mudler/LocalAI/pkg/model"
 	"github.com/mudler/LocalAI/pkg/system"
@@ -44,6 +46,10 @@ var _ = Describe("SystemInformations memory", func() {
 			Models []map[string]any `json:"loaded_models"`
 		}
 		Expect(json.Unmarshal(rec.Body.Bytes(), &response)).To(Succeed())
+		for _, m := range response.Models {
+			Expect(m["live"]).To(HaveKeyWithValue("window_seconds", 10.0))
+			delete(m, "live")
+		}
 		Expect(response.Models).To(ConsistOf(
 			map[string]any{"id": "remote", "backend": "llama-cpp"},
 			map[string]any{"id": "stopped"},
@@ -76,6 +82,12 @@ var _ = Describe("SystemInformations distributed models", func() {
 			Models []map[string]any `json:"loaded_models"`
 		}
 		Expect(json.Unmarshal(rec.Body.Bytes(), &response)).To(Succeed())
+		for _, m := range response.Models {
+			if m["id"] == "local" {
+				Expect(m["live"]).To(HaveKeyWithValue("window_seconds", 10.0))
+				delete(m, "live")
+			}
+		}
 		return response.Models
 	}
 
@@ -96,6 +108,23 @@ var _ = Describe("SystemInformations distributed models", func() {
 		))
 	})
 
+	It("counts each worker once for a model with multiple replicas", func() {
+		now := time.Now().Truncate(time.Second)
+		h := hosttelemetry.NewWithClock(func() time.Time { return now })
+		h.StartLive("a", "m").Observe(100, false)
+		h.StartLive("b", "m").Observe(200, false)
+		now = now.Add(10 * time.Second)
+		app := newApp(func(context.Context) ([]nodes.NodeModel, error) {
+			return []nodes.NodeModel{
+				{ModelName: "m", NodeID: "a", State: "loaded", Live: h.Live("a", "m")},
+				{ModelName: "m", NodeID: "a", ReplicaIndex: 1, State: "loaded", Live: h.Live("a", "m")},
+				{ModelName: "m", NodeID: "b", State: "loaded", Live: h.Live("b", "m")},
+			}, nil
+		})
+		Expect(loadedIDs(app)).To(ContainElement(HaveKeyWithValue("live", And(
+			HaveKeyWithValue("output_tps", 30.0), HaveKeyWithValue("per_stream_tps", 15.0), HaveKeyWithValue("generating", 2.0),
+		))))
+	})
 	It("keeps the local list when the registry read fails", func() {
 		app := newApp(func(context.Context) ([]nodes.NodeModel, error) {
 			return nil, errors.New("registry down")
@@ -223,6 +252,19 @@ var _ = Describe("SystemInformations engine defaults", func() {
 		Expect(sw).To(HaveKeyWithValue("option", "localai_moe_group_small"))
 		Expect(sw).To(HaveKeyWithValue("detail", "q5_0,mxfp4"))
 		Expect(sw).To(HaveKeyWithValue("set_by", "default"))
+	})
+
+	It("carries the prompt cache size of the load", func() {
+		local := model.NewModel("local", "", &process.Process{})
+		local.SetEngineDefaults([]byte(`{"devices":[],"switches":[],"prompt_cache":{"ram_mib":6912,"queue_mib":3456,"set_by":"auto"}}`))
+		got := defaults(nil, local)["local"]
+		pc, _ := got["prompt_cache"].(map[string]any)
+		Expect(pc).To(HaveKeyWithValue("ram_mib", BeNumerically("==", 6912)))
+		Expect(pc).To(HaveKeyWithValue("queue_mib", BeNumerically("==", 3456)))
+		Expect(pc).To(HaveKeyWithValue("set_by", "auto"))
+
+		local.SetEngineDefaults([]byte(report))
+		Expect(defaults(nil, local)["local"]).ToNot(HaveKey("prompt_cache"))
 	})
 
 	It("carries the draft mode of a model with a drafter", func() {

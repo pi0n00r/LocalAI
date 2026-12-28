@@ -90,8 +90,6 @@
     "noText": "Bu dosyada gösterilecek metin yok.",
     "slide": "Slayt {{n}}",
     "notes": "Konuşmacı notları",
-    "pdfTitle": "PDF {{name}}",
-    "pdfFallback": "PDF burada görünmezse indir.",
     "htmlTitle": "{{name}} önizlemesi",
     "imageFailed": "Görsel gösterilemedi.",
     "zoomIn": "Tam boyutta göster",
@@ -104,7 +102,8 @@
     "officeTooLarge": "Bu dosya {{size}} boyutunun üzerinde, burada çizilemeyecek kadar büyük, bu yüzden metin gösteriliyor.",
     "slideOf": "Slayt {{n}} / {{total}}",
     "prevSlide": "Önceki slayt",
-    "nextSlide": "Sonraki slayt"
+    "nextSlide": "Sonraki slayt",
+    "expand": "Tam ekran"
   },
   "wellKnown": {
     "revert": "Önceki sürüme dön",
@@ -183,7 +182,8 @@
         "list": "Liste",
         "metric": "Metrik",
         "chats": "Son sohbetler",
-        "page": "Sayfa"
+        "page": "Sayfa",
+        "addon": "Eklenti"
       },
       "left": "{{count}} kaldı",
       "fromChats": "sohbetlerden",
@@ -305,6 +305,20 @@
         "nothingToRevert": "Dönülecek önceki bir sürüm yok.",
         "revertFailed": "Geri alma işe yaramadı.",
         "removeFailed": "Sayfa Ana sayfadan kaldırılamadı."
+      },
+      "addon": {
+        "from": "Eklentilerden",
+        "add": "Ekle",
+        "addNamed": "{{name}} ekle",
+        "loading": "Bileşen yükleniyor",
+        "failed": "Bu bileşen yüklenemedi",
+        "retry": "Tekrar dene",
+        "off": "{{name}} kapalı.",
+        "stopped": "{{name}} çalışmıyor.",
+        "removed": "{{name}} yüklü değil veya onu kullanamazsınız.",
+        "denied": "Eklentileri kullanamazsınız.",
+        "gone": "{{name}} artık bu bileşeni sunmuyor.",
+        "remove": "Bileşeni kaldır"
       }
     },
     "fields": {
@@ -399,6 +413,10 @@
           "label": "Sohbet arka planı",
           "help": "Sohbetlerinin arkasındaki bir renk, gradyan veya dosyalarından bir resim. Diğer sayfalar olduğu gibi kalır."
         },
+        "pageBackground": {
+          "label": "Diğer sayfalar",
+          "help": "Ana sayfa ve sohbet dışında her yerde geçerlidir."
+        },
         "look": {
           "label": "Görünüş",
           "help": "Yazı tipi, köşeler, mesajlar ve kod; sabit listelerden."
@@ -421,7 +439,12 @@
     "details": "Ayrıntılar",
     "bg": {
       "kind": "Arka plan türü",
+      "shape": "Şekil",
+      "linear": "Doğrusal",
+      "radial": "Radyal",
+      "grain": "Gren {{n}}%",
       "kinds": {
+        "theme": "Tema",
         "none": "Yok",
         "color": "Renk",
         "gradient": "Gradyan",
@@ -452,7 +475,84 @@
       "pickFailed": "Klasör okunamadı.",
       "pickEmpty": "Burada resim veya klasör yok.",
       "pickEmptyVideo": "Burada video veya klasör yok.",
-      "pickClose": "Kapat"
+      "pickClose": "Kapat",
+      "sheet": {
+        "title": "Arka planı seçin",
+        "previewLabel": "Arka plan önizlemesi",
+        "hello": "Günaydın",
+        "intensity": "Yoğunluk",
+        "blur": "Bulanıklık",
+        "veil": "Metin için perde",
+        "grain": "Tanecik",
+        "fitCover": "Doldur",
+        "fitContain": "Tamamını göster",
+        "search": "Ada göre ara",
+        "filters": "Filtre",
+        "filter": {
+          "all": "Tümü",
+          "image": "Resimler",
+          "video": "Videolar",
+          "mine": "Benimkiler"
+        },
+        "sort": "Sırala",
+        "sorts": {
+          "recent": "En yeniler",
+          "name": "Ad"
+        },
+        "shown": "{{total}} içinden {{shown}} gösteriliyor",
+        "loading": "Dosyalar yükleniyor…",
+        "drop": "Yüklemek için bırakın",
+        "loadMore": "Daha fazla yükle",
+        "emptyTitle": "Dosyalarınızda resim veya video yok",
+        "emptyHint": "Bir dosyayı buraya sürükleyin ya da Yükle'yi kullanın. Resimler (png, jpg, webp, gif, avif) ve videolar (mp4, webm, mov) olur; tür dosyadan anlaşılır.",
+        "uploadOne": "Dosya yükle",
+        "noMatch": "“{{q}}” için sonuç yok",
+        "noneHere": "Henüz bu türde bir şey yok.",
+        "listFailed": "Dosyalarınız okunamadı.",
+        "retry": "Yeniden dene",
+        "gridLabel": "Kullanılabilir arka planlar",
+        "keyMove": "taşı",
+        "keyEnter": "Enter",
+        "keyChoose": "seçer",
+        "keySearch": "ara",
+        "apply": "Uygula",
+        "cancel": "İptal",
+        "notApplied": "önizleme, henüz uygulanmadı",
+        "uploading": "{{total}} dosyadan {{done}}. yükleniyor…",
+        "videoBadge": "Video",
+        "kind": {
+          "image": "Resim",
+          "video": "Video"
+        },
+        "change": "Değiştir",
+        "remove": "Kaldır",
+        "special": {
+          "upload": {
+            "name": "Yükle",
+            "sub": "veya buraya sürükleyin"
+          },
+          "theme": {
+            "name": "Varsayılan",
+            "sub": "Temayı izler"
+          },
+          "none": {
+            "name": "Yok",
+            "sub": "Düz sayfa"
+          },
+          "color": {
+            "name": "Renk",
+            "sub": "Düz renk"
+          },
+          "gradient": {
+            "name": "Gradyan",
+            "sub": "İki renk"
+          }
+        },
+        "uploadFailed_one": "{{count}} dosya yüklenemedi.",
+        "uploadFailed_other": "{{count}} dosya yüklenemedi.",
+        "ignored_one": "{{count}} dosya atlandı: resim veya video kullanın.",
+        "ignored_other": "{{count}} dosya atlandı: resim veya video kullanın."
+      }
     },
     "nav": {
       "title": "Gezinme",
@@ -483,7 +583,8 @@
         "group": "grup",
         "page": "sayfa",
         "chat": "sohbet",
-        "url": "bağlantı"
+        "url": "bağlantı",
+        "addon": "eklenti"
       },
       "add": {
         "page": "Sayfa",

@@ -26,7 +26,7 @@ import (
 )
 
 // Kind is the kind of an item. The key of an item is "<kind>:<name>", the id
-// the Updates page already uses.
+// the Changes page already uses.
 type Kind string
 
 const (
@@ -71,6 +71,9 @@ type Source string
 const (
 	SourceManual Source = "manual"
 	SourceAuto   Source = "auto"
+	// SourceAssistant is a run a tool of the LocalAI Assistant started for a
+	// person. It behaves as a manual one.
+	SourceAssistant Source = "assistant"
 )
 
 // RunState is the state of a run.
@@ -185,12 +188,14 @@ type Item struct {
 	// run was requested (for an add-on the digest of its candidate). A later
 	// change of the target fails the item as stale instead of installing
 	// something nobody looked at.
-	ExpectedTo  string      `json:"expected_to,omitempty"`
-	Phase       Phase       `json:"phase"`
-	Progress    int         `json:"progress"`
-	Message     string      `json:"message,omitempty"`
-	ErrorKey    string      `json:"error_key,omitempty"`
-	Error       string      `json:"error,omitempty"`
+	ExpectedTo string `json:"expected_to,omitempty"`
+	Phase      Phase  `json:"phase"`
+	Progress   int    `json:"progress"`
+	Message    string `json:"message,omitempty"`
+	ErrorKey   string `json:"error_key,omitempty"`
+	Error      string `json:"error,omitempty"`
+	// Resolved is derived for the reader. The recorded phase and error remain historical.
+	Resolved    bool        `json:"resolved,omitempty"`
 	Retryable   bool        `json:"retryable"`
 	Cancellable bool        `json:"cancellable"`
 	JobID       string      `json:"job_id,omitempty"`

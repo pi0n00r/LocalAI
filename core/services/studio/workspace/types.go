@@ -382,6 +382,10 @@ type View struct {
 	// Notes are plain sentences for the prompt: what the product left out of
 	// this view for this turn. They grant nothing.
 	Notes []string
+	// History names the history that the revisions of the view count in: the
+	// identity of the store and the last purge that may have touched the view. It is opaque, and the store
+	// that made the view fills it in. See ViewKey.
+	History string
 }
 
 // HistoryQuery selects change sets for History.
@@ -557,6 +561,13 @@ type GrantTree interface {
 	// live folder p, sorted by path and principal. Only the admin may call it
 	// (ErrNotAdmin). A missing folder is ErrNotFound.
 	GrantsBelow(ctx context.Context, admin Actor, p string) ([]NodeGrant, error)
+}
+
+// FolderWalker is a Store that walks the folders below a folder with a few
+// queries, not one List for each folder. Call WalkFolders, which also serves a
+// store without it.
+type FolderWalker interface {
+	WalkFolders(ctx context.Context, a Actor, p string, limit int, enter func(dir string, level int) bool) (listed int, more bool, err error)
 }
 
 // Tx is an open change set. Use only its methods until Commit or Rollback.

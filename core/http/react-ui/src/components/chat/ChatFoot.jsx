@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 // eslint-disable-next-line no-unused-vars -- Trans is used as JSX
 import { Trans, useTranslation } from 'react-i18next'
 // eslint-disable-next-line no-unused-vars
-import { Link } from 'react-router-dom'
-import { useAuth } from '../../context/AuthContext'
+import WorkerRef from '../entity/WorkerRef'
 import Icon from '../Icon'
 // eslint-disable-next-line no-unused-vars
 import Popover from '../Popover'
@@ -15,9 +14,11 @@ import { averageSpeed, liveRate, speedView, speedValue } from '../../utils/chatF
 import { formatDuration } from '../../utils/toolLabels'
 import { goalProgress } from '../../utils/chatGoal'
 import { nodeLabel } from '../../utils/inferenceCall'
-import { levelOf } from '../../utils/chatReach'
+import { LEVEL_TONE, levelOf } from '../../utils/chatReach'
 // eslint-disable-next-line no-unused-vars -- used as JSX
-import { PrivacyButton, PrivacyPanel, ShieldGlyph } from './PrivacyShield'
+import { ShieldGlyph } from './PrivacyShield'
+// eslint-disable-next-line no-unused-vars -- used as JSX
+import PrivacyControl from './PrivacyControl'
 
 // How often the line reads the pace of a stream: at most twice a second, so
 // the speed does not jitter with every piece.
@@ -64,10 +65,7 @@ export default function ChatFoot({ state, status, model, backend, hint, chat, sh
   // The privacy panel: opened from the shield, or from the last row of the
   // context box (then it opens over the shield).
   const [privOpen, setPrivOpen] = useState(false)
-  const privAnchor = useRef(null)
-  const privBodyRef = useRef(null)
   const shield = reach && reach.loaded ? levelOf(reach.failed ? null : reach.reach) : null
-  const { isAdmin } = useAuth()
   const running = state.busy && state.key !== 'sending'
   const progress = goalProgress(goal)
   const live = useLiveRate(running, chat.readPace)
@@ -77,11 +75,11 @@ export default function ChatFoot({ state, status, model, backend, hint, chat, sh
   // Escape closes the details and nothing else: the page stops a running turn
   // on Escape, so the key is marked as used before it gets there.
   useEffect(() => {
-    if (!open && !privOpen) return undefined
+    if (!open) return undefined
     const onKey = (e) => { if (e.key === 'Escape') e.preventDefault() }
     document.addEventListener('keydown', onKey, true)
     return () => document.removeEventListener('keydown', onKey, true)
-  }, [open, privOpen])
+  }, [open])
 
   // The details take focus when they open, so Tab and Escape work from there.
   useEffect(() => {
@@ -89,13 +87,7 @@ export default function ChatFoot({ state, status, model, backend, hint, chat, sh
     const raf = requestAnimationFrame(() => bodyRef.current?.focus({ preventScroll: true }))
     return () => cancelAnimationFrame(raf)
   }, [open, phone])
-  useEffect(() => {
-    if (!privOpen || phone) return undefined
-    const raf = requestAnimationFrame(() => privBodyRef.current?.focus({ preventScroll: true }))
-    return () => cancelAnimationFrame(raf)
-  }, [privOpen, phone])
   const openPrivacy = () => { setOpen(false); setPrivOpen(true) }
-  const onPrivacyAction = (action) => { setPrivOpen(false); onReachAction?.(action) }
 
   const word = state.key !== 'tool' ? t(`foot.state.${state.key}`)
     : state.verb && state.verb !== 'used' ? t(`foot.tool.${state.verb}`) : t('foot.state.tool', { tool: state.tool })
@@ -149,21 +141,9 @@ export default function ChatFoot({ state, status, model, backend, hint, chat, sh
       onClose={() => setOpen(false)}
     />
   )
-  const privacy = shield && (
-    <PrivacyPanel
-      level={shield}
-      reasons={reach.failed ? [] : reach.reach?.reasons || []}
-      phone={phone}
-      isAdmin={isAdmin}
-      bodyRef={privBodyRef}
-      onClose={() => setPrivOpen(false)}
-      onAction={onPrivacyAction}
-    />
-  )
-
   return (
     <div className="cx-foot" data-testid="chat-foot">
-      {shield && <PrivacyButton level={shield} open={privOpen} buttonRef={privAnchor} onClick={() => setPrivOpen(v => !v)} />}
+      <PrivacyControl level={shield} reasons={reach?.failed ? [] : reach?.reach?.reasons || []} open={privOpen} setOpen={setPrivOpen} onAction={onReachAction} />
       <span className="cx-foot__state" data-testid="chat-state" data-state={state.key} data-tone={state.tone} data-busy={state.busy || undefined} data-quiet={(quiet && !state.busy) || undefined}>
         <span className="cx-foot__mark" aria-hidden="true">
           {state.icon ? <Icon name={state.icon} spin={state.icon === 'spinner'} /> : <i className="cx-foot__dot" />}
@@ -177,7 +157,7 @@ export default function ChatFoot({ state, status, model, backend, hint, chat, sh
               t={t}
               i18nKey={nodeKey}
               values={{ node: nodeName }}
-              components={{ node: <NodeRef id={node} /> }}
+              components={{ node: <WorkerRef bare className="cx-node" data-testid="chat-node" title={node} id={node} /> }}
             />
             </span>
           )}
@@ -232,31 +212,7 @@ export default function ChatFoot({ state, status, model, backend, hint, chat, sh
           {details}
         </SidePane>
       )}
-      {shield && !phone && (
-        <Popover anchor={privAnchor} open={privOpen} onClose={() => setPrivOpen(false)} ariaLabel={t(`privacy.level.${shield}.label`)} className="cx-pop-surface">
-          {privacy}
-        </Popover>
-      )}
-      {shield && phone && (
-        <SidePane open={privOpen} title={t(`privacy.level.${shield}.label`)} onClose={() => setPrivOpen(false)} className="cx-pop-sheet" testId="chat-privacy-sheet">
-          {privacy}
-        </SidePane>
-      )}
     </div>
-  )
-}
-
-// A worker node by name. The title keeps the ID. An admin gets a link to the
-// node's page; the page is for admins only, so anyone else gets plain text,
-// not a link that sends them back to the home page.
-// eslint-disable-next-line no-unused-vars -- used as JSX
-function NodeRef({ id, children }) {
-  const { isAdmin } = useAuth()
-  if (!isAdmin) return <span className="cx-node" data-testid="chat-node" title={id}>{children}</span>
-  return (
-    <Link className="cx-node" data-testid="chat-node" title={id} to={`/app/nodes/${encodeURIComponent(id)}`}>
-      {children}
-    </Link>
   )
 }
 
@@ -298,7 +254,7 @@ function MeterDetails({ bodyRef, meter, usage, model, backend, speed, average, f
   const rows = [
     model && { key: 'model', label: t('foot.details.model'), value: model, title: model, mono: true },
     backend && { key: 'backend', label: t('foot.details.backend'), value: backend, title: backend, mono: true },
-    usage?.node && { key: 'node', label: t('foot.details.node'), value: <NodeRef id={usage.node}>{nodeName}</NodeRef>, title: nodeName, mono: !usage.node_name },
+    usage?.node && { key: 'node', label: t('foot.details.node'), value: <WorkerRef bare className="cx-node" data-testid="chat-node" title={usage.node} id={usage.node}>{nodeName}</WorkerRef>, title: nodeName, mono: !usage.node_name },
     { key: 'in', label: t('foot.details.tokensIn'), value: n(usage?.used || 0) },
     usage?.completion > 0 && { key: 'out', label: t('foot.details.tokensOut'), value: n(usage.completion) },
     firstTokenMs !== null && firstTokenMs !== undefined && { key: 'ttft', label: t('foot.details.firstToken'), value: formatDuration(firstTokenMs, t, lng) },
@@ -358,7 +314,7 @@ function MeterDetails({ bodyRef, meter, usage, model, backend, speed, average, f
       <footer className="cx-pop__foot">
         {onPrivacy
           ? (
-            <button type="button" className="cx-meter-pop__privacy" data-tone={shield === 'local' ? 'ok' : shield === 'tools' ? 'warn' : 'error'} data-testid="chat-meter-privacy" onClick={onPrivacy}>
+            <button type="button" className="cx-meter-pop__privacy" data-tone={LEVEL_TONE[shield]} data-testid="chat-meter-privacy" onClick={onPrivacy}>
               <ShieldGlyph level={shield} />
               <span>{t('foot.details.privacy', { label: shieldLabel })}</span>
             </button>

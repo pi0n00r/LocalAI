@@ -330,7 +330,15 @@ The install dialog shows, before you confirm:
 - the host operations the add-on asks for, in the same step as for a library
   add-on. A local file is never official, so the official-only blanket approval
   grants it nothing;
-- the notice "Local file, unsigned".
+- the notice "Local file, unsigned";
+- the operations that this deployment cannot run, in a separate block ("not
+  available on this deployment"). On a deployment with distributed mode or
+  separate add-on roles, these are the node-bound operations. An optional one is
+  listed and cannot be approved; the install goes on without it. A required one
+  blocks the install. The same block shows in the upgrade approval. **Host
+  access** refuses to add such an operation to an add-on, and still lets you keep
+  or remove one that the add-on holds. See [Host
+  policy]({{% relref "/addons/contract-reference/host-policy#the-install-step" %}}).
 
 ### Unsigned files that ask for control
 
@@ -383,7 +391,9 @@ the zip. The server checks the file and shows the install dialog. Then:
 - An add-on that came from a library, or from a signed file, and one that came
   from an unsigned zip have different trusted identities. When the add-on has
   retained data, the owner refuses a switch between them. To switch, uninstall
-  the add-on and delete its data, then install the other one.
+  the add-on and delete its data, then install the other one. The one exception
+  is that an administrator can [move an uploaded add-on to a
+  library](#move-an-uploaded-add-on-to-a-library) and keep the data.
 
 From a terminal, `local-ai addons inspect <file>` checks a zip on your machine
 and prints what it holds. `local-ai addons install <file>` checks it, uploads it
@@ -407,18 +417,31 @@ bundle states. A bundle that states no signer is refused. The server uses the
 public Sigstore trust root, so a host with no copy of it needs network access
 for this step.
 
-A transparency entry that the server **cannot verify** is not a missing entry.
-For example, a test bundle may contain a promise signed by a log key the server
-does not trust. Without that key the server cannot distinguish a valid promise
-from a damaged one, even if the package digest and payload signature match.
-Such a file is refused; there is no one-file approval for it. An unknown
-publisher is not evidence that the log entry is valid. Uploading the file
-never makes its certificate authority or log key trusted.
-
 For a **new** add-on with no prior installation, retained data or inherited
-grants, an authenticated administrator may see **Publisher unverified**. This
-is available only if the transparency entry is absent and every other required
-signature, payload and compatibility check passes. Compare the whole-file
+grants, an authenticated administrator may see **Publisher unverified** in two cases:
+
+- The transparency entry is absent, but the currently valid signing certificate,
+  SCT, identity and payload signature pass the host's other checks.
+- For a compatible bundle from an unfamiliar authority, the payload signature
+  matches the exact OCI digest using the public key in the file. The publisher
+  and transparency entry **are not verified**. Upload only the ZIP; no key,
+  trust root or extra setting is needed. A signature made by an attacker with
+  their own key can pass this integrity check. Approve only a file you obtained
+  independently and intended to install.
+
+This second case is limited to a current P-256 code-signing leaf, one SCT and
+one SHA-256 hashedrekord inclusion promise from unfamiliar authorities. The
+owner checks the signature, certificate identity claims against the stated
+policy, and the log record’s certificate, signature and digest bindings. It
+cannot authenticate the certificate issuer, SCT, log promise or signing time:
+consistent forgeries are indistinguishable from genuine private-authority
+signatures. The publisher's claims confer no signer or library privileges.
+The ordinary host trust must be available to distinguish unfamiliar keys.
+Known issuer or log conflicts, configured library claims, expired certificates,
+additional entries, inclusion proofs and unsupported formats are refused
+rather than dropping evidence. Ordinary verified installs are unchanged.
+
+Compare the whole-file
 SHA-256 and the file-supplied ID and version. **Allow this file once** does
 not install anything. Select the operations, review their credential hosts,
 approve the permissions, then choose **Confirm install**. Cancelling leaves
@@ -476,9 +499,79 @@ release installed records only the label, and only the label is compared.
 Otherwise the install is refused with `identity_changed`
 or `incompatible_data_format`. Data that an unsigned zip wrote is not given to a
 signed file, also after an uninstall that kept the data. Delete the data to
-switch.
+switch, or [move the add-on to a library](#move-an-uploaded-add-on-to-a-library)
+that offers it.
 
 `local-ai addons inspect` and `local-ai addons install` read add-on zips only.
+
+### Move an uploaded add-on to a library
+
+You installed an add-on from an unsigned zip, and a library now offers a signed
+release of it. An install or upgrade from that library is refused, because the
+new publisher would get data that another package wrote. As an administrator you
+can approve exactly that, once: on the page of the add-on, select **Move to this
+library**. The button shows only for an add-on from an unsigned file that a
+library with a required signature lists.
+
+The dialog names where the add-on comes from now and where it moves to, with the
+signer and the host operations that the new package asks for. Tick that the new
+publisher gets all the data of the add-on, then select **Move**.
+
+The server moves the data only when all of these are true:
+
+- The installed package, or the package that wrote the retained data, came from
+  a file with no signature. A signed file, a file that you allowed once with
+  **Publisher unverified** and a library package do not qualify. Data never
+  moves between two signed publishers: a move is also refused when an earlier
+  installed version of the add-on was signed by someone else.
+- The target is a signed release of a configured and enabled library, of the
+  same add-on. The signature passes the policy of the library, or a publisher
+  that you [enrolled]({{% relref "/addons/manage-addons" %}}#trusted-publishers) for it.
+- The version is not older. Versions compare as semantic versions, so `0.4.0` is
+  newer than `0.3.6-dev.4`.
+- The data format is the same or newer.
+- Host grants can be changed: sign-in is on and the deployment does not lock
+  them.
+
+What a move does:
+
+1. It takes a [recovery backup]({{% relref "/addons/manage-addons" %}}#backups).
+   When the backup fails, nothing changes.
+2. It upgrades the add-on in place, without an uninstall. The agent choices,
+   connections, permissions and notices of every person stay, and the add-on
+   stays on or off.
+3. Operations that were approved for the uploaded package alone, such as
+   operations that control the instance and registry credential hosts, need your
+   approval again.
+4. When the new package does not start, the server puts the backup back and the
+   previous version runs again, also when the new package uses a newer data
+   format.
+5. The install journal of the owner records the move: who, when, and the old and
+   new origin, version and digest.
+
+The move is one way. The data cannot go back to an unsigned file, and a backup
+taken before the move cannot be restored while the add-on comes from the
+library.
+
+The page offers the move for an installed add-on. For retained data of an add-on
+that you removed, install the same file again and then move it, or use the API.
+
+Only your own browser session can move data. An API key, a bearer token, an MCP
+session, an agent, an add-on, an automatic update, the install queue and a
+preinstall file cannot. The API is the host access API:
+
+- `POST /api/addons/host-grants/preview` with `"move": true`, `sourceId`,
+  `addonId` and `version`. The answer has `move.previousReceipt`, which names the
+  package that the data comes from.
+- `POST /api/addons/host-grants/install` with the approval, action `upgrade`
+  (`install` for retained data) and
+  `"move": {"previousReceipt": "...", "confirm": true}`. The header
+  `X-LocalAI-Confirm` is `addonId@digest@previousReceipt`.
+
+The approval holds for the two packages that the preview showed. When either one
+changed in the meantime, the answer is `approval_stale`. Other refusals are
+`move_source_not_upload`, `move_target_unverified`, `move_other_addon`,
+`move_version_older`, `move_other_publisher` and `incompatible_data_format`.
 
 ### Going back to an older LocalAI
 
@@ -487,8 +580,8 @@ before signed files and privileged operations does not know. That LocalAI
 refuses a file with an unknown field as a whole:
 
 - `host-grants.json` gets them when an administrator approves a privileged
-  operation (such as `credentials.set`, `branding.set` or `setup.complete`) or
-  the registry hosts of `credentials.set`. The older LocalAI starts, logs that
+  operation (such as `credentials.set`, `p2p.relays.credential.set`, `branding.set` or
+  `setup.complete`) or the hosts of `credentials.set` or `p2p.relays.credential.set`. The older LocalAI starts, logs that
   the host grants store is unreadable, and no add-on can call any host
   operation.
 - `sources.json` gets them when an install from a signed file adds its library.
@@ -561,7 +654,11 @@ The owner refuses a file, with the rule it broke as the error type, when:
 
 The add-on package rules apply after that, as for a library package: the
 manifest against the host, the executable, the UI files, the icon and the skills.
-The owner sets the file modes itself.
+A manifest that needs a newer LocalAI or another UI SDK range is 403 with the
+error type `needs_newer_host` or `sdk_incompatible`, as
+[Feature level]({{% relref "/addons/contract-reference/manifest#feature-level" %}})
+and [SDK versions]({{% relref "/addons/contract-reference/manifest#sdk-versions" %}})
+describe. The owner sets the file modes itself.
 
 In a deployment with a separate owner, you upload to any frontend. The frontend
 keeps no copy: it sends the bytes to the owner in chunks of 1 MiB over the
@@ -651,6 +748,12 @@ verify the signature: the host that installs the bundle does that, with its own
 trust root and the signer it expects. Nothing signs `localai-bundle.json`, so
 the signer it names is only a claim of who made the file.
 
+An image can have more than one signature, for example after the signing
+repository was renamed. An install from a library accepts it when one of the
+signatures satisfies the signer policy by itself. A bundle holds one signature:
+the export takes the one that satisfies the policy of the library, or the first
+one when none does.
+
 A bundle is limited to 512 MiB and 10000 files. Install it with
 [Install from file](#install-a-signed-file), or at start with a preinstall file.
 `local-ai addons install` does not read signed bundles.
@@ -688,9 +791,9 @@ with an add-on already there. Name the file with `--addon-preinstall` or
 |---|---|
 | `trustedRoot` | Required. A Sigstore trusted root file, at most 1 MiB. Signatures are verified against it, offline. |
 | `id`, `bundle` | The add-on and the absolute path of its signed bundle. At most 32 add-ons, each listed once. |
-| `library` | The library the bundle belongs to. `id`, `url` (`oci://` or `https://`), `issuer` and `identity` are required. `channel` must be the channel the bundle was exported from, or empty when it has none. The bundle's signature must satisfy this `issuer` and `identity`, whatever the bundle states. |
+| `library` | The library the bundle belongs to. `id`, `url` (`oci://` or `https://`), `issuer` and either an exact `identity` or an anchored `identityRegex` are required. A pattern requires `sourceRepository` (an exact HTTPS caller repository); an exact identity can also pin the caller. `channel` must be the channel the bundle was exported from, or empty when it has none. The bundle's signature must satisfy this deployment signer policy, whatever the bundle states. |
 | `required` | Optional. `true` stops anyone from turning off, removing or purging the add-on. See [Required add-ons](#required-add-ons). |
-| `credentialHosts` | Optional. The registry hosts for which the add-on may set a credential with `credentials.set`, when the policy file grants that operation. They apply only to the package that matches `library`. It takes `host` or `host:port` names, without a scheme, path, wildcard or user. See [Registry credentials]({{% relref "/addons/contract-reference/host-operations#registry-credentials" %}}). |
+| `credentialHosts` | Optional. The hosts for which the add-on may set a credential with `credentials.set` (registry hosts) or `p2p.relays.credential.set` (the hosts of relays), when the policy file grants that operation. For a relay, the host is the DNS name or IP address of the relay address, without a port; name it that way. They apply only to the package that matches `library`. It takes `host` or `host:port` names, without a scheme, path, wildcard or user. See [Registry credentials]({{% relref "/addons/contract-reference/host-operations#registry-credentials" %}}). |
 
 The file is at most 64 KiB and is read once. An unknown, repeated or `null`
 field, a relative path or an invalid value stops the start.
@@ -901,6 +1004,7 @@ routes, so they do not need the add-ons owner to run. On a frontend they go to t
 |---|---|
 | `GET /api/library/sources` | List every source of all kinds, tombstones included |
 | `POST /api/library/sources` | Add a source: `{"kind": "addon\|backend\|model", "url": "...", "id": "...", "name": "...", "format": "library\|gallery", "issuer": "...", "identity": "...", "identity_regex": "...", "source_repository": "..."}`. `id`, `name`, `format`, `issuer`, `identity`, `identity_regex` and `source_repository` are optional. `issuer` and `identity` go together and apply to an `oci://` add-on library only: its artifact must then be signed by that issuer and that exact identity, for example `{"kind": "addon", "url": "oci://registry.example/fixture-addon/library:1", "issuer": "https://issuer.example", "identity": "signer@registry.example"}`. One without the other, or either on another kind of source, is `400`. `identity_regex` can take the place of `identity` only together with `source_repository` (see [Signer identity pattern for an add-on library](#signer-identity-pattern-for-an-add-on-library)); a pattern alone is `400`. The same kind and URL twice, or a taken id, is `409`. An add-on library at an `http` address of this machine is `400`: the owner refuses packages that do not come over `https`, so such a library would never list anything |
+| `PUT /api/library/sources/{id}` | Change a source: `{"url": "...", "mirrors": [...]}`. A field you leave out stays as it is, and one of them must be set. A new `url` is checked as `POST` checks it (`400`), is `409` when another source of the same kind has it, and is stored at once. What was fetched from the old address is dropped, and the source is read again from the new one. The `url` of a fixed source, one a signed package approved, cannot be changed (`409`). `mirrors` replace the mirrors of a model or backend source; an empty list clears them |
 | `POST /api/library/sources/{id}/enable` | Turn a source on. This also brings back a removed default |
 | `POST /api/library/sources/{id}/disable` | Turn a source off without removing it |
 | `DELETE /api/library/sources/{id}` | Remove a source. A default leaves a tombstone |
@@ -1158,7 +1262,7 @@ and runs for at most one hour. Installing again from the same library is a reins
 
 The Backends page marks a backend that came from a library with the library ID, and the
 detail view shows the digest that `metadata.json` pinned. A backend of a gallery has no
-mark, and the gallery update check is the one of the Updates page.
+mark, and the gallery update check is the one of the Changes page.
 
 When the cached index of the library lists a different build than the one installed, the
 backend shows "Update available" and an Update button in its row. The check is

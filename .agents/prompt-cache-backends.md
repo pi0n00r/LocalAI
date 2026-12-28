@@ -37,8 +37,8 @@ The llama.cpp backend is the reference implementation.
 | `LOCALAI_PROMPT_CACHE_MIN_REUSE` | Write a prefix only after this many requests shared it | 2 |
 | `LOCALAI_PROMPT_CACHE_QUOTA_MIB` | Most one namespace may keep in your directory, 0 = none | 0 |
 | `LOCALAI_PROMPT_CACHE_MAX_SIZE_MIB` | Cap of your model directory, 0 = none | 0 |
-| `LOCALAI_PROMPT_CACHE_LOW_FREE_MIB` | Low free-space watermark, 0 = max(15% of the filesystem, 10 GiB) | 0 |
-| `LOCALAI_PROMPT_CACHE_CRITICAL_FREE_MIB` | Critical free-space watermark, 0 = 5% | 0 |
+| `LOCALAI_PROMPT_CACHE_LOW_FREE_MIB` | Low free-space watermark, 0 = 15% of the filesystem clamped between 10 GiB and 50 GiB | 0 |
+| `LOCALAI_PROMPT_CACHE_CRITICAL_FREE_MIB` | Critical free-space watermark, 0 = 5% of the filesystem, at most 10 GiB | 0 |
 | `LOCALAI_PROMPT_CACHE_MAX_CHECKPOINTS` | Most recurrent checkpoints per entry (hybrid models) | 3 |
 | `LOCALAI_PROMPT_CACHE_LOAD_OVERHEAD_MS` | Fixed cost of one load in the read-or-recompute gate | 50 |
 
@@ -114,7 +114,6 @@ and the e2e spec with `BACKEND_BINARY` pointing at its `run.sh`.
 
 | Backend | State | Cost to adopt |
 |---|---|---|
-| `turboquant`, `bonsai`, `olala` (llama.cpp forks) | They build the same `grpc-server.cpp` and `prepare.sh`, so the request handling, `Free()` and the policy header are already in. Their Makefiles drop `patches/` (the fork trees differ), so 0006 and 0007 are not applied: `LOCALAI_HAS_PROMPT_CACHE_DISK` is 0 and the tier stays off. | Small to medium per fork: port 0006 and 0007 into the fork's own `patches/`. Feasible when the fork's server keeps upstream's prefix hash chain (#32154) and `server-slot-sched.*`. |
 | `ik-llama-cpp` | Its own `grpc-server.cpp` and server; no disk tier. | Medium: the fork's server predates the upstream prompt cache layout, so 0006 does not apply; follow this contract with its slot save/restore API. |
 | vLLM, SGLang | Python engines with their own prefix caches. | Separate effort: an LMCache-style connector that maps the salt to the cache key and writes under the layout above. |
 | Other backends | No prompt cache. | Not applicable. |

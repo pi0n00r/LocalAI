@@ -58,6 +58,9 @@ type Actor struct {
 	// HumanSurface is set for a request from a browser session that carries
 	// the confirmation header; an API key or an MCP call is not one.
 	HumanSurface bool
+	// Via is how the change was asked for, for the change log
+	// (galleryop.Source).
+	Via string
 }
 
 // Fetcher fetches marketplaces and plugins. *fetch.Fetcher implements it;
@@ -112,6 +115,12 @@ type Options struct {
 	// included, so an administrator who turns the feature off for a user
 	// stops the plugins of that user at once. Nil allows everyone.
 	Allowed func(ctx context.Context, principal string) bool
+	// SealKey returns the key that seals the secret settings of plugins: the
+	// one of the connectors. Nil: secret settings cannot be saved.
+	SealKey func(ctx context.Context) ([]byte, error)
+	// AllowPrivate is the connectors' switch for addresses on private
+	// networks, applied to the addresses settings give. Nil: never.
+	AllowPrivate func() bool
 }
 
 // Service is the Plugins service. It keeps no state across requests but the
@@ -132,6 +141,8 @@ type Service struct {
 	conns        ConnectorSync
 	inspects     *inspectLimiter
 	allowed      func(ctx context.Context, principal string) bool
+	sealKey      func(ctx context.Context) ([]byte, error)
+	allowPrivate func() bool
 	// curated is set when the defaults are the curated marketplace (no
 	// --plugin-marketplaces); version is the build version.
 	curated bool
@@ -148,6 +159,10 @@ func New(o Options) (*Service, error) {
 		limits: o.Limits, official: o.Official, interval: o.RefreshInterval, now: o.Now,
 		queue: o.Queue, userInstalls: o.UserInstalls, conns: o.Connectors,
 		inspects: newInspectLimiter(), allowed: o.Allowed,
+		sealKey: o.SealKey, allowPrivate: o.AllowPrivate,
+	}
+	if s.allowPrivate == nil {
+		s.allowPrivate = func() bool { return false }
 	}
 	if s.queue == nil {
 		s.queue = inlineQueue{}

@@ -29,8 +29,8 @@ GPU recommendations require a memory estimate within 95% of the detected model m
 3. Browse or search the available models
 4. Click "Install" on any model you want
 5. Wait for installation to complete. Progress appears in the strip at the top
-   of the app, and **Admin → Activity** shows every install in flight, plus
-   what failed and what finished (see [Activity]({{% relref "/administration/activity" %}}))
+   of the app, and **Admin → Changes** shows every install in flight, plus
+   what failed and what finished (see [Changes]({{% relref "/administration/activity" %}}))
 
 For more details, refer to the [Gallery Documentation]({{% relref "/models" %}}).
 
@@ -51,10 +51,10 @@ The host chip in the page header shows the free space on the models disk. Its
 local-ai models list
 
 # Install a specific model
-local-ai models install llama-3.2-1b-instruct:q4_k_m
+local-ai models install gemma-4-e2b-it-qat-q4_0
 
 # Start LocalAI with a model from the gallery
-local-ai run llama-3.2-1b-instruct:q4_k_m
+local-ai run gemma-4-e2b-it-qat-q4_0
 ```
 
 To run models available in the LocalAI gallery, you can use the model name as the URI. For example, to run LocalAI with the Gemma 4 E2B model, execute:
@@ -182,7 +182,7 @@ has finished, so a failed download never leaves a config pointing at
 files that do not exist. A configuration that only references files
 already on disk is written immediately, as before.
 
-The import is listed in **Activity** while it runs. The files are downloaded
+The import is listed in **Admin → Changes** while it runs. The files are downloaded
 one after the other, and for a configuration with several `download_files`
 entries the job says which file it is on, for example `File 2 of 3:
 model.gguf`. `GET /api/operations` gives the same as `fileName`, `fileIndex`
@@ -456,7 +456,7 @@ For Kubernetes deployment, see the [Kubernetes installation guide]({{% relref "/
 {{% /tab %}}
 {{% tab title="From Binary" %}}
 
-LocalAI binary releases are available on [GitHub](https://github.com/go-skynet/LocalAI/releases).
+LocalAI binary releases are available on [GitHub](https://github.com/mudler/LocalAI/releases).
 
 ```bash
 # With binary
@@ -544,6 +544,8 @@ See the [Model Configuration]({{% relref "/models/model-configuration" %}}) guid
 
 Ollama clients can list configured models with `GET /api/tags` and loaded models with `GET /api/ps`. Each entry includes `size` in bytes when LocalAI can resolve a non-empty primary weights file on disk. This is the size of that file, not the total size of a multi-file model or its memory use. Unknown sizes are omitted; `/api/ps` also omits `size_vram` because per-model VRAM use is not available.
 
+Model details and capabilities in these lists come from the exact configured model name, including any tag. Use the listed name with `POST /api/show` to get that model's configuration details. If no exact match exists, only the default `:latest` tag can fall back to an untagged configuration; other unknown tags return HTTP 404.
+
 ```bash
 # Via API
 curl http://localhost:8080/v1/models
@@ -583,7 +585,7 @@ that no configuration references are not included.
 ### Update a Model
 
 LocalAI checks every six hours whether the gallery entry of an installed model
-changed, and tells you on the **Updates** page and in the notification center.
+changed, and tells you on the **Changes** page and in the notification center.
 It never upgrades a model by itself. See [Model Updates]({{% relref "/models/model-updates" %}})
 for the states, the upgrade steps and the rollback.
 
@@ -632,3 +634,13 @@ Check the [Compatibility Table]({{% relref "/models/compatibility-table" %}}) to
 3. **Organize models**: Keep your models directory organized
 4. **Backup configurations**: Save your YAML configurations
 5. **Monitor resources**: Watch RAM and disk usage
+
+## Scanning GGUF files for malware
+
+Downloaded GGUF files are scanned automatically with a built-in, pure-Go static scanner. The scan **only warns** (a `GGUF scan flagged...` log line, and the same finding as a warning on the install in the web UI, in the History of the Changes page); it never removes a file or fails an install. You can also scan files by hand:
+
+```bash
+local-ai models scan ./models/my-model.gguf [--json]
+```
+
+Exit codes: `0` clean, `2` suspicious or malicious, `1` the file could not be scanned. The scanner checks for data appended after the last tensor (executable and archive signatures, syscall stubs), non-zero alignment padding, tensors that point outside the file, known malware strings and poisoned chat templates. It never executes the file or the template. See [gguf-radar](https://github.com/Root0ne/gguf-radar) (MIT code, rules CC BY 4.0, by Root0ne), which the checks are ported from, and [LocalAI#13727](https://github.com/mudler/LocalAI/issues/13727).

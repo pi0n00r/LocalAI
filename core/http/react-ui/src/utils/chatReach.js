@@ -8,17 +8,21 @@
 //         tools   the model runs here, but some tools send data outside
 //         remote  the model, or a model it can hand the request to, is
 //                 served outside this server, or where it runs is not known
-//         unknown the page has no answer (the request failed). It is drawn
-//                 like remote: nothing unknown is shown as local.
+//         unknown the page has no answer (the request failed). It has its
+//                 own question mark, in neutral grey with a dashed outline:
+//                 nothing unknown is shown as local.
 
 export const REACH_LEVELS = ['local', 'tools', 'remote', 'unknown']
 
 // The shape inside the shield, so the level does not rest on colour alone:
-// a tick, an exclamation mark and a question mark.
-export const LEVEL_GLYPH = { local: 'tick', tools: 'bang', remote: 'question', unknown: 'question' }
+// a tick, an exclamation mark, an arrow going out (the data leaves) and a
+// question mark (not known).
+export const LEVEL_GLYPH = { local: 'tick', tools: 'bang', remote: 'out', unknown: 'question' }
 
-// The tone of the kit (ok, warn, error) each level is drawn in.
-export const LEVEL_TONE = { local: 'ok', tools: 'warn', remote: 'error', unknown: 'error' }
+// The tone each level is drawn in: the kit's ok, warn and error, and muted
+// (neutral grey) for a level the page does not know: it is not a warning, it
+// is the lack of an answer.
+export const LEVEL_TONE = { local: 'ok', tools: 'warn', remote: 'error', unknown: 'muted' }
 
 // levelOf reads the level of an answer; anything the page does not know is
 // unknown.
@@ -55,7 +59,14 @@ const backendWords = (r, t) => r.detail || t('privacy.reason.autoBackend')
 // { kind: 'model' | 'builtin' | 'mcp' | 'link', label, group?, mcpKey?, to? };
 // the page decides what each kind does. t is the translation function of the
 // chat namespace.
-export function reasonView(r, t, { isAdmin = false } = {}) {
+export function reasonView(r, t, options = {}) {
+  const view = viewOf(r, t, options)
+  // A switch that the chat cannot change (a project or an agent holds it)
+  // gets no action.
+  return r?.locked && (view.action?.kind === 'builtin' || view.action?.kind === 'mcp') ? { ...view, action: null } : view
+}
+
+function viewOf(r, t, { isAdmin = false } = {}) {
   const code = r?.code || ''
   const mark = reasonMark(r)
   const key = `${code}:${r?.subject || ''}:${r?.via || ''}:${r?.group || ''}`
@@ -104,7 +115,7 @@ export function reasonView(r, t, { isAdmin = false } = {}) {
       return {
         key, mark, title: t('privacy.reason.addon', { addon: r.title || r.subject }),
         detail: r.count > 0 ? t('privacy.reason.addonConnections', { count: r.count }) : t('privacy.reason.addonDetail'),
-        action: r.subject ? { kind: 'link', to: `/app/addons?detail=${encodeURIComponent(r.subject)}`, label: t('privacy.action.manage') } : null,
+        action: r.subject ? { kind: 'link', to: `/app/addons/${encodeURIComponent(r.subject)}`, label: t('privacy.action.manage') } : null,
       }
     case 'mcp_server':
       return { key, mark, title: t('privacy.reason.mcpServer', { name: r.subject }), detail: t('privacy.reason.mcpDetail'), action: { kind: 'mcp', mcpKey: r.subject, label: t('privacy.action.turnOff') } }

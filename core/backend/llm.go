@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -159,6 +160,16 @@ func modelListed(cl *config.ModelConfigLoader, loader *model.ModelLoader, modelN
 	return slices.Contains(modelNames, modelName), nil
 }
 
+// mergeLogitBias combines the logit_bias of the model config with the one of the
+// request. The request wins for a token id that both name. It returns a new map,
+// because the config map is shared between requests.
+func mergeLogitBias(model, request map[string]float64) map[string]float64 {
+	merged := make(map[string]float64, len(model)+len(request))
+	maps.Copy(merged, model)
+	maps.Copy(merged, request)
+	return merged
+}
+
 // ModelInferenceFunc is a test-friendly indirection to call model inference logic.
 // Tests can override this variable to provide a stub implementation.
 var ModelInferenceFunc = ModelInference
@@ -270,10 +281,7 @@ func ModelInference(ctx context.Context, s string, messages schema.Messages, ima
 		withRequestPrivacy(ctx, opts)
 		withRequestPriority(ctx, opts)
 		withPromptCacheSalt(ctx, opts, *c, o)
-		// Merge request-level metadata (overrides config defaults)
-		for k, v := range metadata {
-			opts.Metadata[k] = v
-		}
+		mergeRequestMetadata(opts, metadata)
 		// The prompt was rendered with the sentinel "<__media__>" marker because
 		// middleware templating runs before the backend is loaded and probed.
 		// Once we know the backend's actual media marker, substitute so marker
@@ -298,9 +306,9 @@ func ModelInference(ctx context.Context, s string, messages schema.Messages, ima
 		if topLogprobs != nil {
 			opts.TopLogprobs = int32(*topLogprobs)
 		}
-		if len(logitBias) > 0 {
+		if bias := mergeLogitBias(c.LogitBias, logitBias); len(bias) > 0 {
 			// Serialize logit_bias map to JSON string for proto
-			logitBiasJSON, err := json.Marshal(logitBias)
+			logitBiasJSON, err := json.Marshal(bias)
 			if err == nil {
 				opts.LogitBias = string(logitBiasJSON)
 			}
@@ -341,9 +349,14 @@ func ModelInference(ctx context.Context, s string, messages schema.Messages, ima
 			var allChatDeltas []*proto.ChatDelta
 
 			var runes runeAssembler
+			measure := startLocalMeasure(inferenceModel, c.ModelID(), true)
+			defer measure.abandon()
+			opts.ReportTokenProgress = true
 			err := inferenceModel.PredictStream(ctx, opts, func(reply *proto.Reply) {
+				if !measure.reply(reply, true) {
+					return
+				}
 				msg := reply.Message
-
 				tokenUsage.ApplyReply(reply, true)
 
 				// Collect chat deltas from C++ autoparser
@@ -375,6 +388,9 @@ func ModelInference(ctx context.Context, s string, messages schema.Messages, ima
 				// Clear per-chunk deltas so they don't leak to the next chunk
 				tokenUsage.ChatDeltas = nil
 			})
+			if err == nil {
+				measure.done()
+			}
 			if len(allChatDeltas) > 0 {
 				xlog.Debug("[ChatDeltas] streaming completed, accumulated deltas from C++ autoparser", "total_deltas", len(allChatDeltas))
 			}
@@ -386,11 +402,15 @@ func ModelInference(ctx context.Context, s string, messages schema.Messages, ima
 			}, err
 		} else {
 			// TODO: Is the chicken bit the only way to get here? is that acceptable?
+			measure := startLocalMeasure(inferenceModel, c.ModelID(), false)
+			defer measure.abandon()
 			reply, err := inferenceModel.Predict(ctx, opts)
 			if err != nil {
 				return LLMResponse{}, err
 			}
 			tokenUsage.ApplyReply(reply, false)
+			measure.reply(reply, false)
+			measure.done()
 
 			response := string(reply.Message)
 			if c.TemplateConfig.ReplyPrefix != "" {

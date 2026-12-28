@@ -12,7 +12,9 @@
     "moreFor": "More actions for {{name}}",
     "triggers": "Triggers",
     "tasks": "Tasks",
-    "newAgent": "New agent"
+    "newAgent": "New agent",
+    "pause": "Pause",
+    "resume": "Resume"
   },
   "table": {
     "name": "Name",
@@ -212,7 +214,8 @@
       "Effective": "Effective view",
       "Uses": "What it can use",
       "Plugins": "Plugins",
-      "Ports": "Takes and gives"
+      "Ports": "Takes and gives",
+      "Runs": "Runs at once"
     },
     "grantsNoticeTitle": "Some messaging features will turn off.",
     "grantsNotice": "This agent had no permission list, so it kept these on its messaging connections: {{grants}}. They stop working until you tick them here.",
@@ -284,7 +287,8 @@
       "advanced": "Advanced",
       "connections": "Connections",
       "effective": "Effective view",
-      "automation": "In automations"
+      "automation": "In automations",
+      "runs": "Runs"
     },
     "lead": {
       "identity": "Who the agent is and how it behaves.",
@@ -293,13 +297,16 @@
       "advanced": "Extra servers and export.",
       "connections": "Which connections this agent may use.",
       "effective": "What this agent can do right now.",
-      "automation": "What the agent takes and gives when it is a step of an automation."
+      "automation": "What the agent takes and gives when it is a step of an automation.",
+      "runs": "How many runs of this agent may go at the same time."
     },
     "header": {
       "unnamed": "Unnamed agent",
       "modeEdit": "Edit agent",
       "modeCreate": "New agent",
-      "summary": "Summary of this agent"
+      "summary": "Summary of this agent",
+      "files": "Files",
+      "filesTitle": "Go to the files and folders of this agent"
     },
     "status": {
       "clean": "No unsaved changes",
@@ -440,7 +447,8 @@
         "resourcesNone": "{{name}} is on but cannot work now: no {{noun}} is ticked.",
         "account": "{{name}} uses {{names}}.",
         "resources": "{{name}} may use {{n}} {{plural}} and change {{w}}.",
-        "resourcesRead": "{{name}} may read {{n}} {{plural}} and change none."
+        "resourcesRead": "{{name}} may read {{n}} {{plural}} and change none.",
+        "resourcesAll": "{{name}} may use all {{plural}}."
       },
       "mcp": {
         "ignored": "{{name}} is in the agent's MCP servers, but nothing by that name is defined, so it is ignored. Remove it."
@@ -532,7 +540,8 @@
         "stale": "On, but the accounts saved for it are gone, so none of its tools are offered. Tick an account, above.",
         "resourcesNone": "On, but no {{noun}} is ticked, so it can use none. Tick one, above.",
         "resourcesRead": "On. Offered: {{tools}}, on {{n}} ticked {{plural}}, read only. Tools that change data cannot run.",
-        "resources": "On. Offered: {{tools}}, on {{n}} ticked {{plural}}; it may change {{w}}."
+        "resources": "On. Offered: {{tools}}, on {{n}} ticked {{plural}}; it may change {{w}}.",
+        "resourcesAll": "On. Offered: {{tools}}, on all {{plural}}. Tick some to limit it."
       },
       "res": {
         "heading": "Which <n>{{plural}}</n> it may use",
@@ -541,12 +550,14 @@
         "error": "The list could not be read.",
         "empty": "You have no <n>{{plural}}</n> to give yet.",
         "truncated": "The list is cut short.",
+        "full": "You can list at most {{max}} for one add-on. Untick one to add another.",
         "gone": "not available",
         "access": "Access to {{name}}",
         "read": "Read",
         "write": "Read and change",
         "none": "None ticked: it can use no <n>{{noun}}</n>.",
-        "some": "Only the ticked ones. You still need your own access to each."
+        "some": "Only the ticked ones. You still need your own access to each.",
+        "noneAll": "None ticked: it can use all <n>{{plural}}</n>. Tick some to limit it."
       },
       "skills": {
         "summaryOff_one": "{{count}} skill turns on with it",
@@ -585,7 +596,28 @@
     "pluginsNone": "No plugins are installed. Install one on the Plugins tab of the Add-ons page.",
     "pluginOffForYou": "{{plugin}}, off for you",
     "pluginGone": "This plugin is no longer installed.",
-    "pluginsLoadFailed": "Could not load the plugins."
+    "pluginsLoadFailed": "Could not load the plugins.",
+    "runs": {
+      "label": "Runs at once",
+      "none": "No extra limit",
+      "max": "At most",
+      "unit": "at the same time",
+      "fewer": "One fewer",
+      "more": "One more",
+      "help": "How many runs of this agent may go at the same time. It counts every run: chats, triggers and add-ons.",
+      "cap_one": "The server allows up to {{count}} agent run at once.",
+      "cap_other": "The server allows up to {{count}} agent runs at once.",
+      "noneHelp": "This agent runs as many at once as the server allows: up to {{count}}.",
+      "atMax": "{{count}} is the most the server allows.",
+      "over": "The server allows up to {{count}}. Choose {{count}} or fewer, or ask an administrator to raise the limit in Settings.",
+      "loweredTitle": "The server now allows {{count}}.",
+      "loweredBody": "This agent is set to {{saved}}, so it runs at most {{count}} at once until an administrator raises the server limit or you lower this.",
+      "setTo": "Set to {{count}}",
+      "waitHelp": "Extra runs wait their turn and start when one ends. Up to {{count}} can wait; after that a new run is refused.",
+      "summaryNone": "No extra limit",
+      "summarySet_one": "At most {{count}} at once",
+      "summarySet_other": "At most {{count}} at once"
+    }
   },
   "status": {
     "title": "Status",
@@ -845,7 +877,7 @@
         "always": "Every run",
         "keep": "Keep: {{place}}",
         "origin": "The chat where it was proposed",
-        "hint": "Only the channels you approved on your connections are listed, on connections allowed to write in channels.",
+        "hint": "Only the places your bots may post to are listed, on connections allowed to write in channels.",
         "fromChat": "This trigger was proposed in a chat of a messaging app: its reports stay on that connection.",
         "loadFailed": "The connections could not be read: {{message}}",
         "unusable": "{{name}}: {{reason}}",
@@ -854,7 +886,7 @@
           "addon_off": "its add-on is not running",
           "tool_only": "a service for tools, it cannot receive reports",
           "talkback_off": "not allowed to write in channels",
-          "no_channel": "no approved channel"
+          "no_channel": "no place to post to"
         }
       }
     },
@@ -876,7 +908,7 @@
         "off": "Connection is off",
         "gone": "Connection deleted",
         "unavailable": "Connection unavailable",
-        "no_channel": "Channel not approved",
+        "no_channel": "Place not allowed",
         "blocked": "Sending is not allowed"
       },
       "fallback": "Until this is fixed, reports go to the Inbox.",
@@ -886,6 +918,12 @@
         "on_change": "Only when the answer changes",
         "on_problem": "Only when a run fails"
       }
+    },
+    "wait": {
+      "agent": "Waiting: {{going}} of {{limit}} runs of this agent are active. Yours starts when one ends.",
+      "server": "Waiting: {{going}} of {{limit}} agent runs on this server are active. Yours starts when one ends.",
+      "next": "Next in line.",
+      "place": "Place {{place}} in line."
     }
   },
   "run": {
@@ -1258,7 +1296,8 @@
       "mcp": "MCP server",
       "builtin": "Built-in grant",
       "network": "Network",
-      "tool-group": "Tool group"
+      "tool-group": "Tool group",
+      "destinations": "Destinations"
     },
     "ownAccess": "They need access of their own",
     "refsApplied_one": "Also shared {{count}} thing it uses.",
@@ -1286,7 +1325,10 @@
     "noticeLink": "See what it needs",
     "asksTitle_one": "This agent asks for {{count}} thing your chat starts without:",
     "asksTitle_other": "This agent asks for {{count}} things your chat starts without:",
-    "asksHelp": "It runs as you. Turn them on in the chat only if you trust the agent and the person who shared it."
+    "asksHelp": "It runs as you. Turn them on in the chat only if you trust the agent and the person who shared it.",
+    "label": {
+      "destinations": "Only the owner's destinations: your chats with it send nothing"
+    }
   },
   "project": {
     "chip": "Project: {{name}}",
@@ -1692,7 +1734,7 @@
       "acts": "What it may do on its own",
       "actsHint": "Without these, it can only read and answer. Give only what it needs.",
       "answer": "Where the answer goes",
-      "answerHint": "Your Inbox, or a channel you approved.",
+      "answerHint": "Your Inbox, or a place your bots may post to.",
       "files": "Files and Home widget",
       "filesHint": "Optional: what it reads, where it writes, and what your Home shows.",
       "readsPlaceholder": "/Notes/inbox.md",
@@ -1708,15 +1750,19 @@
       "inbox": "Send to Inbox",
       "remind": "Remind me",
       "unknown": "Step",
-      "filter": "Filter"
+      "filter": "Filter",
+      "extractor": "Data extractor",
+      "decision": "Decision"
     },
     "add": {
       "agent": "One of your agents works on the data",
       "addon": "A tool of an add-on reads or changes something",
       "paths": "Go one way or another, by conditions",
-      "send": "A message to a channel you approved",
+      "send": "A message to a place your bots may post to",
       "inbox": "A row in your Inbox",
-      "filter": "Go on only when conditions hold, or keep the matching items of a list"
+      "filter": "Go on only when conditions hold, or keep the matching items of a list",
+      "extractor": "Turn text into the fields you define",
+      "decision": "A decision model answers questions about an agent answer or a record"
     },
     "agent": {
       "which": "Which agent",
@@ -1726,7 +1772,7 @@
       "placeholderHint": "Write {name} to put a field in the text. Each one becomes a field this step takes.",
       "send": "Can send messages itself",
       "sendTo": "It may send to: {{channels}}.",
-      "sendNone": "You have no approved channel yet. Approve one in the connection of a chat app.",
+      "sendNone": "No place yet. Add one under “Place the bot may post” on a chat app connection.",
       "outsideTitle": "Text from outside reaches this agent",
       "outside": "It reads content that other people write, such as mail, webhook calls or the add-ons it uses. Text in them could steer what the agent sends. A Send message step is safer.",
       "addonsTitle": "What it may do through its add-ons",
@@ -1765,9 +1811,9 @@
     "send": {
       "to": "Send to",
       "pick": "Choose a channel",
-      "gone": "{{channel}} (no longer approved)",
-      "approved": "Only channels you approved are listed.",
-      "noChannels": "You have no approved channel yet. Approve one in the connection of a chat app.",
+      "gone": "{{channel}} (no longer allowed)",
+      "approved": "Only places your bots may post to are listed.",
+      "noChannels": "No place yet. Add one under “Place the bot may post” on a chat app connection.",
       "text": "Message",
       "textPlaceholder": "New booking from {name}"
     },
@@ -1846,13 +1892,39 @@
       "filter_no_condition": "has no condition.",
       "filter_bad_condition": "has a condition that is not valid.",
       "filter_bad_items": "names its list with a path that is not valid.",
-      "filter_too_many": "has more than 20 conditions."
+      "filter_too_many": "has more than 20 conditions.",
+      "extractor_no_model": "needs a model.",
+      "extractor_no_schema": "needs at least one field.",
+      "extractor_unnamed": "has a field with no name.",
+      "extractor_bad_name": "has a field name with a dot or edge spaces.",
+      "extractor_duplicate": "has two fields with the same name.",
+      "extractor_reserved": "uses “record” as a field name.",
+      "extractor_empty_enum": "has a field with a list of values and no value.",
+      "extractor_no_fields": "has a record with no fields.",
+      "extractor_too_deep": "nests fields too deep.",
+      "extractor_too_big": "has too many fields.",
+      "extractor_bad_type": "has a field of an unknown type.",
+      "extractor_bad_items": "has a list of a type that is not supported.",
+      "extractor_bad_enum": "has a field whose values are blank, repeated or not on a text.",
+      "extractor_bad_fields": "has fields on a field that holds no records.",
+      "decision_no_model": "needs a decision model.",
+      "decision_no_question": "needs at least one question.",
+      "decision_too_many": "has too many questions.",
+      "decision_bad_id": "has a question with no valid id.",
+      "decision_reserved": "uses an id that is a port of the step.",
+      "decision_duplicate": "has two questions with the same id.",
+      "decision_no_instructions": "has a question with no instructions.",
+      "decision_few_options": "has a choice with fewer than two options.",
+      "decision_bad_option": "has options that are blank or repeated.",
+      "decision_few_levels": "has a score with fewer than two levels.",
+      "decision_bad_level": "has a level with no description.",
+      "decision_bad_type": "has a question of an unknown type."
     },
     "about": {
       "description": "Description (optional)",
       "permissions": "What it may do on its own",
       "noActs": "Nothing: it only reads and answers.",
-      "actSend": "Send messages to channels you approved",
+      "actSend": "Send messages to places your bots may post to",
       "actAddon": "Change things with {{addon}}",
       "actsHint": "These follow from its steps. You give them when you turn it on.",
       "runs": "Runs",
@@ -1955,7 +2027,8 @@
         "done": "Done",
         "failed": "Failed",
         "skipped": "Skipped",
-        "stopped": "Stopped"
+        "stopped": "Stopped",
+        "inline": "Waiting"
       }
     },
     "sender": {
@@ -2069,6 +2142,50 @@
         "text": "A call arrives at a web address; steps check it, an agent handles it, and you get a line in your Inbox.",
         "prompt": "Read the request and write a short answer that I can check."
       }
+    },
+    "extractor": {
+      "model": "Model",
+      "instructions": "What to extract (optional)",
+      "instructionsHint": "Say in words what to look for. The text comes from the step before.",
+      "schema": "Fields to extract",
+      "name": "Name",
+      "type": "Type",
+      "items": "Items",
+      "required": "Required",
+      "enum": "One of",
+      "enumPlaceholder": "Values to choose from, separated by commas",
+      "addField": "Add field",
+      "remove": "Remove",
+      "types": {
+        "text": "Text",
+        "number": "Number",
+        "yesno": "Yes/no",
+        "time": "Time",
+        "list": "List",
+        "record": "Record"
+      },
+      "force": "Force the model to give exactly these fields",
+      "repair": "Ask again with the error when the result does not match (up to twice)"
+    },
+    "decision": {
+      "model": "Decision model",
+      "modelHint": "A model that declares the decisions usecase.",
+      "id": "Id (the name of its output)",
+      "type": "Type",
+      "types": {
+        "choice": "Choice",
+        "score": "Score",
+        "extract": "Extraction"
+      },
+      "instructions": "Instructions",
+      "optionKey": "Option",
+      "optionDescription": "What it means",
+      "addOption": "Add option",
+      "levels": "One level per line, from lowest to highest",
+      "levelsHint": "The score is a number along the levels; 0 is the first.",
+      "required": "Fail the step when nothing is found",
+      "remove": "Remove",
+      "addQuestion": "Add question"
     }
   },
   "ports": {
@@ -2095,5 +2212,41 @@
     "deleteAsk_one": "This automation uses the agent. Its next run fails until you choose another agent in it:",
     "deleteAsk_other": "These {{count}} automations use the agent. Their next runs fail until you choose another agent in them:",
     "deleteAnyway": "Delete anyway"
+  },
+  "sendTo": {
+    "title": "Can send to",
+    "empty": "No list: the agent follows the usual permissions of your connections.",
+    "listed": "The agent sends only to these, in its chats and automations. A bot of a messaging app keeps its own settings.",
+    "add": "Add a destination",
+    "noChoices": "No place is left to add. Add places under “Place the bot may post” on a messaging connection.",
+    "destination": "{{connection}}: {{channel}}",
+    "unknown": "Channel {{channel}} of a connection that is gone",
+    "unchosen": "Destination not chosen yet",
+    "remove": "Remove",
+    "removeFor": "Remove {{name}}",
+    "state": {
+      "unchosen": "The agent sends nowhere until you choose one.",
+      "gone": "The connection is gone.",
+      "no_channel": "The place was removed, or the bot may no longer post there.",
+      "off": "The connection is off.",
+      "unavailable": "This connection cannot receive messages now."
+    },
+    "may": "May send during automations",
+    "mayHelp": "A run that reads mail or web pages could be tricked into sending your data.",
+    "blockedTitle": "{{agent}} does not allow this.",
+    "blocked": "The automation cannot send until its agent may.",
+    "blockedShared": "Its owner has not allowed it, so the automation cannot send.",
+    "allowAgent": "Allow for this agent",
+    "allowFailed": "The agent was not changed: {{message}}"
+  },
+  "pause": {
+    "badge": "Paused",
+    "title": "This agent is paused",
+    "text": "No new run of it starts: chats, triggers, loops, add-ons and messaging apps are refused or skipped until you resume it. A run that is going finishes.",
+    "textShared": "Its owner paused it. No new run of it starts until it is resumed.",
+    "chatHint": "Paused. Resume the agent to chat with it.",
+    "paused": "{{name}} is paused",
+    "resumed": "{{name}} is resumed",
+    "failed": "Could not change the agent: {{message}}"
   }
 }

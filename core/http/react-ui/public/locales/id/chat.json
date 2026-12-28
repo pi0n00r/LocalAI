@@ -61,7 +61,29 @@
       "topK": "Memilih dari sebanyak ini kata paling mungkin. Bilangan bulat, 0 atau lebih.",
       "contextSize": "Dari 512 sampai 4194304 token.",
       "effort": "Berlaku langsung, mulai giliran berikutnya."
-    }
+    },
+    "answers": "Jawaban",
+    "answersHelp": "Berlaku mulai giliran berikutnya. Kolom kosong menggunakan nilai bawaan model.",
+    "reasoningEffort": "Upaya penalaran",
+    "effort": {
+      "default": "Bawaan",
+      "none": "Tidak ada",
+      "minimal": "Minimal",
+      "low": "Rendah",
+      "medium": "Sedang",
+      "high": "Tinggi"
+    },
+    "invalid": {
+      "temperature": "Gunakan angka 0 sampai 2.",
+      "topP": "Gunakan angka di atas 0 dan paling banyak 1.",
+      "topK": "Gunakan bilangan bulat, 0 atau lebih.",
+      "contextSize": "Gunakan bilangan bulat 512 sampai 4194304.",
+      "effort": "Pilih salah satu nilai yang tercantum."
+    },
+    "save": "Simpan pengaturan",
+    "saving": "Menyimpan...",
+    "saved": "Tersimpan. Giliran berikutnya menggunakan pengaturan ini.",
+    "saveFailed": "Pengaturan tidak dapat disimpan."
   },
   "empty": {
     "manageTitle": "Kelola {{appName}} dengan obrolan",
@@ -100,7 +122,11 @@
     "jumpToLatest": "Lompat ke terbaru",
     "reuse": "Ubah dan kirim lagi",
     "editMessage": "Edit pesan",
-    "branch": "Cabangkan dari sini"
+    "editResend": "Kirim ulang",
+    "branch": "Cabangkan dari sini",
+    "editHelp": "Mengirim edit akan menghapus semua yang ada setelah pesan ini dan menjalankan chat kembali.",
+    "editSend": "Kirim edit",
+    "editCancel": "Batal"
   },
   "streaming": {
     "transferring": "Mentransfer model...",
@@ -114,7 +140,8 @@
     "placeholderModel": "Pesan {{model}}...",
     "placeholderNoModel": "Instal model untuk memulai obrolan",
     "selectModelFirst": "Pilih model dahulu",
-    "placeholderPick": "Pilih model untuk memulai"
+    "placeholderPick": "Pilih model untuk memulai",
+    "agentPaused": "{{name}} dijeda dan tidak menerima pesan baru."
   },
   "deleteAllDialog": {
     "title": "Hapus Semua Obrolan",
@@ -127,7 +154,12 @@
     "copyFailed": "Gagal menyalin ke papan klip",
     "newChatForModel": "Obrolan mempertahankan modelnya. Obrolan baru dimulai dengan {{model}}.",
     "chatCopied": "Obrolan disalin ke papan klip",
-    "windowSet": "Jendela konteks {{model}} sekarang {{window}} token."
+    "windowSet": "Jendela konteks {{model}} sekarang {{window}} token.",
+    "branched": "Dipelintir menjadi chat baru.",
+    "notAChat": "Berkas ini bukan ekspor chat.",
+    "imported": "Mengimpor \"{{title}}\".",
+    "importFailed": "Chat tidak dapat diimpor: {{message}}",
+    "modelChanged": "Giliran berikutnya menggunakan {{model}}."
   },
   "menu": {
     "trigger": "Obrolan",
@@ -220,12 +252,15 @@
       "to": "Sampai",
       "reset": "Atur ulang filter"
     },
-    "clearShown": "Kosongkan yang ditampilkan"
+    "clearShown": "Kosongkan yang ditampilkan",
+    "exportJson": "Ekspor sebagai JSON",
+    "importChat": "Impor chat"
   },
   "message": {
     "you": "Anda",
     "loopRun": "Perulangan, jalan ke-{{run}}",
-    "assistant": "Asisten"
+    "assistant": "Asisten",
+    "wake": "Penantian berakhir"
   },
   "tools": {
     "label": "Alat",
@@ -466,6 +501,7 @@
       "write": "Menyimpan",
       "create": "Membuat",
       "change": "Mengubah",
+      "proposed": "Diusulkan",
       "move": "Memindahkan",
       "delete": "Menghapus",
       "search": "Mencari",
@@ -488,6 +524,7 @@
     "minutes": "{{min}} mnt {{sec}} dtk",
     "tool": "Alat",
     "input": "Masukan",
+    "confirmed": "dikonfirmasi",
     "showLess": "Tampilkan lebih sedikit",
     "running": "Berjalan",
     "failed": "Gagal",
@@ -568,7 +605,7 @@
       "timeout": "Coba lagi, atau gunakan model yang lebih kecil atau lebih cepat.",
       "cancelled": "Coba lagi saat Anda siap.",
       "model_backend_outdated": "Minta administrator memperbarui backend, lalu coba lagi.",
-      "model_backend_outdated_admin": "Perbarui backend dari halaman Pembaruan, lalu coba lagi."
+      "model_backend_outdated_admin": "Perbarui backend dari halaman Perubahan, lalu coba lagi."
     },
     "openBackends": "Buka Backend",
     "titleInterrupted": "Balasan terputus",
@@ -583,7 +620,7 @@
     "updateBackendBusy": "Memperbarui...",
     "updateBackendStarted": "Pembaruan {{backend}} telah dimulai. Coba lagi setelah selesai.",
     "updateBackendFailed": "Pembaruan tidak dapat dimulai.",
-    "openUpdates": "Buka Pembaruan"
+    "openUpdates": "Buka Perubahan"
   },
   "allChats": {
     "search": "Cari di semua percakapan",
@@ -731,7 +768,8 @@
       "filter": "Saring berkas",
       "none": "Tidak ada berkas yang cocok.",
       "showMore": "Tampilkan lebih banyak berkas"
-    }
+    },
+    "expand": "Layar penuh"
   },
   "meter": {
     "usedOf": "{{used}} / {{limit}} token ({{pct}}%)",
@@ -754,7 +792,8 @@
       "turn_limit": "Semua giliran otomatisnya sudah terpakai. Lanjutkan untuk memberi lebih banyak.",
       "step_limit": "Semua langkahnya sudah terpakai. Lanjutkan untuk memberi lebih banyak.",
       "error": "Sebuah giliran gagal. Lanjutkan untuk mencoba lagi.",
-      "interrupted": "Server berhenti saat sebuah giliran berjalan. Lanjutkan untuk meneruskan."
+      "interrupted": "Server berhenti saat sebuah giliran berjalan. Lanjutkan untuk meneruskan.",
+      "agent_paused": "Agen dijeda. Lanjutkan agen, lalu lanjutkan tujuan."
     },
     "blockedNote": "Butuh dari Anda: {{note}}",
     "doneNote": "{{note}}",
@@ -954,6 +993,7 @@
       "hold_cancelled": "Dibatalkan di obrolan",
       "hold_expired": "Tidak dikonfirmasi tepat waktu",
       "hold_failed": "Tidak dapat dilakukan",
+      "handover": "Pekerjaan yang diserahkan selesai",
       "other": "Catatan",
       "why": "Mengapa"
     }
@@ -976,16 +1016,10 @@
     "noneOff": "Alat bawaan",
     "toolsOff_one": "{{count}} dimatikan",
     "toolsOff_other": "{{count}} dimatikan",
-    "effort": "Upaya {{level}}",
     "saveAs": "Simpan preset saat ini sebagai…",
     "manage": "Kelola preset",
     "agentReason": "Agen tersimpan menentukan model dan alat obrolan ini.",
     "modelMissing": "Model “{{model}}” milik preset ini belum terpasang. Model saat ini tetap dipakai.",
-    "line": {
-      "noTools": "Tanpa alat",
-      "toolCount_one": "{{count}} alat",
-      "toolCount_other": "{{count}} alat"
-    },
     "update": "Perbarui “{{name}}”",
     "saveNew": "Simpan sebagai baru…",
     "reset": "Reset",
@@ -1200,5 +1234,20 @@
       "noToolsDetail": "Pencarian web, add-on, dan server MCP mati.",
       "other": "Alasan lain"
     }
+  },
+  "addonMessage": {
+    "from": "Dari add-on {{name}}",
+    "answered": "Pilihan Anda: {{label}}",
+    "closed": "Tindakan ini sudah berakhir.",
+    "gone": "Tindakan ini tidak tersedia lagi.",
+    "failed": "Pilihan tidak dapat disimpan."
+  },
+  "browserImport": {
+    "found_one": "Browser ini masih memiliki {{count}} chat dari halaman chat lama.",
+    "found_other": "Browser ini masih memiliki {{count}} chat dari halaman chat lama.",
+    "import": "Impor",
+    "dismiss": "Nanti saja",
+    "done": "Mengimpor {{imported}}, melewati {{skipped}}, gagal {{failed}}.",
+    "failed": "Chat lama tidak dapat diimpor: {{message}}"
   }
 }

@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { backendsApi, modelsApi } from '../utils/api'
+import { backendsApi, modelsApi, settingsApi } from '../utils/api'
 import { addonsApi, hostGrantsApi } from '../utils/addonsClient'
 import { createHostSettingsClient } from '../utils/hostSettingsClient'
 import { normalizeOverview } from '../components/addons/hostGrantsState'
@@ -8,6 +8,7 @@ import { localizeRecord } from '../components/addons/addonState'
 import { newOperationId } from '../components/catalog/catalogState'
 import { usePolling } from '../hooks/usePolling'
 import { useOperations } from '../hooks/useOperations'
+import { addonUpgrades } from '../utils/addonUpgrades'
 import { liveWithServer } from '../utils/addonUpgradeRows'
 import { useAddonUpgrades } from '../hooks/useAddonUpgrades'
 import { useAuth } from '../context/AuthContext'
@@ -15,8 +16,8 @@ import { FEATURE_ADDONS } from '../utils/capabilities'
 import { addonRows, addonSource, backendRows, badgeOf, sourceViews } from '../utils/updates'
 import { modelRows, modelSource } from '../utils/modelUpdates'
 
-// What is out of date on this server, read once for the whole shell: the tab of
-// Updates, the badge of the Operate item and the page itself read this and
+// What is out of date on this server, read once for the whole shell: the
+// badge of Changes, the Overview and the Changes page itself read this and
 // nothing else, so no page keeps a poll of its own for the same fact.
 //
 // One poll a minute while the tab is visible (usePolling pauses it when the
@@ -41,7 +42,7 @@ export const CHECK_COOLDOWN_MS = 15_000
 const settingsClient = createHostSettingsClient({ api: addonsApi })
 
 export function UpdatesProvider({ children, features, pollInterval = POLL_INTERVAL_MS }) {
-  const { isAdmin, hasFeature } = useAuth()
+  const { isAdmin, hasFeature, captureSessionAuthority } = useAuth()
   const { i18n } = useTranslation()
   const { operations } = useOperations()
   const upgrades = useAddonUpgrades()
@@ -52,7 +53,7 @@ export function UpdatesProvider({ children, features, pollInterval = POLL_INTERV
   const featuresKnown = features != null
 
   const [backend, setBackend] = useState({ status: 'loading', snapshot: null, error: null })
-  const [addons, setAddons] = useState({ status: 'loading', installed: [], grants: null, auto: false, error: '' })
+  const [addons, setAddons] = useState({ status: 'loading', installed: [], grants: null, auto: false, autoKnown: false, error: '' })
   const [models, setModels] = useState({ status: 'loading', snapshot: null, error: null })
   const [checking, setChecking] = useState(false)
   const [lastCheck, setLastCheck] = useState(null)
@@ -81,21 +82,23 @@ export function UpdatesProvider({ children, features, pollInterval = POLL_INTERV
 
   const readAddons = useCallback(async () => {
     if (!addonsOn) return
+    const current = captureSessionAuthority()
     const [inst, grants, owner] = await Promise.allSettled([
       addonsApi.installed(),
       hostGrantsApi.overview().then(normalizeOverview),
       settingsClient.read(),
     ])
-    if (!alive.current) return
+    if (!alive.current || !current()) return
+    if (inst.status === 'fulfilled') addonUpgrades.reconcileInstalled(inst.value)
     setAddons(prev => {
       const next = { ...prev }
       if (inst.status === 'fulfilled') { next.status = 'ready'; next.installed = inst.value; next.error = '' } else { next.status = 'error'; next.error = inst.reason && inst.reason.kind ? inst.reason.kind : 'unavailable' }
       // A held upgrade the overview cannot show is not "none": keep what was read.
       if (grants.status === 'fulfilled') next.grants = grants.value
-      if (owner.status === 'fulfilled') next.auto = owner.value.policy.auto_upgrade_addons === true
+      if (owner.status === 'fulfilled') { next.auto = owner.value.policy.auto_upgrade_addons === true; next.autoKnown = true }
       return next
     })
-  }, [addonsOn])
+  }, [addonsOn, captureSessionAuthority])
 
   const tick = useCallback(async () => { await Promise.all([readBackend(), readAddons(), readModels()]) }, [readBackend, readAddons, readModels])
   // The add-on gate depends on /api/features, so the first tick waits for it.
@@ -143,6 +146,27 @@ export function UpdatesProvider({ children, features, pollInterval = POLL_INTERV
   const modelSourceView = useMemo(() => modelSource(models.snapshot, models.status), [models.snapshot, models.status])
   const sources = useMemo(() => sourceViews(backend.snapshot, addonSourceView, modelSourceView), [backend.snapshot, addonSourceView, modelSourceView])
   const badge = useMemo(() => badgeOf(rows), [rows])
+
+  // The two automatic settings, each saved where its owner keeps it: the
+  // backends in the runtime settings of this server, the add-ons in the policy
+  // of the add-on owner. Both answer with what is stored afterwards, so a
+  // refused write leaves the switch where it was. They reject on failure.
+  const setAutoBackends = useCallback(async (on) => {
+    try {
+      const out = await settingsApi.save({ auto_upgrade_backends: on })
+      if (out && out.success === false) throw new Error(out.error || out.message || '')
+    } finally {
+      await readBackend()
+    }
+  }, [readBackend])
+  const setAutoAddons = useCallback(async (on) => {
+    try {
+      const { revision } = await settingsClient.read()
+      await settingsClient.prepare({ auto_upgrade_addons: on }, revision).update()
+    } finally {
+      await readAddons()
+    }
+  }, [readAddons])
 
   // A real check of the backend sources only, used to confirm that an update
   // took: the answer is the new read model. It rejects when the call fails.
@@ -216,13 +240,15 @@ export function UpdatesProvider({ children, features, pollInterval = POLL_INTERV
     checking,
     lastCheck,
     autoUpdate: { backends: autoBackends, addons: addons.auto },
+    setAutoBackends,
+    setAutoAddons,
     refresh: refetch,
     readBackend,
     readAddons,
     readModels,
     recheck,
     checkNow,
-  }), [backend, addons, installed, addonsOn, models, rows, dismissed, sources, badge, checking, lastCheck, autoBackends, refetch, readBackend, readAddons, readModels, recheck, checkNow])
+  }), [backend, addons, installed, addonsOn, models, rows, dismissed, sources, badge, checking, lastCheck, autoBackends, setAutoBackends, setAutoAddons, refetch, readBackend, readAddons, readModels, recheck, checkNow])
 
   if (!isAdmin) {
     return <UpdatesContext.Provider value={DISABLED}>{children}</UpdatesContext.Provider>

@@ -210,6 +210,19 @@ saved server id or a typed address, never an origin. The switcher shortcut is
 Ctrl+Shift+S (Cmd+Shift+S on macOS), a View menu accelerator, so it works
 while the WebUI has the focus (`menuModel.ts` lists what was checked).
 
+### Server download
+
+The server binary is about 200 MB. The installer writes it to
+`downloads/<asset>.<sha256>.part` and, after a failed transfer, asks for the
+rest with a `Range` request, with a growing wait (1 s to 30 s). It gives up
+after 5 attempts in a row that did not get further than before. A later run,
+also after a restart of the app, continues the same file. The hash in the name
+is the published checksum, so a partial of one build is never continued with
+bytes of another; a changed `ETag` or size also starts the file again. The
+checksum of the whole file stays mandatory, and a mismatch removes it. Cancel,
+a full disk and a permission error remove the partial; quitting the app keeps
+it. Only the partial of the current build stays on disk.
+
 ### Update channel
 
 Settings, Updates. `stable` is the default and uses the latest release.
@@ -674,11 +687,16 @@ most 200 variables. Refused names: the variables the launcher strips
 (`ELECTRON_*`, `APPDIR`, `APPIMAGE*`, `ARGV0`, `OWD`, `LD_LIBRARY_PATH`,
 `LD_PRELOAD`, `NODE_OPTIONS`, `GSETTINGS_SCHEMA_DIR`, `CHROME_*`) and the ones
 it sets itself (`LOCALAI_API_KEY`, `API_KEY`, `LOCALAI_ADDRESS`, `ADDRESS`,
-`PATH`, `LOCALAI_BASE_PATH`). `LOCALAI_BASE_PATH` is the data folder (the
+`LOCALAI_BASE_PATH`). `LOCALAI_BASE_PATH` is the data folder (the
 parent of the models folder), so the server never picks a base folder of its
-own from the current folder. PATH: the server gets the system PATH unchanged, because a user
-value would replace the search path of the server and of every backend it
-starts; change the system PATH instead. An inherited `API_KEY` or
+own from the current folder. PATH: a `PATH` you set extends the system PATH
+and does not replace it. The server gets your folders first, then the
+inherited ones, then, on macOS, the Homebrew folders that exist
+(`/opt/homebrew/bin`, `/opt/homebrew/sbin`, `/usr/local/bin`,
+`/usr/local/sbin`), without duplicates. The Homebrew folders are added even
+when you set no `PATH`, because an app started from the Dock gets only
+`/usr/bin:/bin:/usr/sbin:/sbin` and would not find tools such as `ffmpeg`.
+Nothing is added on Linux and Windows. An inherited `API_KEY` or
 `LOCALAI_API_KEY` of the desktop session is dropped too. A name of this kind
 in an old config is listed as "Not passed".
 

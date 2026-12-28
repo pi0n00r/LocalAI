@@ -81,6 +81,11 @@ Switches only take away: a chat with a [saved agent]({{% relref "/features/chats
 lists only what the agent grants and never gets more than that. A trigger run with no
 agent copies the switches of the chat that proposed it.
 
+In the chat of a messaging bot, the menu marks the LocalAI client tools, the MCP
+servers and the connectors with **Depends on who writes**: they work for a message
+that you type on the web page, and for a sender only when that person may use them (see
+[When you write into a bot's chat]({{% relref "/features/chat-apps/access#when-you-write-into-a-bots-chat" %}})).
+
 The menu groups the rows under **Built-in tools**, **Add-ons**, **MCP servers
 of the model** and **Your connectors**. Each row has the name, a line of text
 when there is something to say (why it cannot be used, how the Sandbox runs
@@ -135,6 +140,25 @@ model finds and runs their tools through them, under the same permissions. The s
 connectors load on demand in the same way. See
 [Tool search]({{% relref "/features/chats-and-agents/localai-client-tools#tool-search" %}}). The tools panel marks
 such a group with `"deferred":true`.
+
+Before sending a turn to the model, LocalAI estimates the total size of the
+enabled tool definitions at one token per four bytes of JSON. Tools loaded on
+demand count only through the search tools sent in their place. The actual
+token count varies with the tokenizer and chat template.
+
+By default, LocalAI refuses a turn if those definitions alone take more than
+60% of the context window. It uses the smaller known limit of the chat and the
+model and skips the check if both are unknown. Administrators can change
+**Settings → Tools → Tool context limit (%)** or set it to zero to disable it.
+
+This limit applies to Studio chats, including turns started through `/api/chats`
+and sub-agents. Direct inference requests to `/v1/chat/completions` bypass it.
+
+If a turn is refused, switch off unused groups in **Tools** or create
+[saved agents]({{% relref "/features/chats-and-agents/chats-agents" %}})
+with just the tools each task needs. A coordinator with **Sub-agents** and
+**Saved agents** enabled can delegate to these specialists. Each agent's
+turn has its own tool budget.
 
 `off` replaces the earlier list, and a name that is not a group is refused
 (400). A group the server does not offer is not listed: **Your files** and
@@ -285,6 +309,10 @@ the sender used; see [Chat apps]({{% relref "/features/chat-apps/actions" %}}).
 
 ### From a trigger run
 
+An agent with a list in [Can send to]({{% relref "/features/chats-and-agents/chats-agents#can-send-to" %}})
+is offered only the listed destinations, in Studio chats, loops, trigger runs and workflow
+agent steps.
+
 A trigger run gets `send_message` only when the trigger holds `act.send` (see
 [Action policy of unattended runs]({{% relref "/features/chats-and-agents/chats-agents#action-policy-of-unattended-runs" %}})).
 Without it the run does not see the tool. The run still reports to the delivery
@@ -324,7 +352,7 @@ Search, Tavily or Google with a key and to read PDF files. See
 
 ## Collections
 
-When you may use collections, a chat has two more tools: `list_collections` and `search_collection` (`collection`, `query`, `limit`). They search your own collections, the ones of the Knowledge page, and nobody else's: a name that is not yours is answered "collection not found". An answer holds at most 20 passages and about 16 KiB. A sub-agent gets these tools only when its parent names them.
+When you may use collections, a chat has two more tools: `list_collections` and `search_collection` (`collection`, `query`, `limit`). They search your own collections, the ones of the Knowledge page, and nobody else's: a name that is not yours is answered "collection not found". Leave `collection` out to search every collection the chat can see at once: the hits of all of them come back in one list and each names its collection in `metadata.collection`. Collections can use different embedding models, so the scores of two collections are not compared: the best hit of every collection comes before the second hit of any. A chat with an agent searches only the agent's collections. An answer holds at most 20 passages and about 16 KiB. A sub-agent gets these tools only when its parent names them.
 
 ## Add-on tools
 
@@ -339,9 +367,9 @@ A chat can use the tools of the add-ons you may use. The **Tools** menu of the c
 
 ### Changes that wait in a web chat
 
-When a write tool of an add-on runs on a connection whose write mode is **Asks you first** (`propose`), the host holds the write and stores a proposal instead. The chat keeps only the reference of that proposal, never its content. The card of the change says that it waits for your confirmation (for example "1 change waits for your confirmation") and has a **Review and confirm** button. The button opens the host approval of that proposal: the add-on that asks, the connection it uses, how many changes, when it expires, its state, and the details the add-on draws. **Confirm** and **Cancel** there are the host's own buttons. The server accepts them only from the browser session of the person who made the call, which is the chat you are in, so a model, an API key or a sub-agent cannot confirm it.
+When a write tool of an add-on runs on a connection whose write mode is **Asks you first** (`propose`), the host holds the write and stores a proposal instead. The chat keeps only the reference of that proposal, never its content. The step of the call says **Proposed**, not the verb of the tool, and the card of the change says that it waits for your confirmation (for example "1 change waits for your confirmation") and has a **Review and confirm** button. The button opens the host approval of that proposal: the add-on that asks, the connection it uses, how many changes, when it expires, its state, and the details the add-on draws. **Confirm** and **Cancel** there are the host's own buttons. The server accepts them only from the browser session of the person who made the call, which is the chat you are in, so a model, an API key or a sub-agent cannot confirm it.
 
-Confirm it before the proposal expires; the approval says when (a Jellyfin proposal, for example, lives five minutes). After that it shows as expired and you ask the chat again. When the add-on is switched off, or its page cannot be loaded, the button is off and says why, and the proposal can still be confirmed on the Add-ons page. A write that waits in a messaging chat is answered in that chat instead (see [Confirming a held write in the chat]({{% relref "/addons/contract-reference/owner-forwarding#confirming-a-held-write-in-the-chat" %}})).
+When you confirm, the host notes the change at the end of the chat as made ("Changed confirmed"), the card of the turn that left it waiting shows it as made, and the model reads in the next turn that you confirmed it. Confirm it before the proposal expires; the approval says when (a Jellyfin proposal, for example, lives five minutes). After that it shows as expired and you ask the chat again. When the add-on is switched off, or its page cannot be loaded, the button is off and says why; switch the add-on on and open the chat again while the proposal has not expired. The inbox and the Add-ons page list every change that waits for you, from any chat or agent, with the same button. Because a proposal runs out after a few minutes, each waiting change counts in the badge of the inbox entry (next to the unread notifications) and heads the inbox panel until you confirm or cancel it or it expires. Both lists read `GET /api/addons/proposals?state=pending` at once, again when the browser tab is shown, every minute, when a change is decided, and when a chat shows a held change they do not know yet; an expired change leaves them without a new read. When the server answers 403, 404 or 409 (add-ons off or not yours to use), they stop asking. A write that waits in a messaging chat is answered in that chat instead (see [Confirming a held write in the chat]({{% relref "/addons/contract-reference/owner-forwarding#confirming-a-held-write-in-the-chat" %}})).
 
 ```bash
 curl -s localhost:8080/api/chats/$ID/addons

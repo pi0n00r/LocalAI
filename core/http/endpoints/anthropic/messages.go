@@ -204,19 +204,29 @@ func handleAnthropicNonStream(c echo.Context, id string, input *schema.Anthropic
 
 		// Unless LocalAI sent its own grammar, drop the calls that do not fit
 		// the request's tools, from either source (see
-		// functions.ValidatesToolCalls). With none left, the response is a
-		// text block: the model's text, or for autoparser calls, whose source
-		// text is not in result, the content followed by the calls.
+		// functions.ValidatesToolCalls). A call to a declared tool is kept
+		// even when its arguments do not fit, so the client can refuse it; a
+		// call to an undeclared tool is dropped. With none left, the response
+		// is a text block: the model's text, or a sentence saying the tool is
+		// not available when there is none.
 		answerText := result
 		if len(toolCalls) > 0 && functions.ValidatesToolCalls(cfg.Grammar, cfg.FunctionsConfig, funcs) {
-			valid, dropped := functions.SplitFuncCalls(toolCalls, funcs, "", serverSideTool(mcpExecutor))
+			source := functions.DropSourceText
+			if fromDeltas {
+				source = functions.DropSourceAutoparser
+			}
+			dc := functions.DropContext{Model: cfg.Name, Source: source, Ended: functions.DropEnded(tokenUsage.Completion, &input.MaxTokens)}
+			valid, dropped := functions.SplitFuncCallsFor(dc, toolCalls, funcs, "", serverSideTool(mcpExecutor))
 			toolCalls = valid
-			if len(dropped) > 0 && len(valid) == 0 && fromDeltas {
+			if len(dropped) > 0 && len(valid) == 0 {
 				content := result
 				if strings.TrimSpace(content) == "" {
 					content = functions.ContentFromChatDeltas(chatDeltas)
 				}
-				answerText = functions.AnswerText(content, dropped, true)
+				if strings.TrimSpace(content) == "" {
+					content = functions.UnavailableToolText(dropped)
+				}
+				answerText = content
 			}
 		}
 
@@ -406,17 +416,15 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 		// of the whole output finds.
 		fnParser := functions.NewStreamFunctionCallParser(cfg.FunctionsConfig)
 		parsedLen := -1
-		currentBlockIndex := 0
 		inToolCall := false
 		toolCallsEmitted := 0
 
-		// Send initial content_block_start event
-		contentBlockStart := schema.AnthropicStreamEvent{
-			Type:         "content_block_start",
-			Index:        intPtr(currentBlockIndex),
-			ContentBlock: &schema.AnthropicContentBlock{Type: "text", Text: ""},
+		blocks := &blockStream{send: func(event schema.AnthropicStreamEvent) { sendAnthropicSSE(c, event) }}
+		if !thinkingEnabled {
+			blocks.openText()
 		}
-		sendAnthropicSSE(c, contentBlockStart)
+		// With thinking, the first block waits for the first token, which may
+		// be reasoning: the thinking block goes before the text.
 
 		// Collect tool calls for MCP execution
 		var collectedToolCalls []functions.FuncCallResults
@@ -426,10 +434,11 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 		// functions.ValidatesToolCalls). Calls parsed from the text as it
 		// streams are checked when they first appear: textCallsChecked counts
 		// the parsed calls checked so far and validTextCalls keeps the ones
-		// that fit. tool_use blocks are emitted from validTextCalls only, so a
-		// call that does not fit never opens a block and its text streams as
-		// text like any other. The autoparser's calls are checked after
-		// inference, before their blocks are emitted.
+		// to return (calls to declared tools, whatever their arguments).
+		// tool_use blocks are emitted from validTextCalls only, so a call to
+		// an undeclared tool never opens a block and its text streams as text
+		// like any other. The autoparser's calls are checked after inference,
+		// before their blocks are emitted.
 		validateCalls := functions.ValidatesToolCalls(cfg.Grammar, cfg.FunctionsConfig, funcs)
 		textCallsChecked := 0
 		var validTextCalls []functions.FuncCallResults
@@ -464,59 +473,28 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 			accumulatedContent.Write(token)
 			fnParser.Write(token)
 
+			if thinkingEnabled {
+				reasoning, _ := usage.ChatDeltaReasoningAndContent()
+				blocks.thinking(reasoning)
+			}
+
 			if shouldUseFn && accumulatedContent.Len() != parsedLen && accumulatedContent.MayHoldFunctionCall(cfg.FunctionsConfig) {
 				parsedLen = accumulatedContent.Len()
 				toolCalls := fnParser.Parse()
 				if validateCalls {
 					for ; textCallsChecked < len(toolCalls); textCallsChecked++ {
 						tc := toolCalls[textCallsChecked]
-						if mcpExecutor != nil && mcpExecutor.IsTool(tc.Name) {
-							validTextCalls = append(validTextCalls, tc)
-							continue
-						}
-						if err := functions.ValidateFuncCall(tc, funcs); err != nil {
-							functions.LogDroppedFuncCall(err)
-							continue
-						}
-						validTextCalls = append(validTextCalls, tc)
+						forward, _ := functions.SplitFuncCallsFor(functions.DropContext{Model: cfg.Name, Source: functions.DropSourceText}, []functions.FuncCallResults{tc}, funcs, "", serverSideTool(mcpExecutor))
+						validTextCalls = append(validTextCalls, forward...)
 					}
 					toolCalls = validTextCalls
 				}
 
 				if len(toolCalls) > toolCallsEmitted {
-					if !inToolCall && currentBlockIndex == 0 {
-						sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-							Type:  "content_block_stop",
-							Index: intPtr(currentBlockIndex),
-						})
-						currentBlockIndex++
-						inToolCall = true
-					}
-
+					inToolCall = true
 					for i := toolCallsEmitted; i < len(toolCalls); i++ {
 						tc := toolCalls[i]
-						sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-							Type:  "content_block_start",
-							Index: intPtr(currentBlockIndex),
-							ContentBlock: &schema.AnthropicContentBlock{
-								Type: "tool_use",
-								ID:   fmt.Sprintf("toolu_%s_%d", id, i),
-								Name: tc.Name,
-							},
-						})
-						sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-							Type:  "content_block_delta",
-							Index: intPtr(currentBlockIndex),
-							Delta: &schema.AnthropicStreamDelta{
-								Type:        "input_json_delta",
-								PartialJSON: tc.Arguments,
-							},
-						})
-						sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-							Type:  "content_block_stop",
-							Index: intPtr(currentBlockIndex),
-						})
-						currentBlockIndex++
+						blocks.toolUse(fmt.Sprintf("toolu_%s_%d", id, i), tc.Name, tc.Arguments)
 					}
 					collectedToolCalls = toolCalls
 					toolCallsEmitted = len(toolCalls)
@@ -524,15 +502,8 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 				}
 			}
 
-			if !inToolCall && token != "" {
-				sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-					Type:  "content_block_delta",
-					Index: intPtr(0),
-					Delta: &schema.AnthropicStreamDelta{
-						Type: "text_delta",
-						Text: token,
-					},
-				})
+			if !inToolCall {
+				blocks.text(token)
 			}
 			return true
 		}
@@ -569,67 +540,34 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 			// Emit text content from ChatDeltas only when the tokenCallback
 			// didn't already stream it (autoparser clears raw text, so
 			// accumulatedContent will be empty in that case).
-			if deltaContent != "" && !inToolCall && accumulatedContent.Len() == 0 {
-				sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-					Type:  "content_block_delta",
-					Index: intPtr(0),
-					Delta: &schema.AnthropicStreamDelta{
-						Type: "text_delta",
-						Text: deltaContent,
-					},
-				})
+			if !inToolCall && accumulatedContent.Len() == 0 {
+				blocks.text(deltaContent)
 			}
 
 			if len(deltaToolCalls) > 0 && len(collectedToolCalls) == 0 && validateCalls {
-				valid, dropped := functions.SplitFuncCalls(deltaToolCalls, funcs, "", serverSideTool(mcpExecutor))
+				dc := functions.DropContext{Model: cfg.Name, Source: functions.DropSourceAutoparser, Ended: functions.DropEnded(tokenUsage.Completion, &input.MaxTokens)}
+				valid, dropped := functions.SplitFuncCallsFor(dc, deltaToolCalls, funcs, "", serverSideTool(mcpExecutor))
 				deltaToolCalls = valid
 				if len(dropped) > 0 && len(valid) == 0 && !inToolCall {
-					// Every call was dropped: answer with the calls as text,
-					// after whatever content the text block already holds.
-					text := functions.DroppedCallsText(dropped)
-					if deltaContent != "" || accumulatedContent.Len() > 0 {
-						text = "\n" + text
+					// Every call was dropped (no declared tool): with no text
+					// in the block, say the tool is not available.
+					if strings.TrimSpace(deltaContent) == "" && strings.TrimSpace(accumulatedContent.String()) == "" {
+						blocks.text(functions.UnavailableToolText(dropped))
 					}
-					sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-						Type:  "content_block_delta",
-						Index: intPtr(0),
-						Delta: &schema.AnthropicStreamDelta{
-							Type: "text_delta",
-							Text: text,
-						},
-					})
 				}
 			}
 
-			// Emit tool_use blocks from ChatDeltas, preceded by a fully-closed
-			// thinking block when reasoning is present (Anthropic ordering:
-			// thinking is streamed and closed before any tool_use starts).
+			// Emit tool_use blocks from ChatDeltas.
 			if len(deltaToolCalls) > 0 && len(collectedToolCalls) == 0 {
 				collectedToolCalls = deltaToolCalls
+				inToolCall = true
 
-				if !inToolCall && currentBlockIndex == 0 {
-					sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-						Type:  "content_block_stop",
-						Index: intPtr(currentBlockIndex),
-					})
-					currentBlockIndex++
-					inToolCall = true
-				}
-
-				seq := anthropicStreamSequence(streamInput{
-					reasoningDeltas: []string{functions.ReasoningFromChatDeltas(chatDeltas)},
-					thinkingEnabled: thinkingEnabled,
-					toolCalls:       funcResultsToToolCalls(deltaToolCalls),
-					startIndex:      currentBlockIndex,
-					id:              id,
-				})
-				for _, ev := range seq {
-					sendAnthropicSSE(c, ev)
-					// Each content block ends with exactly one content_block_stop,
-					// so advance the running index in lockstep with the sequencer.
-					if ev.Type == "content_block_stop" {
-						currentBlockIndex++
+				for i, tc := range deltaToolCalls {
+					toolCallID := tc.ID
+					if toolCallID == "" {
+						toolCallID = fmt.Sprintf("toolu_%s_%d", id, i)
 					}
+					blocks.toolUse(toolCallID, tc.Name, tc.Arguments)
 				}
 				toolCallsEmitted += len(deltaToolCalls)
 			}
@@ -699,53 +637,23 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 		if !shouldUseFn && cfg.FunctionsConfig.AutomaticToolParsingFallback && accumulatedContent.Len() > 0 && toolCallsEmitted == 0 {
 			parsed := functions.ParseFunctionCall(accumulatedContent.String(), cfg.FunctionsConfig)
 			if len(parsed) > 0 {
-				// Close the text content block.
-				sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-					Type:  "content_block_stop",
-					Index: intPtr(currentBlockIndex),
-				})
-				currentBlockIndex++
-				inToolCall = true
-
 				for i, fc := range parsed {
 					toolCallID := fc.ID
 					if toolCallID == "" {
 						toolCallID = fmt.Sprintf("toolu_%s_%d", id, i)
 					}
-					sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-						Type:  "content_block_start",
-						Index: intPtr(currentBlockIndex),
-						ContentBlock: &schema.AnthropicContentBlock{
-							Type: "tool_use",
-							ID:   toolCallID,
-							Name: fc.Name,
-						},
-					})
-					sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-						Type:  "content_block_delta",
-						Index: intPtr(currentBlockIndex),
-						Delta: &schema.AnthropicStreamDelta{
-							Type:        "input_json_delta",
-							PartialJSON: fc.Arguments,
-						},
-					})
-					sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-						Type:  "content_block_stop",
-						Index: intPtr(currentBlockIndex),
-					})
-					currentBlockIndex++
+					blocks.toolUse(toolCallID, fc.Name, fc.Arguments)
 					toolCallsEmitted++
 				}
 			}
 		}
 
-		// No MCP tools to execute, close the text content block.
-		if !inToolCall {
-			sendAnthropicSSE(c, schema.AnthropicStreamEvent{
-				Type:  "content_block_stop",
-				Index: intPtr(0),
-			})
+		// No MCP tools to execute, close the open block. A response carries at
+		// least one.
+		if blocks.empty() {
+			blocks.openText()
 		}
+		blocks.close()
 
 		stopReason := "end_turn"
 		if toolCallsEmitted > 0 {
@@ -758,7 +666,10 @@ func handleAnthropicStream(c echo.Context, id string, input *schema.AnthropicReq
 			Delta: &schema.AnthropicStreamDelta{
 				StopReason: &stopReason,
 			},
+			// message_start goes out before the prompt is tokenized, so this is
+			// the only event that can carry the real prompt size.
 			Usage: &schema.AnthropicUsage{
+				InputTokens:  tokenUsage.Prompt,
 				OutputTokens: tokenUsage.Completion,
 			},
 		})
@@ -812,7 +723,7 @@ func buildAnthropicContentBlocks(p buildParams) []schema.AnthropicContentBlock {
 	}
 	for i, tc := range p.toolCalls {
 		var inputArgs map[string]any
-		if err := json.Unmarshal([]byte(tc.FunctionCall.Arguments), &inputArgs); err != nil {
+		if err := json.Unmarshal([]byte(tc.FunctionCall.Arguments), &inputArgs); err != nil || inputArgs == nil {
 			inputArgs = map[string]any{"raw": tc.FunctionCall.Arguments}
 		}
 		id := tc.ID
@@ -824,6 +735,26 @@ func buildAnthropicContentBlocks(p buildParams) []schema.AnthropicContentBlock {
 		})
 	}
 	return blocks
+}
+
+// anthropicInputJSON returns arguments as the JSON object a tool_use input
+// must be. Arguments that are not a JSON object (a call returned to the
+// client although they did not fit its schema) are wrapped as {"raw": ...},
+// as the non-streaming response does; an object, or an empty string, is
+// returned unchanged.
+func anthropicInputJSON(arguments string) string {
+	if strings.TrimSpace(arguments) == "" {
+		return arguments
+	}
+	var obj map[string]any
+	if err := json.Unmarshal([]byte(arguments), &obj); err == nil && obj != nil {
+		return arguments
+	}
+	b, err := json.Marshal(map[string]any{"raw": arguments})
+	if err != nil {
+		return "{}"
+	}
+	return string(b)
 }
 
 // funcResultsToToolCalls adapts the parser's FuncCallResults into schema
@@ -838,78 +769,6 @@ func funcResultsToToolCalls(results []functions.FuncCallResults) []schema.ToolCa
 		}
 	}
 	return out
-}
-
-// streamInput carries the reasoning deltas and tool calls for one streaming
-// assistant turn. startIndex and id let the pure sequencer be wired into the
-// live loop, which already owns a running block index.
-type streamInput struct {
-	reasoningDeltas []string
-	thinkingEnabled bool
-	toolCalls       []schema.ToolCall
-	startIndex      int
-	id              string
-}
-
-// anthropicStreamSequence produces the ordered stream events for a thinking
-// block followed by tool_use blocks. Per the Anthropic spec the thinking block
-// is fully streamed and closed (content_block_stop) before any tool_use block
-// starts. Kept pure so ordering is unit-testable without an HTTP stream.
-func anthropicStreamSequence(in streamInput) []schema.AnthropicStreamEvent {
-	var events []schema.AnthropicStreamEvent
-	idx := in.startIndex
-
-	if in.thinkingEnabled && strings.Join(in.reasoningDeltas, "") != "" {
-		events = append(events, schema.AnthropicStreamEvent{
-			Type:         "content_block_start",
-			Index:        intPtr(idx),
-			ContentBlock: &schema.AnthropicContentBlock{Type: "thinking"},
-		})
-		for _, d := range in.reasoningDeltas {
-			if d == "" {
-				continue
-			}
-			events = append(events, schema.AnthropicStreamEvent{
-				Type:  "content_block_delta",
-				Index: intPtr(idx),
-				Delta: &schema.AnthropicStreamDelta{Type: "thinking_delta", Thinking: d},
-			})
-		}
-		events = append(events, schema.AnthropicStreamEvent{
-			Type:  "content_block_delta",
-			Index: intPtr(idx),
-			Delta: &schema.AnthropicStreamDelta{Type: "signature_delta", Signature: syntheticThinkingSignature()},
-		})
-		events = append(events, schema.AnthropicStreamEvent{
-			Type:  "content_block_stop",
-			Index: intPtr(idx),
-		})
-		idx++
-	}
-
-	for i, tc := range in.toolCalls {
-		toolID := tc.ID
-		if toolID == "" {
-			toolID = fmt.Sprintf("toolu_%s_%d", in.id, i)
-		}
-		events = append(events, schema.AnthropicStreamEvent{
-			Type:         "content_block_start",
-			Index:        intPtr(idx),
-			ContentBlock: &schema.AnthropicContentBlock{Type: "tool_use", ID: toolID, Name: tc.FunctionCall.Name},
-		})
-		events = append(events, schema.AnthropicStreamEvent{
-			Type:  "content_block_delta",
-			Index: intPtr(idx),
-			Delta: &schema.AnthropicStreamDelta{Type: "input_json_delta", PartialJSON: tc.FunctionCall.Arguments},
-		})
-		events = append(events, schema.AnthropicStreamEvent{
-			Type:  "content_block_stop",
-			Index: intPtr(idx),
-		})
-		idx++
-	}
-
-	return events
 }
 
 // budgetStopReason reports "max_tokens" instead of "end_turn" when the
@@ -951,8 +810,13 @@ func sendAnthropicError(c echo.Context, statusCode int, errorType, message strin
 	return c.JSON(statusCode, resp)
 }
 
+// convertAnthropicToOpenAIMessages maps Anthropic messages to OpenAI ones. The
+// tool_result blocks of a user message become "tool" messages, so that the
+// model can tell the output of a tool from what the user says next.
 func convertAnthropicToOpenAIMessages(input *schema.AnthropicRequest) []schema.Message {
 	var messages []schema.Message
+	// Tool names by call ID: a tool_result block only carries the ID.
+	toolNames := map[string]string{}
 
 	// Add system message if present
 	if input.System != "" {
@@ -980,6 +844,7 @@ func convertAnthropicToOpenAIMessages(input *schema.AnthropicRequest) []schema.M
 			var textContent string
 			var stringImages []string
 			var toolCalls []schema.ToolCall
+			var toolResults []schema.Message
 			toolCallIndex := 0
 
 			for _, block := range content {
@@ -1018,6 +883,7 @@ func convertAnthropicToOpenAIMessages(input *schema.AnthropicRequest) []schema.M
 						toolID, _ := blockMap["id"].(string)
 						toolName, _ := blockMap["name"].(string)
 						toolInput := blockMap["input"]
+						toolNames[toolID] = toolName
 
 						// Serialize input to JSON string
 						inputJSON, err := json.Marshal(toolInput)
@@ -1037,9 +903,6 @@ func convertAnthropicToOpenAIMessages(input *schema.AnthropicRequest) []schema.M
 						})
 						toolCallIndex++
 					case "tool_result":
-						// Convert tool_result to a message with role "tool"
-						// This is handled by creating a separate message after this block
-						// For now, we'll add it as text content
 						toolUseID, _ := blockMap["tool_use_id"].(string)
 						isError := false
 						if value, ok := blockMap["is_error"].(bool); ok {
@@ -1067,19 +930,29 @@ func convertAnthropicToOpenAIMessages(input *schema.AnthropicRequest) []schema.M
 							}
 						}
 
-						// Add tool result as a tool role message
-						// We need to handle this differently - create a new message
+						if isError {
+							resultText = "Error: " + resultText
+						}
 						if msg.Role == "user" {
-							// Store tool result info for creating separate message
-							prefix := ""
-							if isError {
-								prefix = "Error: "
-							}
-							textContent += fmt.Sprintf("\n[Tool Result for %s]: %s%s", toolUseID, prefix, resultText)
+							toolResults = append(toolResults, schema.Message{
+								Role:          "tool",
+								Name:          toolNames[toolUseID],
+								Content:       resultText,
+								StringContent: resultText,
+								ToolCallID:    toolUseID,
+							})
 						}
 					}
 				}
 			}
+
+			// The results answer the previous assistant message, so they go
+			// before whatever else the user message carries.
+			messages = append(messages, toolResults...)
+			if len(toolResults) > 0 && textContent == "" && len(stringImages) == 0 {
+				continue
+			}
+
 			openAIMsg.StringContent = textContent
 			openAIMsg.Content = textContent
 			openAIMsg.StringImages = stringImages
@@ -1105,9 +978,10 @@ func convertAnthropicTools(input *schema.AnthropicRequest, cfg *config.ModelConf
 	var funcs functions.Functions
 	for _, tool := range input.Tools {
 		f := functions.Function{
-			Name:        tool.Name,
-			Description: tool.Description,
-			Parameters:  tool.InputSchema,
+			Name:           tool.Name,
+			Description:    tool.Description,
+			Parameters:     tool.InputSchema,
+			ParameterOrder: tool.ParameterOrder,
 		}
 		funcs = append(funcs, f)
 	}

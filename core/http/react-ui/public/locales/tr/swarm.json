@@ -123,7 +123,8 @@
       "refused": "Röle: reddedildi",
       "pending": "Röle: bekliyor",
       "notNeeded": "Röle: gerekmiyor"
-    }
+    },
+    "dismiss": "Kapat"
   },
   "state": {
     "healthy": "Sağlıklı",
@@ -171,7 +172,9 @@
     "downFilter": "Yanıt vermiyor",
     "lowVramFilter": "Düşük GPU belleği",
     "lowRamFilter": "Düşük sistem belleği",
-    "lowDiskFilter": "Düşük model diski"
+    "lowDiskFilter": "Düşük model diski",
+    "connection": "Bağlantı sorunu",
+    "connectionFilter": "Bağlantı sorunu"
   },
   "nodes": {
     "title": "Worker'lar",
@@ -193,7 +196,8 @@
   },
   "first": {
     "title": "Henüz kayıtlı worker yok",
-    "sub": "İşlem gücü eklemek için bir makinede tek bir komut çalıştır. Worker bu örneğe kaydolur ve burada kendiliğinden görünür."
+    "sub": "İşlem gücü eklemek için bir makinede tek bir komut çalıştır. Worker bu örneğe kaydolur ve burada kendiliğinden görünür.",
+    "poolSub": "Bir worker katılana kadar modelleriniz bu makinede çalışır. Modelleri başka bir makinede çalıştırmak için bir worker ekleyin: tek kullanımlık bir jetonla katılır ve onayınızı bekler."
   },
   "table": {
     "caption": "Düğümler: durumları, belleği ve modelleri",
@@ -203,15 +207,14 @@
     "models": "Modeller",
     "lastSeen": "Son görülme",
     "version": "Sürüm",
-    "open": "Düğümü aç",
     "selectPage": "Sayfayı seç",
     "selectPageTitle": "Bu sayfadaki düğümleri seç",
     "select": "{{name}} seç",
     "selectGroup": "{{name}} grubunu seç",
     "noMatch": "Geçerli görünümle eşleşen düğüm yok.",
     "approve": "{{name}} onayla",
-    "noReading": "Veri yok",
-    "memoryAria": "{{total}} içinden {{used}} kullanımda, yüzde {{percent}}"
+    "memoryAria": "{{total}} içinden {{used}} kullanımda, yüzde {{percent}}",
+    "memoryShort": "Bellek"
   },
   "bulk": {
     "label": "Seçili düğümler",
@@ -238,8 +241,8 @@
     "named_other": "{{count}} düğümde {{backend}} güncelle",
     "many_one": "{{count}} düğümde backend'leri güncelle",
     "many_other": "{{count}} düğümde backend'leri güncelle",
-    "started_one": "{{count}} düğümde backend'ler güncelleniyor. İlerleme Etkinlik bölümünde.",
-    "started_other": "{{count}} düğümde backend'ler güncelleniyor. İlerleme Etkinlik bölümünde.",
+    "started_one": "{{count}} düğümde backend'ler güncelleniyor. İlerleme Değişiklikler bölümünde.",
+    "started_other": "{{count}} düğümde backend'ler güncelleniyor. İlerleme Değişiklikler bölümünde.",
     "partial": "{{total}} güncellemeden {{failed}} tanesi başlatılamadı."
   },
   "map": {
@@ -341,7 +344,7 @@
     "blockedDrain": "boşaltma süresi dolana kadar burada hizmet verir, sonra durur: kuralı yalnızca {{selector}} için izin verir ve bu etiketlere sahip başka sağlıklı düğüm yok."
   },
   "detail": {
-    "back": "Tüm düğümler",
+    "back": "Tüm worker'lar",
     "notFound": "Düğüm bulunamadı",
     "notFoundSub": "Kümeden kaldırılmış olabilir.",
     "loadFailed": "Bu düğüm yüklenemedi",
@@ -365,10 +368,11 @@
     "inFlight": "İşlemde",
     "tabs": "Düğüm bölümleri",
     "tab": {
-      "models": "Modeller",
       "backends": "Backend'ler",
       "logs": "Günlükler",
-      "config": "Kapasite ve etiketler"
+      "settings": "Ayarlar",
+      "history": "Geçmiş",
+      "storage": "Depolama"
     },
     "runningModels": "Çalışan modeller",
     "noModels": "Henüz yüklü model yok. Replikalar bu düğüme zamanlandığında burada görünür.",
@@ -376,8 +380,6 @@
     "state": "Durum",
     "actions": "İşlemler",
     "replicaTitle": "Bu düğümde replika {{n}}",
-    "viewLogs": "Günlükleri görüntüle",
-    "unload": "Modeli kaldır…",
     "placementNote": "Modellerin nereye gideceğine zamanlayıcı ve şunlar karar verir:",
     "placementLink": "yerleşim kuralları",
     "installedBackends": "Kurulu backend'ler",
@@ -464,7 +466,7 @@
     "unsatisfiable": "{{time}} zamanına kadar karşılanamaz",
     "unsatisfiableTitle": "Uzlaştırıcı bu kuralı karşılayamadı (kapasite tükendi). {{when}} zamanına kadar veya bir düğüm katıldığında ya da ayrıldığında daha erken yeniden dener.",
     "edit": "Kuralı düzenle",
-    "delete": "Kuralı sil",
+    "delete": "Kuralı sil…",
     "saved": "Yerleşim kuralı kaydedildi",
     "saveFailed": "Kural kaydedilemedi: {{message}}",
     "removed": "Yerleşim kuralı kaldırıldı",
@@ -487,6 +489,19 @@
         "betweenAny": "{{model}}, herhangi bir sağlıklı düğümde {{min}} ile {{max}} arasında replika tutar.",
         "betweenLabels": "{{model}}, {{labels}} etiketli düğümlerde {{min}} ile {{max}} arasında replika tutar."
       }
+    },
+    "loadFailed": "Yerleşim kuralları yüklenemedi.",
+    "editNamed": "{{name}} düzenle",
+    "deleteNamed": "{{name}} sil",
+    "filter": {
+      "all": "Tümü",
+      "search": "Kuralları modele göre ara",
+      "kind": "Kuralları türe göre süz",
+      "attention": "Dikkat gerektirenler ({{n}})",
+      "showing": "{{total}} kuraldan {{shown}} tanesi gösteriliyor",
+      "noneTitle": "Eşleşen kural yok",
+      "none": "Bu arama ve filtrelerle eşleşen kural yok.",
+      "clear": "Filtreleri temizle"
     }
   },
   "matrix": {
@@ -502,6 +517,9 @@
     "more": "{{total}} düğümden {{shown}} tanesi gösteriliyor."
   },
   "sheet": {
+    "replace": "Kuralı değiştir",
+    "editExisting": "O kuralı düzenle",
+    "exists": "{{name}} için zaten bir kural var. Kaydetmek etiketlerini, kopya sayılarını ve yönlendirmesini değiştirir.",
     "newTitle": "Yeni kural",
     "editTitle": "Kuralı düzenle",
     "desc": "Modeli, kaç replika olacağını ve nerede çalışacağını seç.",
@@ -536,7 +554,7 @@
     "noLimit": "sınır yok",
     "routing": "Yönlendirme politikası",
     "routingDefault": "Varsayılan (küme ayarı)",
-    "routingRound": "Round robin",
+    "routingRound": "Dönüşümlü",
     "routingPrefix": "Önek önbelleği",
     "routingHelp": "Önek önbelleği, aynı öneği paylaşan istekleri KV önbelleğini yeniden kullanmak için aynı replikaya gönderir ve replikalar dengesizleştiğinde round robin'e geri döner.",
     "minPrefix": "En az önek eşleşmesi",
@@ -558,7 +576,11 @@
       "shortfall": "Bu düğümlerin replika sınırı altında taşıyabileceğinden {{count}} replika fazla.",
       "placement": "eşleşen {{count}} düğümden birinde istek geldiğinde yüklenir: {{nodes}}.",
       "how": "Düğüm listesinden ve etiketlerden bu tarayıcıda hesaplandı. Zamanlayıcı ayrıca bir modeli yüklerken boş belleği ve diski kontrol eder."
-    }
+    },
+    "selectorAria": "Düğüm seçici",
+    "selectorKeyAria": "Seçici anahtarı",
+    "selectorValueAria": "Seçici değeri",
+    "selectorAdd": "Seçici ekle"
   },
   "failover": {
     "lede": "Yük devretme zinciri, tek bir model adını sıralı bir hedef listesinden sunar ve istekleri bir sonraki sağlıklı hedefe taşır. Bir worker yanıt vermeyi bıraktığında yönlendirici ve sağlık izleyici zaten onun çevresinden yönlendirme yapar.",
@@ -594,7 +616,8 @@
     "singleSub": "Düğümü giderse, o düğüm dönene veya bir yükleme başka yere düşene kadar durur.",
     "addRule": "2 replika çalıştır",
     "singleMore": "ve {{count}} tane daha.",
-    "lostConnection": "Bağlantı:"
+    "lostConnection": "Bağlantı:",
+    "chainsFailed": "Failover zincirleri yüklenemedi."
   },
   "add": {
     "distributed": {
@@ -614,52 +637,23 @@
     "noneTitle": "Düğüm veya model seçilmedi",
     "noneBefore": "Bir replikanın günlüklerini şuradan aç:",
     "noneLink": "Düğümler sayfası",
-    "backNode": "Düğüm",
-    "replica": "replika {{n}}",
-    "merged": "birleşik · {{count}} replika",
-    "supporting": "{{node}} düğümünden backend günlükleri",
-    "scope": "Replika kapsamı",
-    "replicaN": "Replika {{n}}",
-    "allMerged": "Tümü birleşik",
-    "mergedTitle": "Karşılaştırmak için tüm replikaların iç içe geçmiş bir zaman çizelgesi"
+    "supporting": "{{node}} düğümünden backend günlükleri"
   },
   "row": {
     "noHeartbeat": "Sinyal yok",
     "idle": "Yüklü model yok",
     "agent": "Ajan worker'ı",
-    "cpuNode": "CPU · {{ram}} RAM",
-    "vram": "VRAM %{{percent}}",
-    "ram": "RAM %{{percent}}",
     "selectAll": "Bu sayfadakilerin hepsini seç",
     "groupNodes_one": "{{count}} düğüm",
     "groupNodes_other": "{{count}} düğüm",
     "groupAttention_one": "{{count}} tanesi dikkat gerektiriyor",
     "groupAttention_other": "{{count}} tanesi dikkat gerektiriyor",
-    "groupSelected": "{{count}} seçili"
+    "groupSelected": "{{count}} seçili",
+    "modelCount_one": "{{count}} model",
+    "modelCount_other": "{{count}} model"
   },
   "inspector": {
-    "label": "Seçili düğüm",
-    "empty": "Ayrıntılarını görmek için bir düğüm seç.",
-    "vram": "VRAM",
-    "ram": "RAM",
-    "cpu": "CPU",
-    "cores_one": "{{count}} çekirdek meşgul",
-    "cores_other": "{{count}} çekirdek meşgul",
-    "models": "Çalışan modeller",
-    "noModels": "Yüklü model yok.",
-    "inFlight_one": "{{count}} istek",
-    "inFlight_other": "{{count}} istek",
-    "details": "Ayrıntılar",
-    "gpu": "GPU",
-    "version": "Sürüm",
-    "heartbeat": "Son sinyal",
-    "labels": "Etiketler",
-    "logs": "Günlükler",
-    "open": "Tam sayfayı aç",
-    "close": "Ayrıntıları kapat",
-    "peer": "Eş kimliği",
-    "leaving": "Hâlâ burada olan modeller",
-    "drainDeadline": "Boşaltma süresi"
+    "peer": "Eş kimliği"
   },
   "splitServer": {
     "label": "Bölme sunucusu",
@@ -701,7 +695,13 @@
       "label": "Yerleşim görünümleri",
       "rules": "Kurallar",
       "failover": "Yük devretme"
-    }
+    },
+    "loading": "Yükleniyor",
+    "retry": "Yeniden dene",
+    "rosterFailed": "Düğüm listesi okunamadı",
+    "rosterFailedWhy": "Modellerin şu an nerede çalıştığı ve yerleşim önizlemesi, düğümler yüklenene kadar gösterilmez.",
+    "single": "Bu tek bir kurulumdur",
+    "singleWhy": "Modelleri yerleştirecek başka düğüm yok, bu yüzden yerleşim önizlemesi gösterilmiyor."
   },
   "limits": {
     "title": "Sınırlar",
@@ -794,5 +794,17 @@
       "never_other": "{{count}} düğüm hiç yapmıyor",
       "review": "Düğüm başına gözden geçir"
     }
+  },
+  "localMachine": {
+    "name": "Bu makine",
+    "running_one": "şu anda {{count}} model çalıştırıyor.",
+    "running_other": "şu anda {{count}} model çalıştırıyor.",
+    "idle": "şu anda model çalıştırmıyor.",
+    "rule": "Bir modeli yalnızca hiçbir worker ona hizmet veremediğinde yükler.",
+    "workers_one": "{{count}} worker içinden {{healthy}} tanesi sağlıklı",
+    "workers_other": "{{count}} worker içinden {{healthy}} tanesi sağlıklı",
+    "noWorkers": "Bağlı worker yok",
+    "openWorkers": "Worker'ları aç",
+    "addWorker": "Worker ekle"
   }
 }

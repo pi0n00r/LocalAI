@@ -7,6 +7,7 @@ import RequireAuth from './components/RequireAuth'
 import RequireAuthEnabled from './components/RequireAuthEnabled'
 import RequireFeature from './components/RequireFeature'
 import RouteError from './components/RouteError'
+import RouteFallback from './components/RouteFallback'
 import { recoverFromChunkError } from './utils/chunkReload'
 import i18n from './i18n'
 
@@ -82,22 +83,21 @@ const ChatConversion = page('chats', () => import('./pages/ChatConversion'))
 const Proposals = page('chats', () => import('./pages/Proposals'))
 const Models = page('models', () => import('./pages/Models'))
 const ManageRedirect = page('manage', () => import('./pages/ManageRedirect'))
-// Referenced only from JSX below — same blind spot as Activity further down.
+// Referenced only from JSX below — same blind spot as Changes further down.
 // eslint-disable-next-line no-unused-vars
 const AdminOverview = page('operate', () => import('./pages/AdminOverview'))
 const Backends = page('backends', () => import('./pages/Backends'))
-const Updates = page('updates', () => import('./pages/Updates'))
 const UpdateBackend = page('update-backend', () => import('./pages/UpdateBackend'))
-// Only referenced from JSX below, which eslint cannot see without
-// eslint-plugin-react. Suppressed here rather than left to widen the file's
-// warning count; the surrounding page consts predate the lint baseline.
+// Referenced only from JSX below, which eslint cannot see without
+// eslint-plugin-react.
 // eslint-disable-next-line no-unused-vars
-const Activity = page('activity', () => import('./pages/Activity'))
+const Changes = page('changes', () => import('./pages/Changes'))
 const Settings = page('settings', () => import('./pages/Settings'))
 const Traces = page('traces', () => import('./pages/Traces'))
 const P2P = page('p2p', () => import('./pages/P2P'))
 const P2PSettings = page('p2p', () => import('./pages/P2PSettings'))
 const Federation = page('p2p', () => import('./pages/Federation'))
+const P2PGroups = page('p2p', () => import('./pages/P2PGroups'))
 const Collections = page('collections', () => import('./pages/Collections'))
 const ModelEditor = page(null, () => import('./pages/ModelEditor'))
 // Rendered by Models, through its <Outlet/>: the list stays mounted behind it.
@@ -105,6 +105,7 @@ const ModelEditor = page(null, () => import('./pages/ModelEditor'))
 const ModelPage = page(null, () => import('./pages/ModelPage'))
 // PipelineEditor removed — the Model Editor with templates handles all model types
 const ImportModel = page(null, () => import('./pages/ImportModel'))
+const GallerySimulator = page(null, () => import('./pages/GallerySimulator'))
 const BackendLogs = page(null, () => import('./pages/BackendLogs'))
 const Login = page(null, () => import('./pages/Login'))
 const Nodes = page('nodes', () => import('./pages/Nodes'))
@@ -115,6 +116,7 @@ const Placement = page('scheduling', () => import('./pages/Placement'))
 const FailoverEntry = page('failover', () => import('./pages/Placement').then(m => ({ default: m.FailoverEntry })))
 const NodeBackendLogs = page(null, () => import('./pages/NodeBackendLogs'))
 const NodeDetail = page(null, () => import('./pages/NodeDetail'))
+const SplitWorkerDetail = page(null, () => import('./pages/SplitWorkerDetail'))
 // eslint-disable-next-line no-unused-vars
 const AddNode = page(null, () => import('./pages/AddNode'))
 const NotFound = page(null, () => import('./pages/NotFound'))
@@ -143,6 +145,9 @@ const Account = page('account', () => import('./pages/Account'))
 const Addons = page('addons', () => import('./pages/Addons'))
 // Only referenced from JSX below, which eslint cannot see.
 // eslint-disable-next-line no-unused-vars
+const AddonPage = page('addons', () => import('./pages/AddonPage'))
+// Only referenced from JSX below, which eslint cannot see.
+// eslint-disable-next-line no-unused-vars
 const AddonRoute = page(null, () => import('./addons/AddonRoute'))
 // Only referenced from JSX below, which eslint cannot see.
 // eslint-disable-next-line no-unused-vars
@@ -160,7 +165,7 @@ import AdminLayout from './components/admin/AdminLayout'
 import { AddonRegistryProvider } from './addons/registry'
 import { useAuth } from './context/AuthContext'
 import { NavigationProvider, useNavigation } from './context/NavigationContext'
-import { bareChatsRedirect, chatsRedirect } from './utils/legacyRoutes'
+import { bareChatsRedirect, changesRedirect, chatsRedirect } from './utils/legacyRoutes'
 import { legacyAddonsHub } from './components/hub/hubConfig'
 import { useHubAuth } from './components/hub/useHubAuth'
 
@@ -170,6 +175,13 @@ import { useHubAuth } from './components/hub/useHubAuth'
 function ChatsRedirect() {
   const { pathname, search, hash } = useLocation()
   return <Navigate to={chatsRedirect(pathname, search, hash)} replace />
+}
+
+// Updates and Activity are the tabs of Changes now. The filter and the run of an
+// old address are kept, so a stored notification opens what it is about.
+function ChangesRedirect() {
+  const { pathname, search, hash } = useLocation()
+  return <Navigate to={changesRedirect(pathname, search, hash)} replace />
 }
 
 // /app/chats/<id> is a transcript. /app/chats with no id is the empty chat
@@ -311,6 +323,7 @@ const appChildren = [
     element: <AddonsShell />,
     children: [
       { path: 'addons', element: <DrawerGate><Addons /></DrawerGate> },
+      { path: 'addons/:addonId', element: <Feature feature="addons"><AddonPage /></Feature> },
       { path: 'addons/:addonId/*', element: <Feature feature="addons"><SetupBar /><AddonRoute /></Feature> },
     ],
   },
@@ -323,6 +336,7 @@ const appChildren = [
   { path: 'collections', element: <Feature feature="collections"><Collections /></Feature> },
   { path: 'collections/:name', element: <Feature feature="collections"><Collections /></Feature> },
   { path: 'import-model', element: <Admin><ImportModel /></Admin> },
+  { path: 'gallery-simulator', element: <Admin><GallerySimulator /></Admin> },
   // The user's MCP connectors have a page of their own; the old address was a
   // tab of the messaging connectors.
   { path: 'mcp-connectors', element: <Feature feature="chats"><MCPConnectors /></Feature> },
@@ -337,8 +351,10 @@ const appChildren = [
     children: [
       { path: 'operate', element: <Admin><AdminOverview /></Admin> },
       { path: 'backends', element: <Admin><Backends /></Admin> },
-      { path: 'activity', element: <Admin><Activity /></Admin> },
-      { path: 'updates', element: <Admin><Updates /></Admin> },
+      { path: 'changes', element: <Admin><Changes /></Admin> },
+      // The two pages that Changes replaced: stored notifications link to them.
+      { path: 'activity', element: <Admin><ChangesRedirect /></Admin> },
+      { path: 'updates', element: <Admin><ChangesRedirect /></Admin> },
       { path: 'updates/backend/:name', element: <Admin><UpdateBackend /></Admin> },
       { path: 'settings', element: <Admin><Settings /></Admin> },
       { path: 'traffic', element: <Admin><TrafficOverview /></Admin> },
@@ -352,8 +368,10 @@ const appChildren = [
       { path: 'p2p', element: <Admin><P2P /></Admin> },
       { path: 'p2p/settings', element: <Admin><P2PSettings /></Admin> },
       { path: 'p2p/federation', element: <Admin><Federation /></Admin> },
+      { path: 'p2p/groups', element: <Admin><P2PGroups /></Admin> },
       { path: 'nodes', element: <Admin><Nodes /></Admin> },
       { path: 'nodes/add', element: <Admin><AddNode /></Admin> },
+      { path: 'nodes/split/:id', element: <Admin><SplitWorkerDetail /></Admin> },
       { path: 'nodes/:id', element: <Admin><NodeDetail /></Admin> },
       { path: 'scheduling', element: <Admin><Placement view="rules" /></Admin> },
       { path: 'scheduling/failover', element: <Admin><Placement view="failover" /></Admin> },
@@ -380,6 +398,7 @@ const appChildren = [
   { path: 'model-editor', element: <Admin><ModelEditor /></Admin> },
   { path: 'model-editor/:name', element: <Admin><ModelEditor /></Admin> },
   { path: 'ui-catalog', element: <Admin><UiCatalog /></Admin> },
+  { path: 'ui-catalog/loading', element: <Admin><RouteFallback /></Admin> },
   { path: '*', element: <NotFound /> },
 ]
 

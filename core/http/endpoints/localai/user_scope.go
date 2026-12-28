@@ -14,6 +14,16 @@ func getUserID(c echo.Context) string {
 	return auth.GetStorageUserID(c)
 }
 
+// accountID returns the ID of the authenticated account, the identity that
+// owns and acts in the sharing policy, or "" without one. It differs from
+// getUserID for the legacy owner, whose storage area is the root one.
+func accountID(c echo.Context) string {
+	if u := auth.GetUser(c); u != nil {
+		return u.ID
+	}
+	return ""
+}
+
 // decodedParam returns the named path parameter, URL-decoding it.
 //
 // Echo routes a request via URL.RawPath whenever the path contains
@@ -46,6 +56,21 @@ func wantsAllUsers(c echo.Context) bool {
 // resources. Regular callers always get their own ID regardless of query params.
 // The rule lives in the auth package so the project routes share it.
 func effectiveUserID(c echo.Context) string { return auth.EffectiveUserID(c) }
+
+// collectionsOwner returns the user whose collection list the list and create
+// routes use, and whether that is another user than the caller. It is the
+// caller's storage scope (getUserID), unless an administrator names another
+// user with ?user_id= ("View as"), as the per-collection routes already allow.
+func collectionsOwner(c echo.Context) (string, bool) {
+	if c.QueryParam(auth.UserIDQueryParam) == "" || !canImpersonateUser(c) {
+		return getUserID(c), false
+	}
+	target := effectiveUserID(c)
+	if user := auth.GetUser(c); user != nil && user.ID == target {
+		return getUserID(c), false
+	}
+	return target, true
+}
 
 // canImpersonateUser returns true if the caller is allowed to use ?user_id= to
 // scope operations to another user. Admins only.

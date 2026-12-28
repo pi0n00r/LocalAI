@@ -11,7 +11,7 @@ LocalAI checks for this and tells you. It never changes a model by itself: **a
 model upgrades only when you ask for it.**
 
 This page covers gallery models. Backends have their own updates; see
-[Backends]({{% relref "/models/backends#the-updates-page" %}}).
+[Backends]({{% relref "/models/backends#the-changes-page" %}}).
 
 ## What counts as an update
 
@@ -26,12 +26,16 @@ from and a digest of what the entry installed. The digest covers:
 An update is a new digest. A change of the description, the icon, the license,
 the tags, the size or the URLs of the entry does not change it.
 
+The sha256 says whether a file changed. When a gallery only moves a file to a
+new URI, the upgrade records the new URI and downloads nothing. A file without
+a sha256 is compared by its URI.
+
 Only models that were installed from a gallery entry are tracked. A model that
 you imported from a URL or a configuration file has no entry to compare with.
 
 ## The states
 
-**Admin → Updates** lists each tracked model with one of these states. The
+**Admin → Changes** lists each tracked model with one of these states. The
 Models page shows the same state on each model.
 
 | State | Meaning |
@@ -72,7 +76,7 @@ entry when its name differs from the model's. When the files of the model are
 not the files the entry lists now, the next check shows `update-available`.
 Adopt does not run a check: press **Check now** to see the new state.
 
-In the web UI, the Updates page and the Models page offer the same actions for
+In the web UI, the Changes page and the Models page offer the same actions for
 a model that records no origin:
 
 - **Adopt** tries the automatic match. A refusal that you can settle keeps the
@@ -86,7 +90,7 @@ a model that records no origin:
 - **Dismiss** leaves a model untracked, one or all. A dismissed model is not
   listed as unknown, and no badge, headline or count includes it. The list is
   kept on the server (in the models directory, so every browser and every
-  frontend of a cluster sees it). The Updates page lists the dismissed models
+  frontend of a cluster sees it). The Changes page lists the dismissed models
   under **Not tracked**, where you can **Restore** them, or adopt them directly.
   Only a model that records no origin can be dismissed. Nothing is deleted.
 
@@ -97,15 +101,15 @@ interval is not a setting. A check reads the gallery indexes again (it does not
 use the copy that LocalAI keeps in memory for up to an hour) and compares each
 tracked model with its entry. It installs nothing.
 
-**Check now** on the Updates page runs a check at once and waits for the
+**Check now** on the Changes page runs a check at once and waits for the
 answer (at most 60 seconds). A check that ended less than 15 seconds before
 answers from that result and is marked `throttled`. If the check fails, the
-gallery line on the Updates page shows the error and the list keeps the result
+gallery line on the Changes page shows the error and the list keeps the result
 of the last good check.
 
 ## Where you see it
 
-- The **Updates page** (**Admin → Updates**) has a row for each model that
+- The **Changes page** (**Admin → Changes**) has a row for each model that
   needs you or is changing. Held models, `unknown` and `gone` models, and
   models that still keep an old version, are in the group **Other models**.
   **Upgrade** on a model row opens the model's own confirmation (the files, the loaded model that stops, a choice for each edited key). The review of **Update N ready** lists the models too, unselected: a model update reloads the model. Upgrades you start run on the server in the background, so you can close the page. On a server that keeps [upgrade runs]({{% relref "/models/upgrade-runs" %}}), the **Upgrade** of a model row starts a run of one item, and the page shows the run at once. Only one run runs at a time: while a run runs, another upgrade (also one with options, and a **Retry**) is refused with `409` and code `run_active`, and the row says so. A run updates the models after the backends, one model at a time (see [Upgrade runs]({{% relref "/models/upgrade-runs#order" %}})), and **Cancel remaining** cancels the items that have not finished. A server that keeps no runs queues each upgrade directly; upgrades of different models then run at the same time, up to the limit of concurrent model operations (default 2, see [Concurrent Model Operations]({{% relref "/administration/runtime-settings" %}})), and the rest wait as queued and can be cancelled.
@@ -164,7 +168,8 @@ again when it starts, so it installs what the entry gives now, also on a
 frontend of a cluster that did not run the last check. Its phases are:
 
 1. **Preflight.** LocalAI checks that the backend the new version needs is
-   installed, that no file to replace is used by another model, that the gallery
+   installed, that no file to replace is used by another model (see
+   [Files that models share](#files-that-models-share)), that the gallery
    gives a sha256 for each new weights file, and that the disk has room for the
    new files (when the server tells the file size). A failed check ends the
    upgrade here, with nothing changed.
@@ -190,15 +195,28 @@ You can cancel or pause an upgrade only in the first two phases. After the
 model stops, the upgrade runs to its end (confirmed or rolled back), and
 LocalAI refuses a cancel or a pause: `POST /api/operations/{id}/cancel` and
 `/pause` answer `400` with the reason. A cancel removes the partial downloads.
-A pause keeps them, so the next upgrade to the same version resumes them. If
-the gallery changed in between, the resumed file fails its checksum and the
-upgrade fails; run it again.
+A pause, which only the API has, keeps them, so the next upgrade to the same
+version resumes them; the upgrade itself ends as cancelled. If the gallery
+changed in between, the resumed file fails its checksum and the upgrade fails;
+run it again.
 
 If the server stops during an upgrade, it ends the upgrade at the next start
 (in a cluster, another frontend ends it within minutes; see
 [Distributed mode]({{% relref "/administration/distributed-mode#model-updates-in-a-cluster" %}})).
 Before the unloading phase it removes the staged files and the upgrade ends
 `failed`. From the unloading phase on, it puts the old version back.
+
+### Files that models share
+
+Two models can use the same file, for example one vision projector. An upgrade
+never changes what another model reads:
+
+- When the file on disk already has the sha256 of the new version, the upgrade
+  keeps it.
+- When the new version no longer lists the file, it stays on disk.
+- When the new version has other bytes under the same name, the upgrade is
+  refused. A gallery that changes such a file must give it a new name. Then
+  each model can upgrade on its own.
 
 ### An edit during an upgrade
 

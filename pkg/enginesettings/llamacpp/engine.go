@@ -148,16 +148,19 @@ var loadMode = es.Combined{
 	},
 }
 
-// backendSampling is the GPU sampling choice of the editor. Off writes no
-// entry, so a model without the option keeps the backend default.
+// backendSampling is the GPU sampling choice of the editor. Default writes no
+// entry, so the backend picks: on a unified-memory GPU a greedy request that runs
+// with few others is sampled on the GPU. Off writes the entry that keeps every request on the CPU.
 var backendSampling = es.Combined{
 	ID: "backend_sampling", Group: GroupSpeed,
 	Doc:   "Where the next token is picked: on the CPU or on the GPU.",
 	Keys:  []string{"backend_sampling"},
-	Unset: map[string]any{"backend_sampling": "off"},
+	Unset: map[string]any{"backend_sampling": "default"},
 	Choices: []es.Choice{
-		{Value: "off", Label: "Off", Set: map[string]any{"backend_sampling": nil},
-			Doc: "Sample tokens on the CPU. Nothing is written to the file."},
+		{Value: "default", Label: "Default", Set: map[string]any{"backend_sampling": nil},
+			Doc: "Sample tokens on the GPU for a greedy request that runs alone, on the CPU otherwise. Nothing is written to the file."},
+		{Value: "off", Label: "Off", Set: map[string]any{"backend_sampling": "off"},
+			Doc: "Always sample tokens on the CPU."},
 		{Value: "auto", Label: "Auto", Set: map[string]any{"backend_sampling": "auto"},
 			Doc: "Use GPU sampling when the model runs on a GPU with several parallel requests and the request does not need grammar or logprobs."},
 		{Value: "on", Label: "On", Set: map[string]any{"backend_sampling": "on"},
@@ -172,8 +175,9 @@ var drafting = &es.Drafting{
 	Group:    GroupSpeculative,
 	TypeKey:  "spec_type",
 	ModelKey: "draft_model",
-	// LocalAI turns MTP on for a model with an MTP head when the file names
-	// no kind (core/config ApplyMTPDefaults), so Off must say none.
+	// With no kind in the file LocalAI turns MTP on for a model with an MTP
+	// head (core/config ApplyMTPDefaults), and the backend drafts from the
+	// text for other models (patches/0093), so Off must say none.
 	OffType: "none",
 	// spec_max_streams is read by builds with paged serving and ignored by
 	// the others, so it is a plain option here.
@@ -181,7 +185,7 @@ var drafting = &es.Drafting{
 		Option: "spec_max_streams",
 		// Automatic (spec_mode auto, the default) picks it per drafter; the
 		// editor shows what the loaded model reported (engine_defaults).
-		Default:      "on Automatic 1 for MTP and 0 for other drafters, else 4",
+		Default:      "on Automatic 0, else 4",
 		FixedDefault: "4",
 		Doc:          "Pause drafting while more than this many requests generate, and resume when the load drops. 0 never pauses. Set a higher number to let more requests draft, or set spec_mode to off to stop drafting.",
 	},
@@ -196,7 +200,11 @@ var drafting = &es.Drafting{
 	Modes: []es.DraftMode{
 		{
 			ID: "off", Label: "Off",
-			Doc: "No drafting. Every token comes from the model alone.",
+			Doc: "No drafting at all: no draft model, no MTP and no drafting from the text. Writes spec_type: none.",
+		},
+		{
+			ID: "auto", Label: "Automatic", Unset: true,
+			Doc: "Nothing is set. LocalAI can draft from the text of the request and the answer, and stops where that does not pay.",
 		},
 		{
 			ID: "ngram", Label: "N-gram",
@@ -239,7 +247,7 @@ var placementProfiles = []es.Preset{
 		Description: "llama.cpp fits the model to the free memory when it loads: how many layers go to the GPU, and which MoE experts stay in system memory.",
 		BestFor:     "Most models. Override it only to place the model by hand.",
 		Settings: map[string]any{
-			"gpu_layers": nil, "override_tensor": nil, "n_cpu_ffn": nil, "moe_cache_cpu_share": nil, "fit": nil,
+			"gpu_layers": nil, "override_tensor": nil, "n_cpu_ffn": nil, "moe_cache_cpu_share": nil, "moe_cache_host_mib": nil, "fit": nil,
 		},
 		Clears: []string{"cpu_moe", "n_cpu_moe", "moe_cache_mib"},
 	},
@@ -252,8 +260,14 @@ var placementProfiles = []es.Preset{
 var draftProfiles = []es.Preset{
 	{
 		ID: "draftOff", Name: "Off", Profile: true, Set: es.ProfileSetDrafting, DraftMode: "off",
-		Description: "No drafting: every token comes from the model alone.",
+		Description: "No drafting at all: no draft model, no MTP and no drafting from the text. Writes spec_type: none.",
 		BestFor:     "Many parallel requests, and speed comparisons.",
+	},
+	{
+		ID: "draftAuto", Name: "Automatic", Profile: true, Set: es.ProfileSetDrafting, DraftMode: "auto",
+		Description: "Nothing is set. LocalAI can draft from the text of the request and the answer, and stops where that does not pay.",
+		BestFor:     "Normal chat.",
+		Settings:    map[string]any{"spec_mode": nil, "spec_adaptive": nil},
 	},
 	{
 		ID: "draftChat", Name: "Chat: draft model", Profile: true, Set: es.ProfileSetDrafting, DraftMode: "model",
@@ -308,7 +322,7 @@ var presets = []es.Preset{
 // allPresets lists the profiles, then the one-shot presets.
 func allPresets() []es.Preset {
 	out := append(append(append([]es.Preset{}, placementProfiles...), profiles...), draftProfiles...)
-	return append(append(out, patchProfiles()...), presets...)
+	return append(out, presets...)
 }
 
 // Engine returns the llama.cpp engine.
@@ -331,7 +345,7 @@ func Engine() *es.Engine {
 		// The speculative group is the Drafting section, drawn open with its
 		// rarely used flags folded inside it.
 		Collapsed: []es.Group{GroupAdvanced},
-		Flags:     append(append([]es.Flag{}, flags...), patchFlags()...),
+		Flags:     append(append(append([]es.Flag{}, flags...), patchFlags()...), maximumFlags()...),
 		Combined:  []es.Combined{loadMode, backendSampling},
 		Presets:   allPresets(),
 		// The MoE placement section of the editor writes these.
@@ -360,5 +374,9 @@ func Engine() *es.Engine {
 		},
 		Drafting: drafting,
 		Memory:   memory,
+		// Faster prompts and replies, by what a person feels.
+		SpeedRows: speedRows(),
+		// Bundles of the choices above, by intent.
+		Behaviors: behaviors,
 	}
 }

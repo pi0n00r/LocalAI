@@ -1,28 +1,44 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 // eslint-disable-next-line no-unused-vars
 import { Button, Callout } from '../../ui'
 import {
-  CONCURRENCY_SET, DRAFTING_SET, MEMORY_KINDS, PLACEMENT_SET, readCombined, resolveProfile, withProfile,
+  BATCH_SET, CONCURRENCY_SET, CUSTOM_PROFILE, DRAFTING_SET, MEMORY_KINDS, PLACEMENT_SET, PROMPT_CACHE_SET,
+  readCombined, readSlots, resolveProfile, slotsProfile, withProfile,
 } from '../../../utils/engineSettings'
-import { modeAvailable, modelFacts, shownDraftMode } from '../../../utils/drafting'
-import { estimateBody, memoryKind, memoryNow, tokensPerStream } from '../../../utils/runtimeMemory'
+import { modeOffered, modelFacts, shownDraftMode } from '../../../utils/drafting'
+import { estimateBody, memoryChange, memoryKind, memoryNow, promptCacheChange, tokensPerStream } from '../../../utils/runtimeMemory'
+import { withBehavior } from '../../../utils/behaviors'
+import { autoPromptCacheMiB } from '../../../utils/engineDefaults'
 import { formatBytes } from '../../../utils/format'
 import Icon from '../../Icon'
 import { useRuntimeEstimates } from '../../../hooks/useRuntimeEstimates'
 import { useHostMemory } from '../../../hooks/useHostMemory'
 import { useStoredChoice } from '../../../hooks/useStoredChoice'
+import { useLoadedModel } from '../../../hooks/useLoadedModel'
+import { allOff, plainUpstreamPreset, rowApplies } from '../../../utils/speedRows'
 // eslint-disable-next-line no-unused-vars
 import ProfileChoice from './ProfileChoice'
+// eslint-disable-next-line no-unused-vars
+import CustomSlots from './CustomSlots'
 import { NOW, useProfileSet } from './useProfileSet'
+import { behaviorKey, useBehaviorSet } from './useBehaviorSet'
+// eslint-disable-next-line no-unused-vars
+import SpeedRow from './SpeedRow'
+// eslint-disable-next-line no-unused-vars
+import AdvancedSwitches from './AdvancedSwitches'
 
 const KIND_KEY = 'localai.runtime.memoryKind'
 
-// Quick setup: the exclusive profiles of the engine as up to four choices,
-// the placement (Auto, the recommended default, or Custom), the batch
-// (Balanced, Long prompts), the concurrency (Default, 8, 16, 32+ streams) and
-// the drafting (Off, Chat, Code, MTP), plus Custom for the fields below. Each choice shows the profile the values
-// hold, so a file saved with one opens on it. Each profile shows how much more
+// Quick setup: the exclusive profiles of the engine as choices: the
+// behavior (a bundle of one choice of several sets, utils/behaviors.js), the
+// placement (Auto, the recommended default, or Custom), the batch (Balanced,
+// Long prompts), the concurrency (Default, 8, 16, 32+ streams), the prompt
+// cache (Off, Automatic, Large), then the
+// speed rows (faster prompts, faster replies with the drafting choice under
+// it, larger than memory), each Off, Automatic or Maximum, plus Custom for
+// the fields below. The single speed switches are one fold at the end. Each
+// choice shows the profile the values hold, so a file saved with one opens on it. Each profile shows how much more
 // or less memory it needs than the current values, from the VRAM estimate of
 // the server; nothing is applied until the person picks one.
 //
@@ -30,13 +46,16 @@ const KIND_KEY = 'localai.runtime.memoryKind'
 // discrete or no GPU): the server detects it, the person can override it, and
 // the decision table in the schema gives the values of each kind.
 //
+//   lead       drawn first, above the profiles (the context size)
 //   schema     the normalized schema (profiles, concurrency, memory, estimate)
 //   model      the model name, for the estimate
 //   values     the editor's flat values
 //   onPick     (preset) => void; applies a profile or an advice like a preset
 //   readOnly   draw the choices without any way to change them
 //   draftPending  the drafting mode picked and waiting for its draft model file
-export default function QuickSetup({ schema, model, values, onPick, readOnly = false, draftPending = null }) {
+//   onWrite    (item, value) => void; writes one setting (the single switches)
+//   onValidity (id, ok) => void
+export default function QuickSetup({ lead, schema, model, values, onPick, onWrite, onValidity, readOnly = false, draftPending = null }) {
   const { t } = useTranslation('modelEditor')
   const host = useHostMemory()
   const [override, setOverride] = useStoredChoice(KIND_KEY, '', ['', ...MEMORY_KINDS])
@@ -45,8 +64,25 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
   const memory = host && host.kind === kind ? Number(host.total) || 0 : 0
   const fraction = schema.memory?.fitFraction || 1
 
+  // The slot count typed in the Custom choice and not written yet.
+  const [draftSlots, setDraftSlots] = useState(null)
+
+  // What the loaded model says each speed step does on its hardware, and the
+  // prompt cache size Automatic picked there.
+  const { status: loadStatus, defaults: report, fit } = useLoadedModel(model)
+  const speedRows = (schema.speedRows || []).filter(r => rowApplies(schema, values, r, report, fit))
+  const autoMiB = autoPromptCacheMiB(report)
+  // The trained context of the model, from the last estimate, for the
+  // behavior that writes a long context.
+  const [modelMax, setModelMax] = useState(0)
+  const rowIds = speedRows.map(r => r.id).join(',')
+  const behaviorOpts = useMemo(() => ({ kind, rows: rowIds ? rowIds.split(',') : [], modelMax }), [kind, rowIds, modelMax])
+
   const bodies = useMemo(() => {
     const out = { [NOW]: estimateBody(schema, model, values) }
+    for (const b of schema.behaviors || []) out[behaviorKey(b.id)] = estimateBody(schema, model, withBehavior(schema, values, b, behaviorOpts))
+    const typed = draftSlots ? slotsProfile(schema, draftSlots) : null
+    if (typed) out['c:custom'] = estimateBody(schema, model, withProfile(schema, values, resolveProfile(typed, kind)))
     for (const p of schema.profiles) out[`b:${p.id}`] = estimateBody(schema, model, withProfile(schema, values, resolveProfile(p, kind)))
     for (const p of schema.concurrency) {
       out[`c:${p.id}`] = estimateBody(schema, model, withProfile(schema, values, resolveProfile(p, kind)))
@@ -54,9 +90,11 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
       if (tight.tight) out[`t:${p.id}`] = estimateBody(schema, model, withProfile(schema, values, tight))
     }
     return out
-  }, [schema, model, values, kind])
+  }, [schema, model, values, kind, draftSlots, behaviorOpts])
   const estimates = useRuntimeEstimates(bodies)
   const now = estimates.answers[NOW]
+  const trained = Number(now?.model_max_context) || 0
+  useEffect(() => { if (trained > 0) setModelMax(trained) }, [trained])
   const nowWords = memoryNow(now)
   const hasEstimate = Boolean(bodies[NOW])
 
@@ -76,8 +114,23 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
   const batch = useProfileSet({ t, set: '', schema, values, kind, profiles: schema.profiles, estimates, hasEstimate, customInChoice: true, onPick, readOnly })
   const conc = useProfileSet({
     t, set: CONCURRENCY_SET, schema, values, kind, profiles: schema.concurrency, estimates, hasEstimate,
-    memory, fraction, onPick, readOnly,
+    memory, fraction, onPick, readOnly, customInChoice: schema.concurrency.length > 0 && Boolean(slotsProfile(schema, 1)),
+    customWords: t('engineSettings.quick.slots.text'),
   })
+  const cache = useProfileSet({
+    t, set: PROMPT_CACHE_SET, schema, values, kind, profiles: schema.promptCache || [], estimates, hasEstimate,
+    memory, fraction, onPick, readOnly, customInChoice: true, hostMemory: Number(host?.ram) || 0,
+    memoryFor: (p) => promptCacheChange(schema, values, withProfile(schema, values, resolveProfile(p, kind)), autoMiB),
+  })
+  const behavior = useBehaviorSet({
+    t, schema, values, sets: { [BATCH_SET]: batch, [CONCURRENCY_SET]: conc, [PROMPT_CACHE_SET]: cache },
+    opts: { ...behaviorOpts, tight: (set, id) => set === CONCURRENCY_SET && Boolean(conc.fits[id]?.tight) },
+    onPick, readOnly, estimates, hasEstimate, autoMiB,
+  })
+  const typedChange = draftSlots ? memoryChange(now, estimates.answers['c:custom']) : null
+  const typedWords = typedChange && typedChange.kind !== 'same'
+    ? t(`engineSettings.quick.${typedChange.kind}`, { size: typedChange.text })
+    : ''
   // The model's own estimate says whether it has an MTP head.
   const facts = modelFacts(now)
   const draftMode = shownDraftMode(schema, values, facts, draftPending)
@@ -85,7 +138,7 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
   // (MTP without an MTP head) is offered only when the file already uses it.
   const draftOffered = (schema.draftProfiles || []).filter(p => {
     const m = schema.drafting?.modes.find(x => x.id === p.draftMode)
-    return p.draftMode === draftMode || (Boolean(m) && modeAvailable(m, facts))
+    return p.draftMode === draftMode || (Boolean(m) && modeOffered(schema, m, facts))
   })
   const drafting = useProfileSet({
     t, set: DRAFTING_SET, schema, values, kind, profiles: draftOffered, estimates, hasEstimate,
@@ -93,6 +146,7 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
     // "Pick the draft model" only while the mode waits for its file.
     showNote: (p) => draftPending === p.draftMode,
   })
+  const plain = plainUpstreamPreset(schema)
   const context = now?.runtime?.context_length
   const kindInfo = schema.memory?.kinds.find(x => x.kind === kind)
 
@@ -106,14 +160,62 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
         )}
       </div>
 
+      {lead}
+      {schema.behaviors?.length > 0 && (
+        <ProfileChoice t={t} testId="rt-behavior" title={t('engineSettings.quick.behavior')} state={behavior} />
+      )}
       {schema.placementProfiles?.length > 0 && (
         <ProfileChoice t={t} testId="rt-place" title={t('engineSettings.quick.placement')} state={placement} />
       )}
       <ProfileChoice t={t} testId="rt-quick" title={t('engineSettings.quick.batch')} state={batch} />
       {schema.concurrency.length > 0 && (
-        <ProfileChoice t={t} testId="rt-conc" title={t('engineSettings.quick.concurrency')} state={conc} />
+        <ProfileChoice
+          t={t} testId="rt-conc" title={t('engineSettings.quick.concurrency')} state={conc}
+          hint={conc.current === CUSTOM_PROFILE && (
+            <CustomSlots
+              t={t} value={readSlots(schema, values)} readOnly={readOnly} change={typedWords}
+              onDraft={setDraftSlots}
+              onCommit={(n) => { setDraftSlots(null); onPick(resolveProfile(slotsProfile(schema, n), kind)) }}
+            />
+          )}
+        />
       )}
-      {schema.draftProfiles?.length > 0 && (
+      {schema.promptCache?.length > 0 && (
+        <ProfileChoice t={t} testId="rt-cache" title={t('engineSettings.quick.promptCache')} state={cache} />
+      )}
+
+      {schema.speedRows?.length > 0 && (
+        <div className="rt-speeds" role="group" aria-labelledby="rt-speeds-title" data-testid="rt-speeds">
+          <div className="rt-speeds__head">
+            <span className="rt-speeds__title" id="rt-speeds-title">{t('engineSettings.speed.title')}</span>
+            {!readOnly && (
+              <Button
+                size="sm" variant="ghost" disabled={allOff(schema, values)}
+                onClick={() => onPick({ ...plain, name: t('engineSettings.speed.plain') })}
+                data-testid="rt-speed-plain"
+              >
+                {t('engineSettings.speed.plain')}
+              </Button>
+            )}
+          </div>
+          <p className={`rt-speeds__status${report?.devices.length ? '' : ' rt-speeds__status--none'}`} data-testid={report?.devices.length ? 'rt-detected' : 'rt-not-loaded'}>
+            <Icon name={report?.devices.length ? 'cpu' : 'info'} />
+            <span>{report?.devices.length
+              ? t('engineSettings.patches.detected', { devices: report.devices.map(d => deviceWords(t, d)).join('; ') })
+              : loadStatus === 'loaded' ? t('engineSettings.speed.noReport') : t('engineSettings.patches.notLoaded')}</span>
+          </p>
+          {speedRows.map(row => (
+            <SpeedRow key={row.id} schema={schema} row={row} values={values} report={report} onPick={onPick} readOnly={readOnly}>
+              {row.id === 'replies' && schema.draftProfiles?.length > 0 && (
+                <div className="rt-speed__sub" data-testid="rt-speed-drafting">
+                  <ProfileChoice t={t} testId="rt-drafting" title={t('engineSettings.quick.drafting')} state={drafting} />
+                </div>
+              )}
+            </SpeedRow>
+          ))}
+        </div>
+      )}
+      {!schema.speedRows?.length && schema.draftProfiles?.length > 0 && (
         <ProfileChoice t={t} testId="rt-drafting" title={t('engineSettings.quick.drafting')} state={drafting} />
       )}
 
@@ -157,6 +259,9 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
               {t(`engineSettings.memory.kinds.${kind}.doc`, { defaultValue: kindInfo.doc || '' })}
             </p>
           )}
+          {schema.behaviors?.length > 0 && (
+            <ProfileTable t={t} testId="rt-behavior" title={t('engineSettings.quick.behavior')} state={behavior} />
+          )}
           {schema.placementProfiles?.length > 0 && (
             <ProfileTable t={t} testId="rt-place" title={t('engineSettings.quick.placement')} state={placement} />
           )}
@@ -167,13 +272,28 @@ export default function QuickSetup({ schema, model, values, onPick, readOnly = f
               <p className="text-meta rt-quick__kind-doc" data-testid="rt-conc-shared">{t('engineSettings.quick.shared')}</p>
             </>
           )}
+          {schema.promptCache?.length > 0 && (
+            <ProfileTable t={t} testId="rt-cache" title={t('engineSettings.quick.promptCache')} state={cache} />
+          )}
           {schema.draftProfiles?.length > 0 && (
             <ProfileTable t={t} testId="rt-drafting" title={t('engineSettings.quick.drafting')} state={drafting} />
           )}
         </div>
       </details>
+
+      {schema.speedRows?.length > 0 && (
+        <AdvancedSwitches
+          schema={schema} values={values} report={report} onWrite={onWrite} onValidity={onValidity} readOnly={readOnly}
+        />
+      )}
     </div>
   )
+}
+
+// A detected device in words: its name, its memory kind and its generation.
+function deviceWords(t, d) {
+  const words = d.memory ? t(`engineSettings.patches.memory.${d.memory}`, { name: d.name }) : d.name
+  return d.generation ? `${words} (${d.generation})` : words
 }
 
 // One line that says which memory kind the setups use, with a choice to
@@ -191,6 +311,8 @@ function MemoryLine({ t, schema, host, kind, source, override, onOverride }) {
       : t('engineSettings.memory.detected', { kind: kindLabel(kind), size: host.total ? formatBytes(host.total) : '?' })
   } else if (source === 'override') {
     line = t('engineSettings.memory.chosen', { kind: kindLabel(kind) })
+  } else if (host?.cluster) {
+    line = t('engineSettings.memory.cluster', { kind: kindLabel(kind) })
   } else {
     line = t('engineSettings.memory.unknown', { kind: kindLabel(kind) })
   }

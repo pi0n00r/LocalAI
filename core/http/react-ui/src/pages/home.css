@@ -2,12 +2,14 @@
    shortcuts, then one grid (jump back in, the machine, the user's widgets) and
    the library line. Flat surfaces with neutral hairlines; colours are the kit
    roles (--dk-*). The command bar itself is in components/home/composer.css. */
+/* The anchor of the background layer: as wide as the content column, so the
+   art fills the whole screen. The width and the padding of the content are
+   the .page inside it (page--medium). */
 .home-page {
   display: flex;
   flex-direction: column;
   flex: 1;
   width: 100%;
-  padding: var(--sp-8) var(--sp-8) 96px;
 }
 .home-col {
   width: 100%;
@@ -29,6 +31,9 @@
   padding: var(--sp-6) 0 var(--sp-6);
   text-align: center;
 }
+/* A brand or headline that the server changes after the first frame fades in
+   (components/FadeSwap.jsx); what the last visit left is drawn without it. */
+.fade-swap { animation: ui-appear var(--dur-base) var(--ease-out) both; }
 .home-brand { display: flex; align-items: center; justify-content: center; gap: var(--sp-3); max-width: 100%; }
 .home-brand--persona { flex-direction: column; gap: var(--sp-2); }
 .home-brand__mark { display: block; flex: none; width: 40px; height: 40px; object-fit: contain; }
@@ -118,7 +123,6 @@
 }
 
 @media (max-width: 640px) {
-  .home-page { padding: var(--sp-2) var(--sp-4) 64px; }
   .home-header { padding: var(--sp-3) 0 var(--sp-4); }
   .home-cmd { padding: 10px; }
   /* Home's bar has the chat chips (model, Tools, Skills, agent): on a phone
@@ -146,3 +150,8 @@
 /* The background of ui.json (homeBackground) is a layer under the page's
    content; its rules are in components/wellknown/wellKnown.css. */
 .home-page { position: relative; isolation: isolate; }
+
+/* The status line under the composer: a cold or missing model, or an edited
+   setup. The privacy shield is a button of the composer, not part of it. */
+.home-status { display: flex; align-items: flex-start; gap: var(--sp-2); }
+.home-status__line { flex: 1 1 auto; min-width: 0; }

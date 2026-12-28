@@ -108,6 +108,11 @@ type Schema struct {
 	Drafting *Drafting `json:"drafting,omitempty"`
 	// Memory describes the memory kinds of the profiles. Absent without it.
 	Memory *Memory `json:"memory,omitempty"`
+	// SpeedRows are the speed rows of the quick setup. Absent without any.
+	SpeedRows []SpeedRow `json:"speed_rows,omitempty"`
+	// Behaviors are the behavior profiles of the quick setup. Absent without
+	// any.
+	Behaviors []Behavior `json:"behaviors,omitempty"`
 }
 
 // Schema returns the settings schema of the engine.
@@ -123,6 +128,8 @@ func (e *Engine) Schema() Schema {
 		Estimate:        e.Estimate,
 		Drafting:        e.Drafting,
 		Memory:          e.Memory,
+		SpeedRows:       e.SpeedRows,
+		Behaviors:       e.Behaviors,
 	}
 	if s.Combined == nil {
 		s.Combined = []Combined{}

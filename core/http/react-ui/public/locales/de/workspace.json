@@ -76,7 +76,8 @@
         "list": "Liste",
         "metric": "Kennzahl",
         "chats": "Letzte Chats",
-        "page": "Seite"
+        "page": "Seite",
+        "addon": "Add-on"
       },
       "left": "{{count}} übrig",
       "fromChats": "aus Chats",
@@ -198,6 +199,20 @@
         "nothingToRevert": "Es gibt keine frühere Version, zu der man zurückkehren könnte.",
         "revertFailed": "Das Zurücksetzen hat nicht funktioniert.",
         "removeFailed": "Die Seite konnte nicht von der Startseite entfernt werden."
+      },
+      "addon": {
+        "from": "Aus Add-ons",
+        "add": "Hinzufügen",
+        "addNamed": "{{name}} hinzufügen",
+        "loading": "Widget wird geladen",
+        "failed": "Dieses Widget wurde nicht geladen",
+        "retry": "Erneut versuchen",
+        "off": "{{name}} ist ausgeschaltet.",
+        "stopped": "{{name}} läuft nicht.",
+        "removed": "{{name}} ist nicht installiert, oder du darfst es nicht verwenden.",
+        "denied": "Du darfst keine Add-ons verwenden.",
+        "gone": "{{name}} bietet dieses Widget nicht mehr an.",
+        "remove": "Widget entfernen"
       }
     },
     "fields": {
@@ -292,6 +307,10 @@
           "label": "Hintergrund der Chats",
           "help": "Eine Farbe, ein Verlauf oder ein Bild aus deinen Dateien hinter deinen Chats. Andere Seiten bleiben unverändert."
         },
+        "pageBackground": {
+          "label": "Andere Seiten",
+          "help": "Gilt überall außer auf der Startseite und im Chat."
+        },
         "look": {
           "label": "Aussehen",
           "help": "Schrift, Ecken, Nachrichten und Code aus festen Listen."
@@ -314,7 +333,12 @@
     "details": "Details",
     "bg": {
       "kind": "Hintergrundtyp",
+      "shape": "Form",
+      "linear": "Linear",
+      "radial": "Radial",
+      "grain": "Körnung {{n}}%",
       "kinds": {
+        "theme": "Design",
         "none": "Keiner",
         "color": "Farbe",
         "gradient": "Verlauf",
@@ -345,7 +369,84 @@
       "pickFailed": "Der Ordner konnte nicht gelesen werden.",
       "pickEmpty": "Hier sind keine Bilder oder Ordner.",
       "pickEmptyVideo": "Keine Videos oder Ordner hier.",
-      "pickClose": "Schließen"
+      "pickClose": "Schließen",
+      "sheet": {
+        "title": "Hintergrund wählen",
+        "previewLabel": "Vorschau des Hintergrunds",
+        "hello": "Guten Morgen",
+        "intensity": "Stärke",
+        "blur": "Unschärfe",
+        "veil": "Schleier für den Text",
+        "grain": "Körnung",
+        "fitCover": "Füllen",
+        "fitContain": "Ganz zeigen",
+        "search": "Nach Namen suchen",
+        "filters": "Filter",
+        "filter": {
+          "all": "Alle",
+          "image": "Bilder",
+          "video": "Videos",
+          "mine": "Meine"
+        },
+        "sort": "Sortieren",
+        "sorts": {
+          "recent": "Neueste",
+          "name": "Name"
+        },
+        "shown": "{{shown}} von {{total}} angezeigt",
+        "loading": "Dateien werden geladen…",
+        "drop": "Zum Hochladen loslassen",
+        "loadMore": "Mehr laden",
+        "emptyTitle": "Keine Bilder oder Videos in deinen Dateien",
+        "emptyHint": "Zieh eine Datei hierher oder nutze Hochladen. Bilder (png, jpg, webp, gif, avif) und Videos (mp4, webm, mov) funktionieren; der Typ wird an der Datei erkannt.",
+        "uploadOne": "Datei hochladen",
+        "noMatch": "Keine Treffer für „{{q}}“",
+        "noneHere": "Noch nichts dieser Art.",
+        "listFailed": "Deine Dateien konnten nicht gelesen werden.",
+        "retry": "Erneut versuchen",
+        "gridLabel": "Verfügbare Hintergründe",
+        "keyMove": "bewegen",
+        "keyEnter": "Enter",
+        "keyChoose": "wählt",
+        "keySearch": "suchen",
+        "apply": "Übernehmen",
+        "cancel": "Abbrechen",
+        "notApplied": "Vorschau, noch nicht übernommen",
+        "uploading": "{{done}} von {{total}} wird hochgeladen…",
+        "videoBadge": "Video",
+        "kind": {
+          "image": "Bild",
+          "video": "Video"
+        },
+        "change": "Ändern",
+        "remove": "Entfernen",
+        "special": {
+          "upload": {
+            "name": "Hochladen",
+            "sub": "oder hierher ziehen"
+          },
+          "theme": {
+            "name": "Standard",
+            "sub": "Folgt dem Design"
+          },
+          "none": {
+            "name": "Keiner",
+            "sub": "Einfache Seite"
+          },
+          "color": {
+            "name": "Farbe",
+            "sub": "Einfarbig"
+          },
+          "gradient": {
+            "name": "Verlauf",
+            "sub": "Zwei Farben"
+          }
+        },
+        "uploadFailed_one": "{{count}} Datei konnte nicht hochgeladen werden.",
+        "uploadFailed_other": "{{count}} Dateien konnten nicht hochgeladen werden.",
+        "ignored_one": "{{count}} Datei übersprungen: nimm ein Bild oder ein Video.",
+        "ignored_other": "{{count}} Dateien übersprungen: nimm Bilder oder Videos."
+      }
     },
     "nav": {
       "title": "Navigation",
@@ -376,7 +477,8 @@
         "group": "Gruppe",
         "page": "Seite",
         "chat": "Chat",
-        "url": "Link"
+        "url": "Link",
+        "addon": "Add-on"
       },
       "add": {
         "page": "Seite",
@@ -698,7 +800,11 @@
   "tabs": {
     "shared": "Geteilt",
     "trashCount_one": "{{count}} Element im Papierkorb",
-    "trashCount_other": "{{count}} Elemente im Papierkorb"
+    "trashCount_other": "{{count}} Elemente im Papierkorb",
+    "label": "Ansichten",
+    "files": "Dateien",
+    "trash": "Papierkorb",
+    "history": "Verlauf"
   },
   "trash": {
     "loadMore": "Mehr laden",
@@ -805,8 +911,6 @@
     "noText": "Diese Datei enthält keinen Text.",
     "slide": "Folie {{n}}",
     "notes": "Sprechernotizen",
-    "pdfTitle": "PDF {{name}}",
-    "pdfFallback": "Wenn das PDF hier nicht erscheint, lade es herunter.",
     "htmlTitle": "Vorschau von {{name}}",
     "imageFailed": "Das Bild konnte nicht angezeigt werden.",
     "zoomIn": "In voller Größe zeigen",
@@ -819,7 +923,8 @@
     "officeTooLarge": "Diese Datei ist größer als {{size}} und zu groß zum Zeichnen, stattdessen wird der Text angezeigt.",
     "slideOf": "Folie {{n}} von {{total}}",
     "prevSlide": "Vorherige Folie",
-    "nextSlide": "Nächste Folie"
+    "nextSlide": "Nächste Folie",
+    "expand": "Vollbild"
   },
   "managed": {
     "group": "Von LocalAI verwaltet",
@@ -966,7 +1071,9 @@
     "everywhere": "Alle Dateien nach „{{query}}“ durchsuchen",
     "everywhereShort": "Alle Dateien durchsuchen",
     "noMatch": "Nichts in diesem Ordner passt zu „{{query}}“.",
-    "clear": "Filter löschen"
+    "clear": "Filter löschen",
+    "label": "Durchsuchen Sie Ihre Dateien",
+    "none": "Nichts gefunden."
   },
   "emptyHome": {
     "title": "Hier liegen deine Dateien"
@@ -1303,5 +1410,20 @@
   "projectMark": {
     "open": "Projekt {{name}} öffnen"
   },
-  "extracting": "Wird entpackt …"
+  "extracting": "Wird entpackt …",
+  "title": "Dateien",
+  "home": "Startseite",
+  "breadcrumb": "Ordnernpfad",
+  "upload": "Hochladen",
+  "newFolder": "Neuer Ordner",
+  "folderName": "Ordnername",
+  "download": "Herunterladen",
+  "rename": "Umbenennen",
+  "delete": "In den Papierkorb",
+  "dismiss": "Ausblenden",
+  "history": {
+    "empty": "Noch keine Änderungen.",
+    "undo": "Rückgängig",
+    "agent": "Chat"
+  }
 }

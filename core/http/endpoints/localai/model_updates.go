@@ -8,6 +8,7 @@ import (
 
 	"github.com/labstack/echo/v4"
 
+	"github.com/mudler/LocalAI/core/http/changeorigin"
 	"github.com/mudler/LocalAI/core/http/middleware"
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/backendupdates"
@@ -27,7 +28,7 @@ type ModelUpdatesProvider interface {
 // ModelUpdatesEndpoint lists the installed gallery models and whether their
 // gallery entry changed.
 // @Summary List the model updates
-// @Description Every model installed from a gallery, with its state: up-to-date, update-available, edited (the update would overwrite keys a person changed; editedKeys lists them), unknown (reason says why), gone (no gallery lists the entry), held (the owner holds this version) or failed (the last upgrade was rolled back; upgrade has the error). needsPerson marks what the Updates page counts: models never update automatically. What the galleries offer is as of the last check; the hold flag, an edit and an upgrade show at once. Every frontend of a cluster gives the same answer.
+// @Description Every model installed from a gallery, with its state: up-to-date, update-available, edited (the update would overwrite keys a person changed; editedKeys lists them), unknown (reason says why), gone (no gallery lists the entry), held (the owner holds this version) or failed (the last upgrade was rolled back; upgrade has the error). needsPerson marks what the Changes page counts: models never update automatically. What the galleries offer is as of the last check; the hold flag, an edit and an upgrade show at once. Every frontend of a cluster gives the same answer.
 // @Tags models
 // @Success 200 {object} modelupdates.Snapshot "Response"
 // @Router /api/models/updates [get]
@@ -179,7 +180,7 @@ func queueModelUpgrade(c echo.Context, d ModelUpgradeDeps, retry bool) error {
 			return err
 		}
 	}
-	uid, err := d.Gallery.EnqueueModelUpgrade(name, galleryop.ModelUpgradeOptions{ConfigOnly: req.ConfigOnly, Choices: req.Choices, Retry: retry})
+	uid, err := d.Gallery.EnqueueModelUpgrade(name, galleryop.ModelUpgradeOptions{ConfigOnly: req.ConfigOnly, Choices: req.Choices, Retry: retry, Origin: changeorigin.Of(c)})
 	if err != nil {
 		return err
 	}

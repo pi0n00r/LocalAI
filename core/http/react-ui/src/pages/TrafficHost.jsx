@@ -13,7 +13,7 @@ import { nodeState, isDown } from '../utils/swarm'
 import CapacityChart from '../components/operate/CapacityChart'
 import PercentChart from '../components/traffic/PercentChart'
 import Icon from '../components/Icon'
-import { LoadError, SkeletonRows } from '../components/ui'
+import { LoadError, PageLoading } from '../components/ui'
 import './traffic.css'
 
 function Meter({ label, used, total, tail }) {
@@ -77,7 +77,7 @@ export default function TrafficHost() {
   const label = memory?.kind === 'gpu' ? 'chart.titleGpu' : memory?.kind === 'ram' ? 'chart.titleRam' : memory?.kind === 'cluster-gpu' ? 'chart.titleClusterGpu' : 'chart.titleClusterRam'
 
   return (
-    <div className="page page--wide tf-page" data-testid="traffic-host">
+    <div className="page tf-page" data-testid="traffic-host">
       <header className="tf-head">
         <div className="tf-head__lead">
           <h1 className="tf-title">{t('host.title')}</h1>
@@ -86,7 +86,7 @@ export default function TrafficHost() {
       <p className="tf-source">{t('host.sources')}</p>
 
       {loading && !resources ? (
-        <SkeletonRows />
+        <PageLoading />
       ) : !resources ? (
         <LoadError testId="host-error" title={t('host.errorTitle')} error={error} />
       ) : (

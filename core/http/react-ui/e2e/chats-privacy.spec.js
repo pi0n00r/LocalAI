@@ -16,7 +16,7 @@ test.describe('Chat privacy shield', () => {
   const cases = [
     ['local', 'Local only', 'tick', 'Everything in this chat stays on this LocalAI server.'],
     ['tools', 'Tools reach outside', 'bang', 'The model runs here, but some tools send data to other services.'],
-    ['remote', 'Leaves this server', 'question', 'Messages go to a service outside this server. Treat them as shared.'],
+    ['remote', 'Leaves this server', 'out', 'Messages go to a service outside this server. Treat them as shared.'],
   ]
   for (const [level, label, glyph, summary] of cases) {
     test(`the ${level} level has its own label, shape and sentence`, async ({ page }) => {
@@ -39,7 +39,7 @@ test.describe('Chat privacy shield', () => {
     const rows = page.getByTestId('chat-privacy-reason')
     await expect(rows.nth(0)).toContainText('SSH add-on')
     await expect(rows.nth(0)).toContainText('Uses 1 connection')
-    await expect(rows.nth(0).getByRole('link', { name: 'Manage' })).toHaveAttribute('href', '/app/addons?detail=ssh')
+    await expect(rows.nth(0).getByRole('link', { name: 'Manage' })).toHaveAttribute('href', '/app/addons/ssh')
     await expect(rows.nth(1)).toContainText('Web search')
     await expect(rows.nth(1).getByRole('button', { name: 'Turn off' })).toBeVisible()
     await expect(rows.nth(2)).toContainText('Model runs on this server')

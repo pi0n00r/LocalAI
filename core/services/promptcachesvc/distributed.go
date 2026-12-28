@@ -29,6 +29,9 @@ type Peer struct {
 	// Online is false for a worker the registry knows to be away: it is not
 	// asked, and its purges wait in the log.
 	Online bool
+	// LowFreeMiB is the low free space mark an administrator set for this
+	// worker, 0 for the cluster value.
+	LowFreeMiB int
 }
 
 // Default timings of Distributed.
@@ -117,7 +120,7 @@ func (d *Distributed) Usage(ctx context.Context) ([]NodeReport, error) {
 	out := make([]NodeReport, len(peers))
 	var wg sync.WaitGroup
 	for i, p := range peers {
-		out[i] = NodeReport{Node: p.Name}
+		out[i] = NodeReport{Node: p.Name, NodeID: p.ID}
 		if !p.Online {
 			out[i].Error = "offline"
 			continue
@@ -133,7 +136,7 @@ func (d *Distributed) Usage(ctx context.Context) ([]NodeReport, error) {
 }
 
 func (d *Distributed) usageOf(ctx context.Context, p Peer) NodeReport {
-	r := NodeReport{Node: p.Name}
+	r := NodeReport{Node: p.Name, NodeID: p.ID}
 	reply, err := d.Sender.PromptCacheUsage(ctx, p.ID, d.Timeout)
 	if err != nil {
 		if isNoRoute(err) {
@@ -187,12 +190,13 @@ func (d *Distributed) SyncAll(ctx context.Context) (pc.Result, error) {
 		if !p.Online {
 			continue
 		}
+		settings := ForNode(settings, p.LowFreeMiB)
 		row, known := state[p.ID]
 		if known && !needsSync(p, row, settings.Version, last) {
 			continue
 		}
 		wg.Add(1)
-		go func(p Peer, row NodeSync) {
+		go func(p Peer, row NodeSync, settings workerctl.PromptCacheSettings) {
 			defer wg.Done()
 			r, err := d.syncNode(ctx, p, row, settings)
 			if err != nil {
@@ -206,7 +210,7 @@ func (d *Distributed) SyncAll(ctx context.Context) (pc.Result, error) {
 			total.Files += r.Files
 			total.Bytes += r.Bytes
 			mu.Unlock()
-		}(p, row)
+		}(p, row, settings)
 	}
 	wg.Wait()
 	return total, nil

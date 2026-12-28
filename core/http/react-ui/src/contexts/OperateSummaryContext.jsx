@@ -1,12 +1,15 @@
 import { createContext, useContext, useState, useCallback, useMemo } from 'react'
-import { adminUsersApi, backendsApi, modelsApi, nodesApi, resourcesApi, systemApi, tracesApi } from '../utils/api'
+import { adminUsersApi, backendsApi, loadOutcomesApi, modelsApi, nodesApi, resourcesApi, systemApi, tracesApi, updateRunsApi } from '../utils/api'
 import { useAuth } from '../context/AuthContext'
 import { usePolling } from '../hooks/usePolling'
 import { useOperations } from '../hooks/useOperations'
 import { useUpdates } from './UpdatesContext'
 import { useDistributedMode } from '../hooks/useDistributedMode'
-import { galleryUpdateMap, needsPersonRows } from '../utils/updates'
+import { galleryUpdateMap } from '../utils/updates'
+import { runsUnavailable } from '../utils/upgradeRun'
+import { inRun, outsideRun, runJobs, runsNeedingYou } from '../utils/changes'
 import { appendSample, capacityOf } from '../utils/operateStatus'
+import { failedLoads } from '../utils/logModels'
 
 // The state of the installation, assembled once for everything in the Operate
 // console: the rail's per-item signals and the overview's attention list.
@@ -29,16 +32,26 @@ const OperateSummaryContext = createContext(null)
 // are ambient rather than awaited.
 const POLL_INTERVAL_MS = 15_000
 
-// A failed summary is not an event. Nobody asked for this data; it decorates a
-// rail and fills a panel. Each source degrades to "no signal" on its own so one
-// dead endpoint cannot blank the other three.
-async function settle(promise, fallback) {
+// A failed summary is not an event, so no toast: nobody asked for this data.
+// Each source fails on its own, so one dead endpoint cannot blank the others,
+// but its error is kept: an empty answer and no answer must not look alike.
+async function settle(source, promise, fallback, errors) {
   try {
     return await promise
-  } catch {
+  } catch (err) {
+    errors[source] = err?.message || String(err)
     return fallback
   }
 }
+
+// The sources of "Needs you". When one of them is unread, the list is not
+// known to be complete.
+const NEEDS_SOURCES = ['nodes', 'operations', 'updates', 'users', 'loads', 'runs']
+
+// The newest runs, for what needs a person and for the recent changes.
+const RUNS = 20
+// A server that keeps no update runs has none to miss.
+const readRuns = () => updateRunsApi.list(RUNS, { dismissed: true }).catch((err) => { if (runsUnavailable(err)) return { runs: [] }; throw err })
 
 export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_MS, enabled = true }) {
   const [nodes, setNodes] = useState([])
@@ -49,8 +62,14 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
   const [running, setRunning] = useState(null)
   // The sign-ups that wait for an administrator, when sign-in is on.
   const [pendingUsers, setPendingUsers] = useState([])
-  // How many people there are and how many administer, for the Overview.
-  const [userCounts, setUserCounts] = useState(null)
+  // The name of each person by id, for the changes a person made.
+  const [userNames, setUserNames] = useState(() => new Map())
+  // The newest update runs, dismissed ones too.
+  const [runs, setRuns] = useState([])
+  // The models each worker of a cluster has loaded; null until read.
+  const [replicas, setReplicas] = useState(null)
+  // The models whose last load failed, with how many workers run them.
+  const [loads, setLoads] = useState([])
   const { authEnabled, isAdmin } = useAuth()
   // The models this process holds in memory, for the Status page's capacity
   // row. Null until read, and on a cluster controller, whose models live on
@@ -60,7 +79,9 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
   // API keeps no history, so this is all the chart can honestly draw.
   const [samples, setSamples] = useState([])
   const [ready, setReady] = useState(false)
-  const { operations } = useOperations()
+  // Why each source of the last poll could not be read; absent when it could.
+  const [errors, setErrors] = useState({})
+  const { operations, error: operationsError, loading: operationsLoading, refetch: refetchOperations } = useOperations()
   // The updates come from the shell-level provider (UpdatesContext), which
   // reads the cached read model once a minute for the whole app. This provider
   // used to poll /api/backends/upgrades itself every 15 s for the same fact.
@@ -72,23 +93,45 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
   // The cluster API answers 503 when distributed mode is off, so asking for it
   // on a single-node install is a guaranteed miss on every tick. The rail gates
   // the Nodes entry the same way.
-  const { enabled: distributed, loading: distributedLoading } = useDistributedMode({ enabled })
+  const { enabled: distributed, loading: distributedLoading, error: modeError, refetch: probeMode } = useDistributedMode({ enabled })
+  const modeUnknown = Boolean(modeError)
 
   const fetchSummary = useCallback(async () => {
-    const [n, r, tr, bi, mi, sys, us] = await Promise.all([
-      distributed ? settle(nodesApi.list(), []) : Promise.resolve([]),
-      settle(resourcesApi.get(), null),
-      settle(tracesApi.summary(), null),
-      settle(backendsApi.listInstalled?.() ?? Promise.resolve(null), null),
-      settle(modelsApi.listCapabilities(), null),
+    // A page calls refresh when it mounts, before the cluster probe answers.
+    // The mode is not known yet, and the poll below reads once it is.
+    if (distributedLoading) return
+    const failed = {}
+    // An unknown mode is asked again each time, and the answer is used at once.
+    let cluster = distributed
+    let unknown = false
+    if (modeUnknown) {
+      const answer = await probeMode()
+      cluster = answer.cluster
+      unknown = Boolean(answer.error)
+      if (unknown) failed.nodes = answer.error.message
+    }
+    const [n, r, tr, bi, mi, sys, us, outcomes, ru, reps] = await Promise.all([
+      cluster ? settle('nodes', nodesApi.list(), [], failed) : Promise.resolve([]),
+      settle('resources', resourcesApi.get(), null, failed),
+      settle('traces', tracesApi.summary(), null, failed),
+      settle('installed', backendsApi.listInstalled?.() ?? Promise.resolve(null), null, failed),
+      settle('models', modelsApi.listCapabilities(), null, failed),
       // Only this process's loader: on a distributed controller the models
       // live on workers, and the Nodes entry carries the cluster signal.
-      distributed ? Promise.resolve(null) : settle(systemApi.info(), null),
-      authEnabled && isAdmin ? settle(adminUsersApi.list(), null) : Promise.resolve(null),
+      cluster || unknown ? Promise.resolve(null) : settle('system', systemApi.info(), null, failed),
+      authEnabled && isAdmin ? settle('users', adminUsersApi.list(), null, failed) : Promise.resolve(null),
+      settle('loads', loadOutcomesApi.list(), [], failed),
+      settle('runs', readRuns(), { runs: [] }, failed),
+      cluster ? settle('replicas', nodesApi.allModels(), null, failed) : Promise.resolve(null),
     ])
+    const replicaList = Array.isArray(reps) ? reps : null
+    setReplicas(replicaList)
+    // The replicas also say on how many workers a failing model runs.
+    setLoads(failedLoads(outcomes, replicaList || []))
+    setRuns(Array.isArray(ru?.runs) ? ru.runs : [])
     const userList = Array.isArray(us) ? us : (us?.users || [])
     setPendingUsers(userList.filter(u => u.status === 'pending'))
-    setUserCounts(Array.isArray(us) || us?.users ? { total: userList.length, admins: userList.filter(u => u.role === 'admin').length } : null)
+    setUserNames(new Map(userList.map(u => [u.id, u.name || u.email])))
     setNodes(Array.isArray(n) ? n : (n?.nodes || []))
     setResources(r)
     setResourcesLoaded(true)
@@ -100,33 +143,48 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
     setRunning(Array.isArray(sys?.loaded_models) ? sys.loaded_models.length : null)
     setLoadedModels(Array.isArray(sys?.loaded_models) ? sys.loaded_models : null)
     const nodeList = Array.isArray(n) ? n : (n?.nodes || [])
-    setSamples(current => appendSample(current, capacityOf({ resources: r, nodes: nodeList, distributed }), Date.now()))
+    // Without the workers, a cluster's reading would be the controller's own.
+    if (!failed.nodes) setSamples(current => appendSample(current, capacityOf({ resources: r, nodes: nodeList, distributed: cluster }), Date.now()))
+    setErrors(failed)
     setReady(true)
-  }, [distributed, authEnabled, isAdmin])
+  }, [distributed, distributedLoading, modeUnknown, probeMode, authEnabled, isAdmin])
 
   // Wait for the cluster probe: several sources depend on the mode, and a
   // first tick taken before it answers would ask a cluster for local state.
   const { refetch } = usePolling(fetchSummary, pollInterval, { enabled: enabled && !distributedLoading })
 
+  const updatesError = updates && (updates.backend?.error?.message || updates.models?.error?.message
+    || (updates.addons?.on && updates.addons.status === 'error' ? updates.addons.error : null))
+  const refreshUpdates = updates?.refresh
+  const retry = useCallback(
+    () => Promise.all([refetch(), refetchOperations?.(), refreshUpdates?.()]),
+    [refetch, refetchOperations, refreshUpdates],
+  )
+
   const value = useMemo(() => {
-    // Backends and add-ons, the rows the Updates tab counts: this item's number
-    // and the names under it are the same set the Updates page lists.
-    const upgradeList = needsPersonRows(updateRows)
-    const failedOps = operations.filter(op => op.error)
+    // An update that waits for an answer. One that is only ready to start is
+    // not a problem: "Happening now" says it in one line.
+    const held = (updateRows || []).filter(row => row.state === 'held')
+    // Only the newest run that nobody dismissed: an older one is history.
+    const troubled = runsNeedingYou(runs)[0] || null
+    // The failed job of an item is told by its run, also while the run goes on.
+    const runOf = runJobs(troubled ? [troubled.run] : [])
+    const failedOps = outsideRun(operations.filter(op => op.error && !inRun(op, runOf)), runs.find(r => r.state === 'running'))
     const unhealthyNodes = nodes.filter(n => nodeUnhealthy(n))
 
     // Only things a person would act on. An operation in flight is not a
     // problem, so a running install belongs in the rail's activity count and
     // not in here.
     const attention = [
-      ...(upgradeList.length > 0 ? [{
-        id: 'updates',
-        kind: 'backend-update',
-        count: upgradeList.length,
-        names: upgradeList.map(u => u.name),
-        // Only what is ready can be picked in the update-ready list; the rest
-        // is under Needs you.
-        ready: upgradeList.some(u => u.state === 'ready'),
+      ...held.map(row => ({ id: `held:${row.id}`, kind: 'update-held', name: row.name, version: row.to })),
+      ...(troubled ? [{
+        id: `run:${troubled.run.id}`,
+        kind: 'run-attention',
+        runId: troubled.run.id,
+        count: troubled.items.length,
+        names: troubled.items.map(i => i.title || i.name),
+        // Its failed jobs, dismissed with it.
+        jobs: operations.filter(op => op.error && inRun(op, runOf)).map(op => op.jobID),
       }] : []),
       ...failedOps.map(op => ({
         id: `op:${op.id || op.uid || op.name}`,
@@ -134,6 +192,7 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
         name: op.name || op.id,
         detail: op.error,
       })),
+      ...loads.map(load => ({ id: `load:${load.model}`, kind: 'load-failed', ...load })),
       ...(pendingUsers.length > 0 ? [{
         id: 'signups',
         kind: 'signups-waiting',
@@ -143,12 +202,22 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
       ...unhealthyNodes.map(n => ({
         id: `node:${n.id || n.name}`,
         kind: 'node-unhealthy',
-        name: n.id || n.name,
+        node: n.id || n.name,
+        name: n.name || n.id,
         detail: n.status,
       })),
     ]
 
+    const readErrors = {
+      ...errors,
+      ...(operationsError ? { operations: operationsError } : null),
+      ...(updatesError ? { updates: updatesError } : null),
+    }
+
     return {
+      errors: readErrors,
+      unread: NEEDS_SOURCES.filter(source => readErrors[source]),
+      retry,
       upgrades,
       nodes,
       resources,
@@ -159,14 +228,16 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
       installed,
       loadedModels,
       samples,
-      ready,
+      ready: ready && !operationsLoading,
       refresh: refetch,
       // null until the cluster probe answers, so a consumer can wait rather
       // than render the single-node view on a cluster for one frame.
-      distributed: distributedLoading ? null : distributed,
+      distributed: distributedLoading || modeUnknown ? null : distributed,
       attention,
       pendingUsers,
-      userCounts,
+      userNames,
+      runs,
+      replicas,
       signals: {
         attention: attention.length || null,
         updates: updates && updates.badge && updates.badge.count ? updates.badge.count : null,
@@ -180,7 +251,7 @@ export function OperateSummaryProvider({ children, pollInterval = POLL_INTERVAL_
         pendingUsers: pendingUsers.length || null,
       },
     }
-  }, [upgrades, updateRows, updates, nodes, resources, resourcesLoaded, operations, traces, installed, running, loadedModels, samples, ready, refetch, distributed, distributedLoading, pendingUsers, userCounts])
+  }, [upgrades, updateRows, updates, nodes, resources, resourcesLoaded, operations, operationsError, operationsLoading, updatesError, errors, retry, traces, installed, running, loadedModels, samples, ready, refetch, distributed, distributedLoading, modeUnknown, pendingUsers, userNames, runs, replicas, loads])
 
   return (
     <OperateSummaryContext.Provider value={value}>

@@ -5,11 +5,10 @@
 # convention. That script seds every line matching the variable name followed by
 # an assignment, so this comment deliberately spells the name on its own: a
 # comment repeating the full assignment token gets rewritten and mangled by the
-# first auto-bump (backend/cpp/ds4/Makefile shows the damage). The clone
-# recipe is a make target (not a prepare.sh) so 'make purge && make' is a clean
-# rebuild and so the bump bot can see the pin.
+# first auto-bump. The clone recipe is a make target (not a prepare.sh) so
+# 'make purge && make' is a clean rebuild and so the bump bot can see the pin.
 
-AUDIO_CPP_VERSION?=f7698a7c497731b95a5101d28bfcda32e2c3c9d9
+AUDIO_CPP_VERSION?=bde268ec051c597053e79d84ebec3dfe9e470e0d
 AUDIO_CPP_REPO?=https://github.com/0xShug0/audio.cpp
 
 CURRENT_MAKEFILE_DIR := $(dir $(abspath $(lastword $(MAKEFILE_LIST))))

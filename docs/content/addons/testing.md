@@ -498,6 +498,17 @@ What it runs, and what is real:
   installed; it never runs a model.
 - **The setup page** is driven by the request that its page sends, not by a
   browser.
+- **The split topology** is one add-on owner (`--addons-role=owner`) and two
+  frontends (`--addons-role=frontend`), three processes of the same binary with
+  one account database and the carrier key set made by
+  `local-ai util addons-carrier-keys`. The add-on is installed through frontend
+  A. The specs check, on both frontends, the setup page for an administrator
+  and for a user, the key typed through one frontend, the branding layer and its
+  logo, a restart of the owner, frontends that start while the owner is down, a
+  node-bound operation (a conflict) and the uninstall. The binary of the suite
+  reads `LOCALAI_ACCEPTANCE_BRANDING_POLL` (a duration, here 1s) to shorten the
+  interval at which a frontend asks the owner for the layer; like the trusted
+  root it exists only with the tag `localai_acceptance_trust`.
 
 ## Access acceptance
 
@@ -621,6 +632,19 @@ and that the database and the backups are untouched.
 
 For every add-on settings surface, run combined-mode and owner-with-two-frontends cases. Save through one frontend and verify the other frontend and the real consumer agree. Repeat a restrictive update, restart the owner, and interrupt owner access. Assert explicit errors rather than frontend-local settings or built-in fallback. Exercise CAS conflicts, per-key provider deletion, uncertain retries, and preservation of unrelated fields. Network policy tests must use new HTTP and CONNECT sockets after revocation; established streams may finish. Add rendered-form tests for the actual dispatch payload and disabled controls during failed reconciliation. Follow the existing distributed-state checklist before introducing a new settings path.
 
+## Reminder checks
+
+`core/services/addons/reminders` holds the records, the timing rules and the
+runner, with a controlled clock. Its PostgreSQL specs run with
+`make test-postgres`. The routes are in `core/http/endpoints/addons`, the chat
+buttons in `core/services/studio`, and the page methods in
+`core/http/react-ui/tests/unit/sdkremindersettings.test.mjs`.
+
+For a check on a running server, use two accounts: share one resource of an
+add-on that has a reminder source, save reminders as both, wait for a reminder,
+then remove the share and check that nothing more arrives and that the notices
+are gone.
+
 ## Document skill migration checks
 
 Run the contract, package, and packaging gates separately:
@@ -738,3 +762,10 @@ travel as query values. Add-on-local navigation adapter coverage stays in place.
 The execution-status viewer defaults to `viewer.html`. Use `-o /path/to/viewer.html`
 to choose an output location explicitly; it does not read environment variables.
 `-check` alone verifies the model without writing a file.
+
+After `sh scripts/addons/prepare.sh --integration`, run
+`sh scripts/addons/publishers_ui.sh` to exercise publisher enrollment through a
+browser against a temporary owner on loopback. The test imports the fixture
+Sigstore root, compares its fingerprint, reloads the saved record and removes
+it. A separate browser authenticates with a legacy API key and checks that the
+management UI stays hidden and the HTTP routes refuse access.

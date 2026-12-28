@@ -68,7 +68,7 @@ target_include_directories(${TARGET} PRIVATE ../llava)
 target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR})
 
 # Upstream llama.cpp renamed the `common` helpers library to `llama-common`.
-# Forks that branched before the rename (e.g. llama-cpp-turboquant) still
+# Forks that branched before the rename still
 # expose it as `common`. Detect which one is present so the same CMakeLists
 # drives both builds — otherwise an unresolved name silently degrades to a
 # plain `-l` flag and the PUBLIC include dir (where common.h lives) is lost.
@@ -89,6 +89,12 @@ if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/../server/server-decision.cpp")
     find_package(ZLIB REQUIRED)
     find_package(JPEG REQUIRED)
     target_link_libraries(${TARGET} PRIVATE ZLIB::ZLIB JPEG::JPEG)
+    # decision_images.h decodes with whichever image library the pin vendors:
+    # wuffs after llama.cpp 2fff9e6 (a static lib, also linked by mtmd), stb
+    # (header and implementation inside mtmd) before it.
+    if(TARGET vendor::wuffs)
+        target_link_libraries(${TARGET} PRIVATE vendor::wuffs)
+    endif()
 endif()
 target_compile_features(${TARGET} PRIVATE cxx_std_11)
 if(TARGET BUILD_INFO)
@@ -122,6 +128,17 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_include_directories(passthrough_options_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(passthrough_options_test PRIVATE cxx_std_17)
     add_test(NAME passthrough_options_test COMMAND passthrough_options_test)
+
+    add_executable(ban_scripts_test ban_scripts_test.cpp ban_scripts.h)
+    target_include_directories(ban_scripts_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(ban_scripts_test PRIVATE cxx_std_17)
+    add_test(NAME ban_scripts_test COMMAND ban_scripts_test)
+
+    add_executable(model_bias_test model_bias_test.cpp model_bias.h)
+    target_include_directories(model_bias_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(model_bias_test PRIVATE ${_LLAMA_COMMON_TARGET}) # vendored nlohmann/json
+    target_compile_features(model_bias_test PRIVATE cxx_std_17)
+    add_test(NAME model_bias_test COMMAND model_bias_test)
 
     add_executable(cached_tokens_test cached_tokens_test.cpp cached_tokens.h)
     target_include_directories(cached_tokens_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -176,6 +193,12 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_compile_features(patch_report_test PRIVATE cxx_std_17)
     add_test(NAME patch_report_test COMMAND patch_report_test)
 
+    # 0134: the fusion families each architecture should fire.
+    add_executable(prefill_recipes_test prefill_recipes_test.cpp prefill_recipes.h)
+    target_include_directories(prefill_recipes_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(prefill_recipes_test PRIVATE cxx_std_17)
+    add_test(NAME prefill_recipes_test COMMAND prefill_recipes_test)
+
     add_executable(parallel_params_test parallel_params_test.cpp parallel_params.h)
     target_include_directories(parallel_params_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(parallel_params_test PRIVATE cxx_std_17)
@@ -186,7 +209,7 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_compile_features(serving_policy_test PRIVATE cxx_std_17)
     add_test(NAME serving_policy_test COMMAND serving_policy_test)
 
-    add_executable(prompt_cache_policy_test prompt_cache_policy_test.cpp prompt_cache_policy.h)
+    add_executable(prompt_cache_policy_test prompt_cache_policy_test.cpp prompt_cache_policy.h serving_policy.h)
     target_include_directories(prompt_cache_policy_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(prompt_cache_policy_test PRIVATE cxx_std_17)
     add_test(NAME prompt_cache_policy_test COMMAND prompt_cache_policy_test)
@@ -195,6 +218,15 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_include_directories(draft_policy_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(draft_policy_test PRIVATE cxx_std_17)
     add_test(NAME draft_policy_test COMMAND draft_policy_test)
+
+    add_executable(ngram_gate_test ngram_gate_test.cpp ngram_gate.h)
+    target_include_directories(ngram_gate_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(ngram_gate_test PRIVATE cxx_std_17)
+    add_test(NAME ngram_gate_test COMMAND ngram_gate_test)
+
+    add_executable(mtp_lookup_test mtp_lookup_test.cpp mtp_lookup.h)
+    target_compile_features(mtp_lookup_test PRIVATE cxx_std_17)
+    add_test(NAME mtp_lookup_test COMMAND mtp_lookup_test)
 
     # MoE streaming engine (patches/0082, 0083): read planning and fit policy.
     add_executable(moe_stream_io_test moe_stream_io_test.cpp moe_stream_io.h)
@@ -225,6 +257,24 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_compile_features(load_progress_test PRIVATE cxx_std_17)
     add_test(NAME load_progress_test COMMAND load_progress_test)
 
+    # Device rules of the automatic switch defaults and the table of device classes (standard library only).
+    add_executable(device_rules_test device_rules_test.cpp device_rules.h)
+    target_include_directories(device_rules_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(device_rules_test PRIVATE cxx_std_17)
+    add_test(NAME device_rules_test COMMAND device_rules_test)
+
+    # Prompt chunk of the Maximum level of faster prompts (standard library only).
+    add_executable(prompt_chunk_test prompt_chunk_test.cpp prompt_chunk.h)
+    target_include_directories(prompt_chunk_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(prompt_chunk_test PRIVATE cxx_std_17)
+    add_test(NAME prompt_chunk_test COMMAND prompt_chunk_test)
+
+    # Prompt sweep of patches/0344 (standard library only).
+    add_executable(prompt_sweep_test prompt_sweep_test.cpp prompt_sweep.h)
+    target_include_directories(prompt_sweep_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_compile_features(prompt_sweep_test PRIVATE cxx_std_17)
+    add_test(NAME prompt_sweep_test COMMAND prompt_sweep_test)
+
     add_executable(model_load_error_test model_load_error_test.cpp model_load_error.h)
     target_include_directories(model_load_error_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(model_load_error_test PRIVATE cxx_std_17)
@@ -235,6 +285,20 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_include_directories(stream_peer_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
     target_compile_features(stream_peer_test PRIVATE cxx_std_17)
     add_test(NAME stream_peer_test COMMAND stream_peer_test)
+
+    add_executable(stream_replies_test stream_replies_test.cpp stream_replies.h)
+    target_link_libraries(stream_replies_test PRIVATE ${_LLAMA_COMMON_TARGET})
+    target_compile_features(stream_replies_test PRIVATE cxx_std_17)
+    add_test(NAME stream_replies_test COMMAND stream_replies_test)
+
+    # GGUF files of the ds4 engine: the Engram row decode and the metadata (patches/0348).
+    add_executable(ds4_engram_row_test ds4_engram_row_test.cpp ds4_engram_row.h)
+    target_compile_features(ds4_engram_row_test PRIVATE cxx_std_17)
+    add_test(NAME ds4_engram_row_test COMMAND ds4_engram_row_test)
+    add_executable(ds4_gguf_check ds4_gguf_check.cpp ds4_gguf.h ds4_chat_template.h)
+    target_link_libraries(ds4_gguf_check PRIVATE ggml)
+    target_compile_features(ds4_gguf_check PRIVATE cxx_std_17)
+    add_test(NAME ds4_gguf_check COMMAND ds4_gguf_check)
 
     # The memory fit report and the gpu_layers mapping (nlohmann/json only).
     if (EXISTS "${CMAKE_SOURCE_DIR}/common/engram_placement.h")
@@ -259,6 +323,14 @@ if(LLAMA_GRPC_BUILD_TESTS)
         file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engram-fixture")
         add_test(NAME engram_metadata_check COMMAND engram_metadata_check)
         set_tests_properties(engram_metadata_check PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/engram-fixture")
+
+        # Shard list of a split GGUF (patches/0325).
+        add_executable(gguf_shards_check gguf_shards_check.cpp)
+        target_include_directories(gguf_shards_check PRIVATE ${CMAKE_SOURCE_DIR}/common)
+        target_link_libraries(gguf_shards_check PRIVATE llama ggml)
+        file(MAKE_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shards-fixture")
+        add_test(NAME gguf_shards_check COMMAND gguf_shards_check)
+        set_tests_properties(gguf_shards_check PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/shards-fixture")
     endif()
 
     add_executable(fit_report_test fit_report_test.cpp fit_report.h)
@@ -274,6 +346,14 @@ if(LLAMA_GRPC_BUILD_TESTS)
     target_compile_features(realtime_session_test PRIVATE cxx_std_17)
     add_test(NAME realtime_session_test COMMAND realtime_session_test)
 
+    add_executable(sophon_session_test sophon_session_test.cpp sophon_session.h)
+    target_link_libraries(sophon_session_test PRIVATE Threads::Threads)
+    add_test(NAME sophon_session_test COMMAND sophon_session_test)
+
+    add_executable(sophon_dialogue_test sophon_dialogue_test.cpp sophon_dialogue.h)
+    target_link_libraries(sophon_dialogue_test PRIVATE ${_LLAMA_COMMON_TARGET} Threads::Threads)
+    add_test(NAME sophon_dialogue_test COMMAND sophon_dialogue_test)
+
     # The same logic against the real LFM3 chat template from the llama.cpp tree.
     if(EXISTS "${CMAKE_SOURCE_DIR}/models/templates/LFM3.jinja")
         add_executable(realtime_chat_check realtime_chat_check.cpp realtime_session.h)
@@ -281,6 +361,15 @@ if(LLAMA_GRPC_BUILD_TESTS)
         target_link_libraries(realtime_chat_check PRIVATE ${_LLAMA_COMMON_TARGET})
         target_compile_features(realtime_chat_check PRIVATE cxx_std_17)
         add_test(NAME realtime_chat_check COMMAND realtime_chat_check "${CMAKE_SOURCE_DIR}/models/templates/LFM3.jinja")
+    endif()
+
+    # patches/0006 and 0007: the disk prompt cache against the real server_prompt_cache_disk.
+    if(TARGET server-context AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/prompt_cache_policy.h")
+        add_executable(prompt_cache_disk_check prompt_cache_disk_check.cpp)
+        target_include_directories(prompt_cache_disk_check PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_link_libraries(prompt_cache_disk_check PRIVATE server-context ${_LLAMA_COMMON_TARGET} llama mtmd ${CMAKE_THREAD_LIBS_INIT})
+        target_compile_features(prompt_cache_disk_check PRIVATE cxx_std_17)
+        add_test(NAME prompt_cache_disk_check COMMAND prompt_cache_disk_check "${CMAKE_CURRENT_BINARY_DIR}")
     endif()
 
     # patches/0011: with thinking off, Gemma 4 closes the thought channel after a tool result.

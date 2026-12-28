@@ -345,6 +345,7 @@ func New(opts ...config.AppOption) (*Application, error) {
 	// pin_failover_target / unpin_failover_target see real chains.
 	if application.assistantClient != nil {
 		application.assistantClient.Failover = application.failoverManager
+		application.assistantClient.Chains = application.failoverManager
 		application.assistantClient.P2P = application.P2P()
 		application.assistantClient.P2PSplit = application.P2PSplit()
 		application.assistantClient.SplitDetacher = application
@@ -385,7 +386,18 @@ func New(opts ...config.AppOption) (*Application, error) {
 		// Uses NATS to tell serve-backend nodes to Free + kill their backend process
 		application.modelLoader.SetRemoteUnloader(distSvc.Unloader)
 		// Wire ModelRouter so grpcModel() delegates to SmartRouter in distributed mode
-		application.modelLoader.SetModelRouter(distSvc.ModelAdapter.AsModelRouter())
+		// The placement is read on every load from the live config, so the
+		// local_inference setting needs no restart. The default is disabled:
+		// the frontend never runs a model itself.
+		placement := func() model.Placement {
+			p, err := model.ParsePlacement(application.ApplicationConfig().EffectiveLocalInference())
+			if err != nil {
+				return model.PlacementDisabled
+			}
+			return p
+		}
+		application.modelLoader.SetModelRouter(nodes.NewFusedRouter(
+			distSvc.ModelAdapter.AsModelRouter(), placement, nodes.NoWorkerCanServe(distSvc.Registry)))
 		// Wire DistributedModelStore so shutdown/list/watchdog can find remote models
 		distStore := nodes.NewDistributedModelStore(
 			model.NewInMemoryModelStore(),
@@ -486,9 +498,35 @@ func New(opts ...config.AppOption) (*Application, error) {
 		}
 	}
 
+	// The worker pool of a single-machine instance (--accept-workers). Nil by
+	// default, and never built in distributed mode.
+	if distSvc == nil {
+		pool, err := initWorkerPool(options, application.ModelConfigLoader(),
+			&failoverPinnedResolver{base: application.ModelConfigLoader(), fm: application.failoverManager})
+		if err != nil {
+			return nil, fmt.Errorf("worker pool initialization failed: %w", err)
+		}
+		if pool != nil {
+			application.workers = pool
+			application.attachWorkerPool(pool)
+			pool.Start(options.Context)
+		}
+	}
+
+	// Before anything installs or deletes.
+	application.startChangeLog()
+
+	// Storage reclaim deletes through the gallery service, whose model manager
+	// the distributed wiring above may have replaced.
+	application.startStorageReclaim()
+
 	// The notification center needs the cluster message bus for its fan-out, so
 	// it starts after distributed wiring. It does not depend on the chats.
 	application.initNotifications()
+	// Before the first load, and after the router and the message bus exist.
+	if err := application.recordLoadOutcomes(options.Context); err != nil {
+		return nil, fmt.Errorf("load outcomes initialization failed: %w", err)
+	}
 	application.announceOperations()
 	application.announceMemoryEvictions()
 	// The chats service needs the cluster message bus, so it starts after distributed wiring.
@@ -526,18 +564,6 @@ func New(opts ...config.AppOption) (*Application, error) {
 		xlog.Error("error loading config files", "error", err)
 	}
 
-	// Bring the controller's stored revisions back in line with the
-	// configuration just loaded. An inference request may only establish a
-	// revision, never replace one, so a model whose stored value has drifted
-	// stays unroutable until something republishes it. This has to run after
-	// the load above: the loader is empty until then, and a resync against an
-	// empty loader silently reconciles nothing.
-	if revisionStore != nil {
-		if err := modeladmin.ResyncModelConfigRevisions(options.Context, application.ModelConfigLoader(), options, revisionStore); err != nil {
-			xlog.Warn("Failed to resync model config revisions", "error", err)
-		}
-	}
-
 	if err := gallery.RegisterBackends(options.SystemState, application.ModelLoader()); err != nil {
 		xlog.Error("error registering external backends", "error", err)
 	}
@@ -562,6 +588,7 @@ func New(opts ...config.AppOption) (*Application, error) {
 		})
 		uc.SetLibraryRefresh(application.refreshBackendLibraries)
 		uc.SetLoadedModels(application.loadedModels)
+		uc.SetAutoLocked(application.backendSwitchLocked)
 		// A request that proves a backend is older than the server marks it
 		// stale; refresh the upgrade cache so /backends/upgrades shows it.
 		gallery.SetStaleBackendNotifier(uc.TriggerCheck)
@@ -613,6 +640,15 @@ func New(opts ...config.AppOption) (*Application, error) {
 		xlog.Error("error downloading models", "error", err)
 	}
 
+	// Reconcile stored revisions after both config sources are loaded and
+	// preloading has finalized artifact bindings. Inference can establish a
+	// revision but cannot replace one that is stale after an offline edit.
+	if revisionStore != nil {
+		if err := modeladmin.ResyncModelConfigRevisions(options.Context, application.ModelConfigLoader(), options, revisionStore); err != nil {
+			xlog.Warn("Failed to resync model config revisions", "error", err)
+		}
+	}
+
 	// Catch up on model config changes whose invalidation this frontend
 	// missed. NATS keeps no history, so a change published while this
 	// frontend was disconnected is otherwise never applied here. Every
@@ -659,6 +695,8 @@ func New(opts ...config.AppOption) (*Application, error) {
 
 	application.ModelLoader().SetBackendLoggingEnabled(options.EnableBackendLogging)
 	application.startPromptCache(options)
+	application.startLocalTelemetry(options)
+	application.startWorkerHistory()
 
 	// Safety-net cleanup if the application context is cancelled without
 	// the caller invoking Shutdown directly. This is fire-and-forget — it
@@ -683,7 +721,7 @@ func New(opts ...config.AppOption) (*Application, error) {
 			// Same path as POST /backend/load: a realtime pipeline model expands
 			// to its sub-models, and load failures are recorded as model_load
 			// traces.
-			if _, err := backend.PreloadModelByName(options.Context, application.ModelConfigLoader(), application.ModelLoader(), options, m); err != nil {
+			if _, err := backend.PreloadModelByName(options.Context, application.ModelConfigLoader(), application.ModelLoader(), options, application.FailoverManager(), m); err != nil {
 				return nil, err
 			}
 		}
@@ -991,6 +1029,8 @@ func workspaceStartupCleanup(ctx context.Context, options *config.ApplicationCon
 			// path, opened before the later steps that can still fail. Left
 			// open, Windows cannot remove it.
 			a.stopUpgradeRuns()
+			a.stopChangeLog()
+			a.stopWorkerHistory()
 		}
 	}
 	ctx, cancel := context.WithCancel(ctx)

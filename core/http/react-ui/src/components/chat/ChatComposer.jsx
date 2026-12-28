@@ -23,6 +23,7 @@ import '../projects/projectchat.css'
 import { useProjectList } from '../../hooks/useProjectList'
 import SkillsMenu from './SkillsMenu'
 import SwitchMenu from './SwitchMenu'
+import { isConnectorChat } from '../../utils/connectorChat'
 import VisionNotice from './VisionNotice'
 import { MemoryChip, MemoryLine } from './MemoryNotice'
 import { memoryOff, MEMORY_GROUP } from '../../utils/memoryState'
@@ -80,6 +81,9 @@ import '../../pages/chat.css'
 //                  runs /model with a name, /models, and "turn on saved agents"
 //   toolbarSlot    the composerToolbar slot of ui.json, drawn after the
 //                  add-on buttons
+//   live, mode, privacy   nodes of the send group, left to right: mode (the
+//                  Incognito button), live (the Live button), privacy (the
+//                  privacy button). They go to HomeComposer as they are.
 // The other props go to HomeComposer as they are.
 export default function ChatComposer({
   composer, chatId = null, activeChat = null, filesOn = true, loadedIds, imageModel = '',
@@ -157,7 +161,8 @@ export default function ChatComposer({
   // The tools and skills of the chat, each with its switch. A new chat gets
   // the draft's when it starts; an agent's chat lists only what the agent grants.
   const grants = useChatGrants(pickedAgent)
-  const baseGroups = useToolGroups({ ...switches, grants }, { commandsInfo: commands.info })
+  const bySender = isConnectorChat(activeChat)
+  const baseGroups = useToolGroups({ ...switches, grants }, { commandsInfo: commands.info, bySender })
   // A plugin with connectors has one switch for the chat: off, none of its
   // connectors serves (the same switch as in the Skills menu).
   const pluginRows = pluginConnectorRows(plugins.rows, switches.connectors)
@@ -186,18 +191,21 @@ export default function ChatComposer({
         icon="plug" label={t('tools.label')} title={t('tools.title')} heading={t('tools.heading')}
         note={chatId ? t('tools.note') : t('tools.draftNote')}
         groups={toolGroups} error={switches.error} testId="chat-tools"
-        notice={scopeLine || commands.info || network || profiles || switches.fallbacks.length > 0 || switches.toolCap?.cut > 0 || memoryIsOff || (switches.attachedCollections || []).length > 0
-          ? <><MemoryLine memory={switches.memory} builtins={switches.builtins} />{(switches.attachedCollections || []).length > 0 ? <p className="cmd-notice__line" data-testid="chat-tools-project-collections">{t('tools.projectCollections', { names: (switches.attachedCollections || []).join(', ') })}</p> : null}{scopeLine ? <p className="cmd-notice__line" data-testid="chat-tools-scope">{scopeLine}</p> : null}{commands.info ? <CommandsNotice notice={commands} /> : null}<ToolFallbacks fallbacks={switches.fallbacks} /><ToolCapNotice cap={switches.toolCap} isAdmin={isAdmin} />{network ? <ChatToolsControls egress={egress} /> : null}{profiles ? <SandboxProfileRow view={sandboxProfile} /> : null}</>
+        notice={bySender || scopeLine || commands.info || network || profiles || switches.fallbacks.length > 0 || switches.toolCap?.cut > 0 || memoryIsOff || (switches.attachedCollections || []).length > 0
+          ? <>{bySender ? <p className="cmd-notice__line" data-testid="chat-tools-by-sender">{tc('tools.bySenderHelp')}</p> : null}<MemoryLine memory={switches.memory} builtins={switches.builtins} />{(switches.attachedCollections || []).length > 0 ? <p className="cmd-notice__line" data-testid="chat-tools-project-collections">{t('tools.projectCollections', { names: (switches.attachedCollections || []).join(', ') })}</p> : null}{scopeLine ? <p className="cmd-notice__line" data-testid="chat-tools-scope">{scopeLine}</p> : null}{commands.info ? <CommandsNotice notice={commands} /> : null}<ToolFallbacks fallbacks={switches.fallbacks} /><ToolCapNotice cap={switches.toolCap} isAdmin={isAdmin} />{network ? <ChatToolsControls egress={egress} /> : null}{profiles ? <SandboxProfileRow view={sandboxProfile} /> : null}</>
           : null}
         footer={switches.connectors.length > 0 || switches.servers.length > 0
           ? <Button size="sm" variant="ghost" iconEnd="arrow-right" to="/app/mcp-connectors" data-testid="chat-tools-manage">{tc('tools.manage')}</Button>
           : null}
       />
+      {chips}
+      {toolsExtra}
+      {/* These come with the answers of the server (the commands, the memory,
+          the skills), so they are appended after the controls that are always
+          there: one that arrives later does not push the others along. */}
       <CommandsChip notice={commands} />
       <MemoryChip memory={switches.memory} builtins={switches.builtins} />
       <SkillsMenu skills={switches.skills} replaced={switches.replacedSkills} onSet={switches.setSkillsOn} error={switches.skillsError} plugins={plugins} />
-      {chips}
-      {toolsExtra}
     </>
   )
 
@@ -315,6 +323,7 @@ export default function ChatComposer({
         onRunAction={runSlash}
         onClearFiles={() => setFiles([])}
         {...rest}
+        blockedReason={pickedAgent?.paused ? t('input.agentPaused', { name: pickedAgent.name }) : ''}
       />
       {startProject && (
         <p className="pjc-start" data-testid="project-start-note">

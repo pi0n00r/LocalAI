@@ -15,8 +15,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SPECS = ['core/http/react-ui/e2e/' + p for p in ('agents-edit.spec.js', 'ui-quality.spec.js')]
 GUEST = 'addons/sandbox/images/guest/python-requirements.txt'
 PINS = ['backend/python/' + p for p in (
-    'outetts/requirements-cpu.txt', 'outetts/requirements-cublas12.txt',
-    'outetts/requirements-cublas13.txt', 'outetts/requirements-hipblas.txt',
     'sglang/requirements-cpu.txt', 'sglang/requirements-cublas12.txt',
     'vllm-omni/requirements-cublas12.txt', 'whisper-medusa/requirements-cpu.txt',
     'whisper-medusa/requirements-cublas12.txt', 'whisper-medusa/requirements.txt')]
@@ -82,6 +80,22 @@ class Routing(unittest.TestCase):
                      'addons/sandbox/images/guest/Dockerfile', 'unknown/input', 'docs/guide.txt'):
             with self.subTest(path=path):
                 self.assertTrue(routes('image.yml', 'push', SPECS + PINS + [GUEST, path]))
+
+    def test_backend_index_matches_matrix(self):
+        # .github/backend-index.json lists every backend the CI builds and the
+        # matrices (linux/darwin/windows) it appears in; it must agree with
+        # .github/backend-matrix.yml in both directions.
+        index = json.loads((ROOT / '.github/backend-index.json').read_text())['backends']
+        matrix = yaml.safe_load((ROOT / '.github/backend-matrix.yml').read_text())
+        built = {}
+        for os_name, key in (('linux', 'include'), ('darwin', 'includeDarwin'), ('windows', 'includeWindows')):
+            for leg in matrix.get(key) or []:
+                built.setdefault(leg['backend'], set()).add(os_name)
+        self.assertEqual(set(index), set(built))
+        for name, entry in index.items():
+            with self.subTest(backend=name):
+                self.assertEqual(set(entry['os']), built[name])
+                self.assertTrue((ROOT / entry['path']).is_dir(), entry['path'])
 
     def test_real_backend_matrix(self):
         matrix = yaml.safe_load((ROOT / '.github/backend-matrix.yml').read_text())

@@ -84,7 +84,7 @@ make build
 To build LocalAI with `make`:
 
 ```
-git clone https://github.com/go-skynet/LocalAI
+git clone https://github.com/mudler/LocalAI
 cd LocalAI
 make build
 ```
@@ -103,6 +103,24 @@ In order to build the `LocalAI` container image locally you can use `docker`, fo
 docker build -t localai .
 docker run localai
 ```
+
+#### Faster local rebuilds
+
+Use the same BuildKit builder for successive `docker build` or
+`docker compose build` runs. The root Dockerfile caches Go module downloads,
+compiled Go packages and npm downloads on that builder. A source edit can
+rerun `make build` while Go reuses unchanged packages. The compiled package
+cache is separate for each target architecture and `BUILD_TYPE`.
+
+The first build fills the caches. Switching builders or pruning the build
+cache can make the next build slower. These caches stay out of the runtime
+image and need no Compose volumes. Docker builds the React UI from source,
+so you can edit the UI and rebuild the image without running npm on the host.
+
+To compare builds, run `docker build --progress=plain -t localai .`, edit a
+source file, then run the same command again. Check the time for `make build`
+and the number of `go: downloading` lines. An unchanged build can skip the
+whole step through Docker's layer cache.
 
 #### Choosing the ROCm release for `hipblas` builds
 
@@ -175,7 +193,7 @@ Install `xcode` from the Apps Store (needed for metalkit)
 ```
 brew install abseil cmake go grpc protobuf wget protoc-gen-go protoc-gen-go-grpc
 
-git clone https://github.com/go-skynet/LocalAI.git
+git clone https://github.com/mudler/LocalAI.git
 
 cd LocalAI
 
@@ -233,7 +251,7 @@ Typically each backend include a Makefile which allow to package the backend.
 In the LocalAI repository, for instance you can build a backend by doing:
 
 ```
-git clone https://github.com/go-skynet/LocalAI.git
+git clone https://github.com/mudler/LocalAI.git
 
 make -C LocalAI/backend/python/vllm
 ```
@@ -245,7 +263,7 @@ Building with docker is simpler as abstracts away all the requirement, and focus
 In the LocalAI repository, you can build a backend by doing:
 
 ```
-git clone https://github.com/go-skynet/LocalAI.git
+git clone https://github.com/mudler/LocalAI.git
 
 make docker-build-<backend-name>
 ```

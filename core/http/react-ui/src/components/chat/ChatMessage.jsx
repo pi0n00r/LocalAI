@@ -12,11 +12,14 @@ import { useUpdates } from '../../contexts/UpdatesContext'
 import { updateForBackend } from '../../utils/updates'
 // eslint-disable-next-line no-unused-vars
 import { InvokedChip } from './CommandCards'
+// eslint-disable-next-line no-unused-vars -- used in JSX
+import WakeLine from './WakeLine'
 // eslint-disable-next-line no-unused-vars
 import MessageAttachments from './Attachments'
 // eslint-disable-next-line no-unused-vars
 import { ActivityGroup, ActivityProposals, StreamingFlow } from './ActivityFold'
 import { liveSteps } from '../../utils/chatLive'
+import { wakeOf } from '../../utils/chatLoops'
 import Icon from '../Icon'
 // eslint-disable-next-line no-unused-vars
 import { SenderLine } from './ConnectorChat'
@@ -40,7 +43,7 @@ import StreamingMarkdown from './StreamingMarkdown'
 // resume; the person can stop it or give up and retry.
 // The update of the backend that was too old for the model. It shows for an
 // administrator when the server knows a newer build of that backend; it starts
-// the same upgrade as the Updates page and leaves the retry to the person, since
+// the same upgrade as the Changes page and leaves the retry to the person, since
 // the upgrade runs for a while and the Operate badge follows it.
 function OutdatedBackendAction({ backend }) {
   const { t } = useTranslation('chat')
@@ -63,7 +66,7 @@ function OutdatedBackendAction({ backend }) {
       <button type="button" className="cx-btn cx-btn--primary" onClick={start} disabled={phase === 'busy' || phase === 'started'} data-testid="chat-error-update-backend">
         {phase === 'busy' || phase === 'started' ? t('error.updateBackendBusy') : t('error.updateBackend', { backend: row.name })}
       </button>
-      <Link to="/app/updates?filter=ready" className="cx-btn" data-testid="chat-error-updates">{t('error.openUpdates')}</Link>
+      <Link to="/app/changes?tab=available&filter=ready" className="cx-btn" data-testid="chat-error-updates">{t('error.openUpdates')}</Link>
       {phase === 'started' && <span className="text-note" role="status" data-testid="chat-error-update-started">{t('error.updateBackendStarted', { backend: row.name })}</span>}
       {phase === 'failed' && <span className="text-note" role="alert" data-testid="chat-error-update-failed">{t('error.updateBackendFailed')}</span>}
     </>
@@ -118,10 +121,23 @@ export function ErrorCard({ failure, isAdmin, kept, onRetry, canRetry, auto, onS
   )
 }
 
+// The time a message was written, from the transcript line's At. A line without
+// a usable time (a message still being sent, or the Go zero time) shows nothing.
+function MessageTime({ at, className }) {
+  const { i18n } = useTranslation('chat')
+  const when = at ? new Date(at) : null
+  if (!when || Number.isNaN(when.getTime()) || when.getTime() < Date.UTC(2000, 0, 1)) return null
+  return (
+    <time className={className} dateTime={when.toISOString()} title={when.toLocaleString(i18n.language)} data-testid="message-time">
+      {when.toLocaleTimeString(i18n.language, { hour: '2-digit', minute: '2-digit' })}
+    </time>
+  )
+}
+
 // Who is the line above a reply: whether the model is loaded and its name.
 // With an identity (the name or the picture of persona.json) it shows the
-// assistant first and the model after it, smaller.
-function Who({ model, warm, identity }) {
+// assistant first and the model after it, smaller. The time of the reply ends it.
+function Who({ model, warm, identity, at }) {
   const named = identity && (identity.name || identity.avatar)
   return (
     <div className="cx-who">
@@ -129,6 +145,7 @@ function Who({ model, warm, identity }) {
       {named && <AssistantAvatar avatar={identity.avatar} name={identity.name} size="xs" testId="chat-assistant-avatar" />}
       {named && identity.name && <b className="cx-who__name" data-testid="chat-assistant-name">{identity.name}</b>}
       {model && (named ? <span className="cx-who__model">{model}</span> : <b>{model}</b>)}
+      <MessageTime at={at} className="cx-who__time" />
     </div>
   )
 }
@@ -140,7 +157,7 @@ function Who({ model, warm, identity }) {
 // replaces your message and runs the chat again from it, Regenerate answers the
 // last message again, and Branch copies the chat up to the message into a new one.
 function ChatMessage({
-  msg, isLast, model, warm, busy, activityItems, proposalItems, actions, conversationId, canRegenerate, proposalTick, identity, files, onOpenFile,
+  msg, isLast, model, warm, busy, activityItems, proposalItems, actions, conversationId, canRegenerate, proposalTick, identity, files, onOpenFile, taken,
 }) {
   const { t } = useTranslation('chat')
   const isUser = msg.role === 'user'
@@ -149,6 +166,8 @@ function ChatMessage({
   // old message holds in its text: the files show as chips.
   const { text, attachments } = useMemo(() => messageParts(msg), [msg])
   const index = msg.seq
+  // A wait woke the model with this message: nobody typed it.
+  const wake = isUser ? wakeOf(msg) : null
   // A message that was not sent leaves by folding its height and the gap and
   // margin it takes to nothing while it fades, so what is above it moves gradually and
   // the thread does not jump when the row goes.
@@ -166,10 +185,14 @@ function ChatMessage({
   }, [msg.failed])
   // The draft of an edit of your message, or null.
   const [draft, setDraft] = useState(null)
+  // Always post when there is text: both Send edit and Resend re-run from
+  // here (see actions.editHelp). Skipping an unchanged draft made the button
+  // look dead, especially on a last user message that never got a reply.
+  const draftTrimmed = draft === null ? '' : draft.trim()
+  const editUnchanged = draft !== null && draftTrimmed === text.trim()
   const saveEdit = () => {
-    const next = (draft || '').trim()
     setDraft(null)
-    if (next && next !== text.trim()) actions.edit(index, next)
+    if (draftTrimmed) actions.edit(index, draftTrimmed)
   }
 
   const html = useMemo(() => {
@@ -185,7 +208,7 @@ function ChatMessage({
     } else if (e.key === 'c') {
       e.preventDefault()
       actions.copy(text)
-    } else if (e.key === 'e' && isUser && !busy) {
+    } else if (e.key === 'e' && isUser && !wake && !busy) {
       e.preventDefault()
       setDraft(text)
     } else if (e.key === 'b' && !busy && !actions.forkBlocked) {
@@ -199,7 +222,7 @@ function ChatMessage({
 
   return (
     <article
-      className={`cx-msg cx-msg--${isUser ? 'user' : 'model'}`}
+      className={`cx-msg cx-msg--${wake ? 'wake' : (isUser ? 'user' : 'model')}`}
       ref={rowRef}
       data-testid="chat-message"
       data-role={msg.role}
@@ -207,13 +230,14 @@ function ChatMessage({
       data-last={isLast || undefined}
       data-handoff={msg.handoff || undefined}
       data-settled={msg.settled || undefined}
+      data-taken={taken || undefined}
       data-sending={msg.sending || undefined}
       data-failed={msg.failed || undefined}
       tabIndex={0}
       onKeyDown={onKeyDown}
-      aria-label={isUser ? t('message.you') : (identity?.name || model || t('message.assistant'))}
+      aria-label={wake ? t('message.wake') : isUser ? t('message.you') : (identity?.name || model || t('message.assistant'))}
     >
-      {isAssistant && <Who model={model} warm={warm} identity={identity} />}
+      {isAssistant && <Who model={model} warm={warm} identity={identity} at={msg.at} />}
       {activityItems && <ActivityGroup items={activityItems} id={`cx-act-${index}`} withProposals={false} failedHint={msg.failedCalls} />}
 
       {isUser && draft !== null ? (
@@ -232,10 +256,14 @@ function ChatMessage({
           />
           <p className="cx-help">{t('actions.editHelp')}</p>
           <span className="cx-pending__acts">
-            <button type="button" className="cx-btn cx-btn--primary" onClick={saveEdit} disabled={!draft.trim()}>{t('actions.editSend')}</button>
+            <button type="button" className="cx-btn cx-btn--primary" onClick={saveEdit} disabled={!draftTrimmed}>
+              {t(editUnchanged ? 'actions.editResend' : 'actions.editSend')}
+            </button>
             <button type="button" className="cx-btn" onClick={() => setDraft(null)}>{t('actions.editCancel')}</button>
           </span>
         </div>
+      ) : wake ? (
+        <WakeLine wake={wake} text={text} at={msg.at} id={`cx-wake-${index}`} />
       ) : isUser ? (
         <>
           {msg.sender && <SenderLine sender={msg.sender} at={msg.at} />}
@@ -251,6 +279,7 @@ function ChatMessage({
               {text && <div className="cx-text" dangerouslySetInnerHTML={{ __html: escapeHtml(text) }} />}
             </div>
           )}
+          <MessageTime at={msg.at} className="cx-msg__time" />
         </>
       ) : (
         text && <Prose html={html} files={files} onOpenFile={onOpenFile} />
@@ -258,7 +287,7 @@ function ChatMessage({
 
       {(proposalItems ?? activityItems) && <ActivityProposals items={proposalItems ?? activityItems} proposalTick={proposalTick} />}
 
-      <div className="cx-acts" data-testid="message-actions">
+      {!wake && <div className="cx-acts" data-testid="message-actions">
         <button type="button" className="cx-icobtn" onClick={() => actions.copy(text)} title={t('actions.copy')} aria-label={t('actions.copy')}>
           <Icon name="copy" />
         </button>
@@ -279,7 +308,7 @@ function ChatMessage({
           </button>
         )}
         {conversationId && <AddonSlot slot="chat.message.actions" context={{ conversationId, messageId: String(index), role: msg.role }} />}
-      </div>
+      </div>}
     </article>
   )
 }

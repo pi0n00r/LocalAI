@@ -310,6 +310,9 @@ func TTSVoicesForModel(cfg *ModelConfig) []TTSVoice {
 	if cfg == nil {
 		return nil
 	}
+	if cfg.isResolvedChain() && len(cfg.TTSConfig.Voices) == 0 {
+		return cfg.chainTTSVoices()
+	}
 	if len(cfg.TTSConfig.Voices) > 0 {
 		return slices.Clone(cfg.TTSConfig.Voices)
 	}
@@ -586,12 +589,6 @@ var BackendCapabilities = map[string]BackendCapability{
 		DefaultUsecases:  []string{UsecaseTranscript},
 		Description:      "Voxtral speech recognition",
 	},
-	"vibevoice": {
-		GRPCMethods:      []GRPCMethod{MethodAudioTranscription, MethodTTS},
-		PossibleUsecases: []string{UsecaseTranscript, UsecaseTTS},
-		DefaultUsecases:  []string{UsecaseTranscript, UsecaseTTS},
-		Description:      "VibeVoice — bidirectional speech (transcription and synthesis)",
-	},
 	"vibevoice-cpp": {
 		LoadsLocalModelFile: true,
 		GRPCMethods:         []GRPCMethod{MethodAudioTranscription, MethodTTS, MethodTTSStream},
@@ -665,12 +662,6 @@ var BackendCapabilities = map[string]BackendCapability{
 		DefaultUsecases:  []string{UsecaseTTS},
 		Description:      "Kitten TTS",
 	},
-	"outetts": {
-		GRPCMethods:      []GRPCMethod{MethodTTS},
-		PossibleUsecases: []string{UsecaseTTS},
-		DefaultUsecases:  []string{UsecaseTTS},
-		Description:      "OuteTTS",
-	},
 	"pocket-tts": {
 		GRPCMethods:      []GRPCMethod{MethodTTS},
 		PossibleUsecases: []string{UsecaseTTS},
@@ -705,13 +696,6 @@ var BackendCapabilities = map[string]BackendCapability{
 			{Name: "rafael", Language: "pt_PT", Gender: "male"},
 		},
 		Description: "Pocket TTS — lightweight text-to-speech",
-	},
-	"qwen-tts": {
-		GRPCMethods:      []GRPCMethod{MethodTTS},
-		PossibleUsecases: []string{UsecaseTTS},
-		DefaultUsecases:  []string{UsecaseTTS},
-		VoiceCloning:     referenceVoiceCloning(),
-		Description:      "Qwen TTS",
 	},
 	"qwen3-tts-cpp": {
 		LoadsLocalModelFile: true,
@@ -750,13 +734,6 @@ var BackendCapabilities = map[string]BackendCapability{
 		VoiceCloning:     referenceVoiceCloning(),
 		Description:      "Fish Speech TTS",
 	},
-	"neutts": {
-		GRPCMethods:      []GRPCMethod{MethodTTS},
-		PossibleUsecases: []string{UsecaseTTS},
-		DefaultUsecases:  []string{UsecaseTTS},
-		VoiceCloning:     referenceVoiceCloning(),
-		Description:      "NeuTTS — neural text-to-speech",
-	},
 	"chatterbox": {
 		GRPCMethods:      []GRPCMethod{MethodTTS},
 		PossibleUsecases: []string{UsecaseTTS},
@@ -789,12 +766,6 @@ var BackendCapabilities = map[string]BackendCapability{
 	},
 
 	// --- Sound generation backends ---
-	"ace-step": {
-		GRPCMethods:      []GRPCMethod{MethodTTS, MethodSoundGeneration},
-		PossibleUsecases: []string{UsecaseTTS, UsecaseSoundGeneration},
-		DefaultUsecases:  []string{UsecaseSoundGeneration},
-		Description:      "ACE-Step — music and sound generation",
-	},
 	"acestep-cpp": {
 		LoadsLocalModelFile: true,
 		GRPCMethods:         []GRPCMethod{MethodSoundGeneration},
@@ -896,9 +867,10 @@ var BackendCapabilities = map[string]BackendCapability{
 }
 
 // NormalizeBackendName converts backend names to the canonical hyphenated form
-// used in gallery entries (e.g., "llama.cpp" → "llama-cpp").
+// used in gallery entries (e.g., "llama.cpp" → "llama-cpp"). Brand names
+// (oh-my-llama.cpp) resolve to the backend id first.
 func NormalizeBackendName(backend string) string {
-	return strings.ReplaceAll(backend, ".", "-")
+	return strings.ReplaceAll(model.ResolveBrandName(backend), ".", "-")
 }
 
 // galleryChannelSuffixes are the release-channel suffixes appended to a backend
@@ -1016,19 +988,17 @@ func UsesLlamaSamplerDefaults(backend string) bool {
 // (concurrent slots). These are llama.cpp server flags; LocalAI injects them as
 // defaults, but a backend that strictly validates its options (e.g.
 // longcat-video) rejects an unknown one with "unknown model option(s)" at
-// LoadModel. Only the llama.cpp backend - and the empty/auto-detect case, which
-// resolves to llama.cpp from a GGUF file, mirroring how llamaCppDefaults is
-// registered - should receive them.
+// LoadModel. The whole llama.cpp family should receive them: the meta name,
+// the empty/auto-detect case, and a pinned gallery variant such as
+// "cuda12-llama-cpp" or "llama-cpp-development". Those builds run the same
+// server, so an exact match against "llama-cpp" silently skipped every pinned
+// model. ik-llama.cpp is a different engine and stays excluded.
 //
 // This is an allow-list on purpose (unlike UsesLlamaSamplerDefaults's
 // deny-list): these options are meaningful to no other backend, so a new
 // backend defaults to NOT getting them rather than breaking the same way.
 func UsesLlamaCppServingOptions(backend string) bool {
-	switch NormalizeBackendName(backend) {
-	case "", "llama-cpp":
-		return true
-	}
-	return false
+	return IsLlamaCppBackend(backend)
 }
 
 // GetBackendCapability returns the capability info for a backend, or nil if unknown.
@@ -1077,8 +1047,6 @@ func resolveBackendCapability(backend string) (*BackendCapability, string) {
 // the hardware prefix and the release-channel suffix are stripped.
 var localModelFileForks = map[string]struct{}{
 	"ik-llama-cpp": {},
-	"turboquant":   {},
-	"bonsai":       {},
 	"ds4":          {},
 }
 
@@ -1164,6 +1132,13 @@ func VoiceCloningForModel(cfg *ModelConfig) *VoiceCloningCapability {
 	if cfg == nil {
 		return nil
 	}
+	if cfg.isResolvedChain() {
+		// Every target must clone; the limits reported are the first one's.
+		if !cfg.everyTarget(func(t *ModelConfig) bool { return VoiceCloningForModel(t) != nil }) {
+			return nil
+		}
+		return VoiceCloningForModel(&cfg.chainTargets[0])
+	}
 	capability, backend := resolveBackendCapability(cfg.Backend)
 	if capability == nil || capability.VoiceCloning == nil {
 		return nil
@@ -1185,7 +1160,7 @@ func VoiceCloningForModel(cfg *ModelConfig) *VoiceCloningCapability {
 	identity := strings.ToLower(strings.Join([]string{cfg.Name, cfg.Model, strings.Join(cfg.Options, " ")}, " "))
 	supported := false
 	switch backend {
-	case "qwen3-tts-cpp", "qwen-tts", "vllm-omni":
+	case "qwen3-tts-cpp", "vllm-omni":
 		supported = strings.Contains(identity, "base") || strings.Contains(identity, "voiceclone") || strings.Contains(identity, "voice_clone")
 	case "vibevoice-cpp":
 		// Realtime 0.5B consumes a precomputed .gguf voice prompt; the 1.5B

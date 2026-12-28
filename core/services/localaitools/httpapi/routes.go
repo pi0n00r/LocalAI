@@ -19,6 +19,7 @@ const (
 	routeModelsRemoteEstimate   = "/api/models/remote/estimate"
 	routeModelsGall             = "/models/galleries"
 	routeModelsImport           = "/models/import-uri"
+	routeModelsFiles            = "/api/models/files"
 	routeModelImport            = "/models/import"
 	routeAliases                = "/api/aliases"
 	routeModelsReload           = "/models/reload"
@@ -34,12 +35,16 @@ const (
 	routeModelsUpdates          = "/api/models/updates"
 	routeModelsUpdatesCheck     = "/api/models/updates/check"
 	routeNodes                  = "/api/nodes"
+	routeNodesDailyHistory      = "/api/nodes/history/daily"
+	routeResourcesDailyHistory  = "/api/resources/history/daily"
 	routeScheduling             = "/api/nodes/scheduling"
 	routeVRAMEstimate           = "/api/models/vram-estimate"
 	routeEngines                = "/api/engines"
 	routeBranding               = "/api/branding"
 	routePromptCache            = "/api/prompt-cache"
 	routePromptCacheClear       = "/api/prompt-cache/clear"
+	routeStorage                = "/api/storage"
+	routeStorageReclaim         = "/api/storage/reclaim"
 	routeSettings               = "/api/settings"
 	routeUsage                  = "/api/usage"
 	routeUsageAll               = "/api/usage/all"
@@ -126,6 +131,10 @@ func routeNodeSplitServer(id string) string {
 
 func routeNodeLimits(id string) string {
 	return "/api/nodes/" + url.PathEscape(id) + "/limits"
+}
+
+func routeNodeReclaim(id string) string {
+	return "/api/nodes/" + url.PathEscape(id) + "/reclaim"
 }
 
 func routeNodeVRAMBudget(id string) string {

@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log"
 	"math"
 	"net"
@@ -24,6 +26,9 @@ import (
 	"github.com/mudler/xlog"
 	"google.golang.org/grpc"
 )
+
+// releaseFileMarker names the file whose creation ends a MOCK_LONG_STREAM.
+var releaseFileMarker = regexp.MustCompile(`MOCK_RELEASE_FILE=(\S+)`)
 
 var (
 	addr = flag.String("addr", "localhost:50051", "the address to connect to")
@@ -413,7 +418,10 @@ func (m *MockBackend) PredictStream(in *pb.PredictOptions, stream pb.Backend_Pre
 	// seconds, and the end of the request ends it at once. A prompt that also
 	// holds MOCK_LONG_STREAM_SHORT lasts about 3 seconds, one with
 	// MOCK_LONG_STREAM_MEDIUM about 10: long enough to outlast a page load on
-	// a busy machine, short enough for a spec to wait for its end.
+	// a busy machine, short enough for a spec to wait for its end. A spec that
+	// must see the turn still running however slow the machine is adds
+	// MOCK_RELEASE_FILE=<path>: the turn then ends when that file exists, or
+	// after 2 minutes.
 	if strings.Contains(in.Prompt, "MOCK_LONG_STREAM") {
 		words := 150
 		switch {
@@ -421,6 +429,10 @@ func (m *MockBackend) PredictStream(in *pb.PredictOptions, stream pb.Backend_Pre
 			words = 15
 		case strings.Contains(in.Prompt, "MOCK_LONG_STREAM_MEDIUM"):
 			words = 50
+		}
+		release := ""
+		if m := releaseFileMarker.FindStringSubmatch(in.Prompt); m != nil {
+			release, words = m[1], 600
 		}
 		for i := 0; i < words; i++ {
 			select {
@@ -430,6 +442,12 @@ func (m *MockBackend) PredictStream(in *pb.PredictOptions, stream pb.Backend_Pre
 			}
 			if err := stream.Send(&pb.Reply{Message: []byte("tick "), Tokens: int32(i + 1)}); err != nil { // #nosec G115 -- a small loop counter
 				return err
+			}
+			// Checked after a word, so a released turn still has an answer.
+			if release != "" {
+				if _, err := os.Stat(release); err == nil { // #nosec G304 G703 -- a test double, the spec names its own file
+					return nil
+				}
 			}
 		}
 		return nil
@@ -564,12 +582,13 @@ func (m *MockBackend) PredictStream(in *pb.PredictOptions, stream pb.Backend_Pre
 		toStream = "This is a mocked streaming response."
 	}
 	if wholeChunk {
-		return stream.Send(&pb.Reply{Message: []byte(toStream), Tokens: int32(len(toStream))}) // #nosec G115 -- the length of a short fixed string
+		return stream.Send(&pb.Reply{Message: []byte(toStream), Tokens: int32(len(toStream)), PromptTokens: 5}) // #nosec G115 -- the length of a short fixed string
 	}
 	for i, r := range toStream {
 		if err := stream.Send(&pb.Reply{
-			Message: []byte(string(r)),
-			Tokens:  int32(i + 1),
+			Message:      []byte(string(r)),
+			Tokens:       int32(i + 1),
+			PromptTokens: 5,
 		}); err != nil {
 			return err
 		}
@@ -934,6 +953,39 @@ func (m *MockBackend) TokenizeString(ctx context.Context, in *pb.PredictOptions)
 		Length: int32(n),
 		Tokens: tokens,
 	}, nil
+}
+
+// TokenClassify marks every occurrence of the word SECRET, so specs can
+// follow a token classification (NER) request end to end.
+func (m *MockBackend) TokenClassify(ctx context.Context, in *pb.TokenClassifyRequest) (*pb.TokenClassifyResponse, error) {
+	if err := checkModelIdentity(in); err != nil {
+		return nil, err
+	}
+	out := &pb.TokenClassifyResponse{}
+	if i := strings.Index(in.Text, "SECRET"); i >= 0 {
+		out.Entities = append(out.Entities, &pb.TokenClassifyEntity{
+			EntityGroup: "SECRET", Start: int32(i), End: int32(i + len("SECRET")), Score: 1, Text: "SECRET",
+		})
+	}
+	return out, nil
+}
+
+// AudioTransformStream echoes each audio frame back.
+func (m *MockBackend) AudioTransformStream(stream pb.Backend_AudioTransformStreamServer) error {
+	for {
+		req, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if f := req.GetFrame(); f != nil {
+			if err := stream.Send(&pb.AudioTransformFrameResponse{Pcm: f.AudioPcm}); err != nil {
+				return err
+			}
+		}
+	}
 }
 
 // Score implements deterministic marker-driven ranking for router e2e

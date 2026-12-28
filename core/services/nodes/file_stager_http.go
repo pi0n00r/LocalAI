@@ -23,6 +23,7 @@ import (
 	"github.com/mudler/xlog"
 
 	"github.com/mudler/LocalAI/core/services/storage"
+	"github.com/mudler/LocalAI/core/services/workerctl"
 )
 
 // HTTPFileStager implements FileStager using HTTP for environments without S3.
@@ -85,12 +86,15 @@ func (h *HTTPFileStager) clientFor(nodeID string) (*http.Client, error) {
 			return nil, fmt.Errorf("file transfer to node %s: no dialer for the node: %w", nodeID, ErrNoRoute)
 		}
 		return &http.Transport{
-			DialContext:           dial,
-			ForceAttemptHTTP2:     false, // HTTP/2 flow control can stall large uploads
-			MaxIdleConns:          10,
-			IdleConnTimeout:       90 * time.Second,
-			TLSHandshakeTimeout:   10 * time.Second,
-			ExpectContinueTimeout: 1 * time.Second,
+			DialContext:         dial,
+			ForceAttemptHTTP2:   false, // HTTP/2 flow control can stall large uploads
+			MaxIdleConns:        10,
+			IdleConnTimeout:     90 * time.Second,
+			TLSHandshakeTimeout: 10 * time.Second,
+			// A worker may delete old models before it answers a model upload
+			// with "continue", or refuse it. Sending the body early would
+			// turn the refusal into a broken connection, which is retried.
+			ExpectContinueTimeout: 30 * time.Second,
 			WriteBufferSize:       256 << 10, // 256 KB
 			ReadBufferSize:        256 << 10, // 256 KB
 		}, nil
@@ -407,6 +411,7 @@ func (h *HTTPFileStager) resumeOffset(ctx context.Context, client *http.Client, 
 	if err != nil {
 		return 0
 	}
+	setStagingHeader(req, ctx)
 	if h.token != "" {
 		req.Header.Set("Authorization", "Bearer "+h.token)
 	}
@@ -436,6 +441,42 @@ func (h *HTTPFileStager) resumeOffset(ctx context.Context, client *http.Client, 
 
 	xlog.Info("Resuming upload from server-reported offset", "key", key, "offset", size, "total", fileSize)
 	return size
+}
+
+var _ RemoteFileSizer = (*HTTPFileStager)(nil)
+
+// RemoteFileSize implements RemoteFileSizer with the HEAD request that the
+// probe of EnsureRemote sends.
+func (h *HTTPFileStager) RemoteFileSize(ctx context.Context, nodeID, key string) (int64, error) {
+	addr, err := h.httpAddrFor(nodeID)
+	if err != nil {
+		return 0, fmt.Errorf("resolving HTTP address for node %s: %w", nodeID, err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, fmt.Sprintf("http://%s/v1/files/%s", addr, key), nil)
+	if err != nil {
+		return 0, err
+	}
+	if h.token != "" {
+		req.Header.Set("Authorization", "Bearer "+h.token)
+	}
+	setStagingHeader(req, ctx)
+	resp, err := h.do(nodeID, req)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusNotFound:
+		return 0, nil
+	default:
+		return 0, fmt.Errorf("HEAD %s on node %s: %s", key, nodeID, resp.Status)
+	}
+	size, err := strconv.ParseInt(resp.Header.Get(HeaderFileSize), 10, 64)
+	if err != nil || size < 0 {
+		return 0, fmt.Errorf("node %s reported no usable size for %s", nodeID, key)
+	}
+	return size, nil
 }
 
 // doUpload performs a single upload attempt. When startOffset > 0 the request
@@ -483,6 +524,10 @@ func (h *HTTPFileStager) doUpload(ctx, outerCtx context.Context, client *http.Cl
 	}
 	req.ContentLength = chunkLen
 	req.Header.Set("Content-Type", "application/octet-stream")
+	if stagingModel(ctx) != "" {
+		setStagingHeader(req, ctx)
+		req.Header.Set("Expect", "100-continue")
+	}
 	if h.token != "" {
 		req.Header.Set("Authorization", "Bearer "+h.token)
 	}
@@ -524,6 +569,14 @@ func (h *HTTPFileStager) doUpload(ctx, outerCtx context.Context, client *http.Cl
 		return "", &transientStatusError{status: resp.StatusCode, msg: fmt.Sprintf("range not satisfiable: %s", string(body))}
 	}
 
+	if resp.StatusCode == http.StatusInsufficientStorage {
+		respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		if strings.Contains(string(respBody), workerctl.StagedStorageLimitText) {
+			return "", fmt.Errorf("upload to node %s: %w: %s", nodeID, ErrWorkerStorageLimit, strings.TrimSpace(string(respBody)))
+		}
+		return "", fmt.Errorf("upload to node %s failed with status %d: %s", nodeID, resp.StatusCode, string(respBody))
+	}
+
 	if resp.StatusCode != http.StatusOK {
 		respBody, _ := io.ReadAll(resp.Body)
 		xlog.Error("File upload rejected by remote node", "node", nodeID, "file", filepath.Base(localPath), "status", resp.StatusCode, "response", string(respBody))
@@ -556,7 +609,7 @@ func (e *transientStatusError) Transient() bool { return true }
 
 // isTransientError returns true if the error is likely transient and worth retrying.
 func isTransientError(err error) bool {
-	if err == nil {
+	if err == nil || errors.Is(err, ErrWorkerStorageLimit) {
 		return false
 	}
 	// Errors that explicitly opt into transient semantics (e.g. 308/416 from
@@ -610,6 +663,7 @@ func (h *HTTPFileStager) probeExisting(ctx context.Context, client *http.Client,
 	if err != nil {
 		return "", false, nil
 	}
+	setStagingHeader(req, ctx)
 	if h.token != "" {
 		req.Header.Set("Authorization", "Bearer "+h.token)
 	}
@@ -851,9 +905,16 @@ func (h *HTTPFileStager) FetchRemote(ctx context.Context, nodeID, remotePath, lo
 	// remotePath is an absolute path on the worker (e.g. "/staging/localai-output-123.tmp"),
 	// so we use just the basename as the key. For model/data files the full
 	// relative key is already correct.
+	// A file a backend wrote into a request directory keeps that directory in
+	// its key.
 	key := remotePath
 	if !strings.HasPrefix(remotePath, storage.ModelKeyPrefix) && !strings.HasPrefix(remotePath, storage.DataKeyPrefix) {
-		key = remoteBase(remotePath)
+		slashed := strings.ReplaceAll(remotePath, `\`, "/")
+		if i := strings.LastIndex(slashed, "/ephemeral/"); i >= 0 && !IsOutputTempName(remoteBase(remotePath)) {
+			key = slashed[i+1:]
+		} else {
+			key = remoteBase(remotePath)
+		}
 	}
 	return h.FetchRemoteByKey(ctx, nodeID, key, localDst)
 }

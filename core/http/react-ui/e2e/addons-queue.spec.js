@@ -154,6 +154,20 @@ test.describe('Add-on install queue', () => {
     await expect(rows).toHaveCount(1)
   })
 
+  test('installs with missing or unfamiliar stages show only the install verb', async ({ page }) => {
+    await open(page, { operations: [
+      row('alpha', { phase: undefined }),
+      row('beta', { phase: 'future-stage', message: 'future-stage' }),
+      row('gamma', { stage: 'checking' }),
+    ] })
+    await page.goto('/app/addons')
+    const rows = page.getByTestId('addon-queue').getByTestId('operation-card')
+    for (const name of ['alpha', 'beta']) {
+      await expect(rows.filter({ hasText: name }).locator('.operation-card__sub')).toHaveText('Installing add-on')
+    }
+    await expect(rows.filter({ hasText: 'gamma' })).toContainText('Checking the package')
+  })
+
   test('a row that is finalizing cannot be cancelled', async ({ page }) => {
     await open(page, { operations: [row('alpha', { phase: 'committing', progress: 100, cancellable: false })] })
     await page.goto('/app/addons')
@@ -225,9 +239,9 @@ test.describe('Add-on install queue', () => {
     await expect(refused).toHaveCount(0)
   })
 
-  test('the global activity list words an add-on install and reviews it on the Add-ons page', async ({ page }) => {
+  test('the History of Changes words an add-on install and reviews it on the Add-ons page', async ({ page }) => {
     await open(page, { operations: [row('alpha', { phase: 'failed', error: 'the add-on needs your approval again: more' })] })
-    await page.goto('/app/activity')
+    await page.goto('/app/changes?tab=history')
     const card0 = page.getByTestId('operation-card')
     await expect(card0).toContainText('add-on')
     await expect(card0).toContainText('Needs your review')

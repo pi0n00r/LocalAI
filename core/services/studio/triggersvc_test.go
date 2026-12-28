@@ -64,8 +64,10 @@ func newShared() *shared {
 	ag, _ := agents.NewJSON("")
 	ns, _ := notify.NewJSON("")
 	ts, _ := triggers.NewJSON("")
-	fs, blobs := newFilesWithBlobs()
-	return &shared{chats: st, files: fs, transfers: hostops.NewTransfers(blobs), agents: ag, notices: ns, trg: ts,
+	fs, blobs, spool := newFilesWithBlobs()
+	transfers := hostops.NewTransfers(blobs)
+	transfers.UseSpool(spool)
+	return &shared{chats: st, files: fs, transfers: transfers, agents: ag, notices: ns, trg: ts,
 		clock:  &tclock{t: time.Date(2026, 10, 27, 7, 0, 0, 0, time.UTC)},
 		addons: &fakeAddons{tools: map[string][]studio.AddonTool{alice: {addonTool("office", "read-doc"), {Name: "addon__sandbox__bash", AddonID: "sandbox", Action: true, Description: "bash"}}}},
 	}
@@ -180,6 +182,14 @@ func (r *trigRig) notes() []notify.Notification {
 	return ns
 }
 
+// ownerTold is notes after the run told its owner. The run is recorded as
+// ended before the notice is added, so the end of a run (waitEnded) does not
+// mean that the Inbox has it yet.
+func (r *trigRig) ownerTold() []notify.Notification {
+	until("the Inbox notice", func() bool { return len(r.notes()) > 0 })
+	return r.notes()
+}
+
 var saySummary = func(workspace.Actor, string) []studiotest.ToolStep {
 	return []studiotest.ToolStep{{Say: "All caught up."}}
 }
@@ -203,7 +213,7 @@ var _ = Describe("triggersvc", func() {
 		sent := r.h.Sent(rec.ID)
 		Expect(sent).To(HaveLen(1), "first message = %q", sent)
 		Expect(sent[0]).To(ContainSubstring("Review the open items."), "first message = %q", sent)
-		ns := r.notes()
+		ns := r.ownerTold()
 		Expect(ns).To(HaveLen(1), "notifications = %+v", ns)
 		Expect(ns[0].Kind).To(Equal(notify.KindRunEnded), "notifications = %+v", ns)
 		Expect(ns[0].Link).To(Equal(notify.ChatLink(rec.ID)), "notifications = %+v", ns)
@@ -372,7 +382,7 @@ var _ = Describe("triggersvc", func() {
 		run := r.waitEnded(tr.ID)
 		Expect(run.Status).To(Equal(triggers.StatusFailed), "run = %+v", run)
 		Expect(run.Reason).To(Equal(session.ReasonQuota), "run = %+v", run)
-		ns := r.notes()
+		ns := r.ownerTold()
 		Expect(ns).To(HaveLen(1), "notifications = %+v", ns)
 		Expect(ns[0].Kind).To(Equal(notify.KindRunFailed), "notifications = %+v", ns)
 		Expect(ns[0].Body).To(Equal(session.ReasonQuota), "notifications = %+v", ns)

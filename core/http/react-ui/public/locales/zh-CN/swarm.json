@@ -73,7 +73,7 @@
       "llama": "llama.cpp RPC",
       "mlx": "MLX",
       "llamaLong": "llama.cpp RPC",
-      "mlxLong": "MLX（Apple Silicon）"
+      "mlxLong": "MLX (Apple Silicon)"
     },
     "path": {
       "direct": "直连",
@@ -123,7 +123,8 @@
       "refused": "中继：被拒绝",
       "pending": "中继：等待中",
       "notNeeded": "中继：不需要"
-    }
+    },
+    "dismiss": "忽略"
   },
   "state": {
     "healthy": "健康",
@@ -171,7 +172,9 @@
     "downFilter": "未响应",
     "lowVramFilter": "GPU 显存不足",
     "lowRamFilter": "系统内存不足",
-    "lowDiskFilter": "模型磁盘空间不足"
+    "lowDiskFilter": "模型磁盘空间不足",
+    "connection": "连接问题",
+    "connectionFilter": "连接问题"
   },
   "nodes": {
     "title": "工作节点",
@@ -193,7 +196,8 @@
   },
   "first": {
     "title": "尚未注册工作节点",
-    "sub": "在机器上运行一条命令即可添加算力。它会向此实例注册，并自动显示在此处。"
+    "sub": "在机器上运行一条命令即可添加算力。它会向此实例注册，并自动显示在此处。",
+    "poolSub": "在有 worker 加入之前，这台机器会运行你的模型。添加 worker 即可在另一台机器上运行模型：它使用一次性令牌加入，并等待你的批准。"
   },
   "table": {
     "caption": "节点及其状态、内存和模型",
@@ -203,15 +207,14 @@
     "models": "模型",
     "lastSeen": "最近在线",
     "version": "版本",
-    "open": "打开节点",
     "selectPage": "选择本页",
     "selectPageTitle": "选择此页节点",
     "select": "选择 {{name}}",
     "selectGroup": "选择 {{name}} 分组",
     "noMatch": "没有符合当前视图的节点。",
     "approve": "批准 {{name}}",
-    "noReading": "无读数",
-    "memoryAria": "已用 {{used}} / {{total}}，占 {{percent}}%"
+    "memoryAria": "已用 {{used}} / {{total}}，占 {{percent}}%",
+    "memoryShort": "内存"
   },
   "bulk": {
     "label": "已选节点",
@@ -238,8 +241,8 @@
     "named_other": "在 {{count}} 个节点上更新 {{backend}}",
     "many_one": "在 {{count}} 个节点上更新后端",
     "many_other": "在 {{count}} 个节点上更新后端",
-    "started_one": "正在 {{count}} 个节点上更新后端，可在「活动」中查看进度。",
-    "started_other": "正在 {{count}} 个节点上更新后端，可在「活动」中查看进度。",
+    "started_one": "正在 {{count}} 个节点上更新后端，可在「变更」中查看进度。",
+    "started_other": "正在 {{count}} 个节点上更新后端，可在「变更」中查看进度。",
     "partial": "{{total}} 个更新中有 {{failed}} 个无法启动。"
   },
   "map": {
@@ -341,7 +344,7 @@
     "blockedDrain": "会在此处继续提供服务直到排空截止时间，然后停止：其规则只允许 {{selector}}，且没有其他健康节点带有这些标签。"
   },
   "detail": {
-    "back": "所有节点",
+    "back": "所有工作节点",
     "notFound": "未找到节点",
     "notFoundSub": "节点可能已从集群移除。",
     "loadFailed": "无法加载此节点",
@@ -365,10 +368,11 @@
     "inFlight": "处理中",
     "tabs": "节点分区",
     "tab": {
-      "models": "模型",
       "backends": "后端",
       "logs": "日志",
-      "config": "容量与标签"
+      "settings": "设置",
+      "history": "历史",
+      "storage": "存储"
     },
     "runningModels": "运行中的模型",
     "noModels": "尚未加载模型。副本调度到此节点后会显示在此处。",
@@ -376,8 +380,6 @@
     "state": "状态",
     "actions": "操作",
     "replicaTitle": "此节点上的副本 {{n}}",
-    "viewLogs": "查看日志",
-    "unload": "卸载模型…",
     "placementNote": "模型的部署位置由调度器及以下规则决定：",
     "placementLink": "部署规则",
     "installedBackends": "已安装的后端",
@@ -464,7 +466,7 @@
     "unsatisfiable": "在 {{time}} 前无法满足",
     "unsatisfiableTitle": "协调器无法满足此规则（容量耗尽）。将在 {{when}} 前重试，或在节点加入或离开时提前重试。",
     "edit": "编辑规则",
-    "delete": "删除规则",
+    "delete": "删除规则…",
     "saved": "部署规则已保存",
     "saveFailed": "保存规则失败：{{message}}",
     "removed": "部署规则已移除",
@@ -487,6 +489,19 @@
         "betweenAny": "{{model}}在任意健康节点上保留 {{min}} 至 {{max}} 个副本。",
         "betweenLabels": "{{model}}在带有 {{labels}} 标签的节点上保留 {{min}} 至 {{max}} 个副本。"
       }
+    },
+    "loadFailed": "无法加载放置规则。",
+    "editNamed": "编辑 {{name}}",
+    "deleteNamed": "删除 {{name}}",
+    "filter": {
+      "all": "全部",
+      "search": "按模型搜索规则",
+      "kind": "按类型筛选规则",
+      "attention": "需要关注（{{n}}）",
+      "showing": "显示 {{shown}} / {{total}}",
+      "noneTitle": "没有匹配的规则",
+      "none": "没有规则符合此搜索和筛选条件。",
+      "clear": "清除筛选"
     }
   },
   "matrix": {
@@ -502,6 +517,9 @@
     "more": "显示 {{shown}} / {{total}} 个节点。"
   },
   "sheet": {
+    "replace": "替换规则",
+    "editExisting": "编辑该规则",
+    "exists": "{{name}} 已有规则。保存将替换其标签、副本数和路由设置。",
     "newTitle": "新建规则",
     "editTitle": "编辑规则",
     "desc": "选择模型、副本数及部署位置。",
@@ -558,7 +576,11 @@
       "shortfall": "超出这些节点副本容量上限 {{count}} 个副本。",
       "placement": "将在 {{count}} 个匹配节点之一按需加载：{{nodes}}。",
       "how": "由此浏览器根据节点列表和标签计算。调度器加载模型时还会检查可用内存和磁盘。"
-    }
+    },
+    "selectorAria": "节点选择器",
+    "selectorKeyAria": "选择器键",
+    "selectorValueAria": "选择器值",
+    "selectorAdd": "添加选择器"
   },
   "failover": {
     "lede": "故障转移链通过有序目标列表提供一个模型名称，并将请求转移到下一个健康目标。工作节点停止响应时，路由器和健康监控已会绕过该节点重新路由。",
@@ -594,7 +616,8 @@
     "singleSub": "节点失联后，模型会停止，直到节点恢复或在其他位置加载。",
     "addRule": "运行 2 个副本",
     "singleMore": "以及另外 {{count}} 个。",
-    "lostConnection": "连接："
+    "lostConnection": "连接：",
+    "chainsFailed": "无法加载故障转移链。"
   },
   "add": {
     "distributed": {
@@ -614,52 +637,23 @@
     "noneTitle": "未选择节点或模型",
     "noneBefore": "从以下页面打开副本日志：",
     "noneLink": "节点页面",
-    "backNode": "节点",
-    "replica": "副本 {{n}}",
-    "merged": "合并 · {{count}} 个副本",
-    "supporting": "来自节点 {{node}} 的后端日志",
-    "scope": "副本范围",
-    "replicaN": "副本 {{n}}",
-    "allMerged": "全部合并",
-    "mergedTitle": "所有副本的交错时间线，便于并排比较"
+    "supporting": "来自节点 {{node}} 的后端日志"
   },
   "row": {
     "noHeartbeat": "无心跳",
     "idle": "未加载模型",
     "agent": "智能体工作节点",
-    "cpuNode": "CPU · {{ram}} 内存",
-    "vram": "显存 {{percent}}%",
-    "ram": "内存 {{percent}}%",
     "selectAll": "选择本页全部节点",
     "groupNodes_one": "{{count}} 个节点",
     "groupNodes_other": "{{count}} 个节点",
     "groupAttention_one": "{{count}} 个节点需要关注",
     "groupAttention_other": "{{count}} 个节点需要关注",
-    "groupSelected": "已选择 {{count}} 个"
+    "groupSelected": "已选择 {{count}} 个",
+    "modelCount_one": "{{count}} 个模型",
+    "modelCount_other": "{{count}} 个模型"
   },
   "inspector": {
-    "label": "所选节点",
-    "empty": "选择一个节点以查看详情。",
-    "vram": "显存",
-    "ram": "内存",
-    "cpu": "CPU",
-    "cores_one": "{{count}} 个核心忙碌",
-    "cores_other": "{{count}} 个核心忙碌",
-    "models": "运行中的模型",
-    "noModels": "未加载模型。",
-    "inFlight_one": "{{count}} 个请求",
-    "inFlight_other": "{{count}} 个请求",
-    "details": "详情",
-    "gpu": "GPU",
-    "version": "版本",
-    "heartbeat": "上次心跳",
-    "labels": "标签",
-    "logs": "日志",
-    "open": "打开完整页面",
-    "close": "关闭详情",
-    "peer": "对等节点 ID",
-    "leaving": "仍在此处的模型",
-    "drainDeadline": "排空截止时间"
+    "peer": "对等节点 ID"
   },
   "splitServer": {
     "label": "拆分服务器",
@@ -701,7 +695,13 @@
       "label": "部署视图",
       "rules": "规则",
       "failover": "故障转移"
-    }
+    },
+    "loading": "正在加载",
+    "retry": "重试",
+    "rosterFailed": "无法读取节点列表",
+    "rosterFailedWhy": "节点加载完成前,不显示模型当前的运行位置和放置预览。",
+    "single": "这是单机安装",
+    "singleWhy": "没有其他节点可放置模型,因此不显示放置预览。"
   },
   "limits": {
     "title": "限制",
@@ -794,5 +794,17 @@
       "never_other": "{{count}} 个从不执行",
       "review": "按节点查看"
     }
+  },
+  "localMachine": {
+    "name": "本机",
+    "running_one": "当前运行 {{count}} 个模型。",
+    "running_other": "当前运行 {{count}} 个模型。",
+    "idle": "当前未运行模型。",
+    "rule": "仅当没有工作节点能够提供模型时，本机才加载模型。",
+    "workers_one": "{{count}} 个工作节点中 {{healthy}} 个健康",
+    "workers_other": "{{count}} 个工作节点中 {{healthy}} 个健康",
+    "noWorkers": "没有已连接的工作节点",
+    "openWorkers": "打开工作节点",
+    "addWorker": "添加 worker"
   }
 }

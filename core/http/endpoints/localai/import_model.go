@@ -17,9 +17,11 @@ import (
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/gallery"
 	"github.com/mudler/LocalAI/core/gallery/importers"
+	"github.com/mudler/LocalAI/core/http/changeorigin"
 	httpUtils "github.com/mudler/LocalAI/core/http/middleware"
 	"github.com/mudler/LocalAI/core/schema"
 	"github.com/mudler/LocalAI/core/services/galleryop"
+	"github.com/mudler/LocalAI/pkg/model"
 	"github.com/mudler/LocalAI/pkg/utils"
 	"github.com/mudler/LocalAI/pkg/vram"
 
@@ -109,6 +111,7 @@ func ImportModelURIEndpoint(cl *config.ModelConfigLoader, appConfig *config.Appl
 		}
 
 		galleryService.EnqueueModelOp(galleryop.ManagementOp[gallery.GalleryModel, gallery.ModelConfig]{
+			Origin: changeorigin.Of(c),
 			Req: gallery.GalleryModel{
 				Overrides: map[string]any{},
 			},
@@ -245,6 +248,10 @@ func ImportModelEndpoint(cl *config.ModelConfigLoader, gs *galleryop.GalleryServ
 			moveModelURLToDownloadFiles(bodyMap, modelURLDownload)
 		}
 
+		if backend, ok := bodyMap["backend"].(string); ok {
+			bodyMap["backend"] = model.ResolveModelBackend(backend)
+		}
+
 		var yamlData []byte
 		if bodyMap != nil {
 			yamlData, err = yaml.Marshal(bodyMap)
@@ -294,6 +301,7 @@ func ImportModelEndpoint(cl *config.ModelConfigLoader, gs *galleryop.GalleryServ
 				opcache.Set(modelConfig.Name, jobUUID.String())
 			}
 			gs.EnqueueModelOp(galleryop.ManagementOp[gallery.GalleryModel, gallery.ModelConfig]{
+				Origin:             changeorigin.Of(c),
 				Req:                gallery.GalleryModel{Overrides: map[string]any{}},
 				ID:                 jobUUID.String(),
 				GalleryElementName: modelConfig.Name,

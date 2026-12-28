@@ -213,6 +213,17 @@ export const KEY_EXPIRIES = [
   { value: '1y', label: '1 year' },
 ]
 
+// movedQuotaIds are the saved rules whose row now names another model and whose
+// own model no row names. The server keys a rule by its model, so saving such a
+// row adds a rule and the old one has to be deleted. A model that another row
+// still names keeps its rule: saving that row writes it.
+export function movedQuotaIds(quotas, saved) {
+  return saved
+    .filter(rule => quotas.some(q => q.id === rule.id && q.model !== rule.model)
+      && !quotas.some(q => q.model === rule.model))
+    .map(rule => rule.id)
+}
+
 // settledQuotas are the limits rows after a save that stopped part way: what
 // the server holds (fresh), less the rules still waiting to be deleted
 // (pending), with the rows of quotas that were changed and not written. The
@@ -234,4 +245,14 @@ export function settledQuotas(quotas, written, fresh, pending) {
     ...kept.filter(f => !unsaved.some(q => q.model === f.model)).map(f => ({ ...f, _dirty: false })),
     ...unsaved,
   ]
+}
+
+// What the Users header shows about the account limit: nothing without a
+// limit, otherwise the places used of the places allowed. `full` is true when
+// no place is free.
+export function userLimitView(limit) {
+  const max = Number(limit?.max)
+  if (!Number.isFinite(max) || max <= 0) return null
+  const used = Math.max(0, Number(limit?.used) || 0)
+  return { used, max, full: used >= max }
 }

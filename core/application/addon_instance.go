@@ -23,12 +23,14 @@ import (
 	"github.com/mudler/LocalAI/core/services/galleryop"
 	"github.com/mudler/LocalAI/core/services/upgraderun"
 	"github.com/mudler/LocalAI/internal"
+	"github.com/mudler/LocalAI/pkg/model"
 	"github.com/mudler/LocalAI/pkg/sanitize"
 	"github.com/mudler/LocalAI/pkg/xsysinfo"
 )
 
-// addonInstance serves the instance operations of add-ons on a single node.
-// The broker refuses them elsewhere (addonSystemRefusal).
+// addonInstance serves the instance operations of add-ons. The ones that act
+// on one node (the node-bound operations) are refused where there is no single
+// node (addonSystemRefusal); the others run on every add-on owner.
 type addonInstance struct{ a *Application }
 
 // addonRunJob marks the job ID of an upgrade that an upgrade run accepted and
@@ -98,13 +100,13 @@ func (a *Application) SetAddonRecommendations(f func(context.Context) (hostops.M
 
 // InstallModel queues the install that POST /models/apply queues, with the
 // name alone: no URL, override or file of the add-on.
-func (h addonInstance) InstallModel(ctx context.Context, name string) (string, error) {
+func (h addonInstance) InstallModel(ctx context.Context, addonID, name string) (string, error) {
 	gs, err := h.gallery()
 	if err != nil {
 		return "", err
 	}
 	c := h.a.applicationConfig
-	models, err := gallery.AvailableGalleryModels(c.Galleries, c.SystemState)
+	models, _, err := gallery.AvailableGalleryModels(c.Galleries, c.SystemState)
 	if err != nil {
 		return "", err
 	}
@@ -131,6 +133,7 @@ func (h addonInstance) InstallModel(ctx context.Context, name string) (string, e
 	gs.EnqueueModelOp(galleryop.ManagementOp[gallery.GalleryModel, gallery.ModelConfig]{
 		// The name of the catalogue, not what the add-on wrote.
 		ID: id, GalleryElementName: model.ID(), Galleries: c.Galleries, BackendGalleries: c.BackendGalleries,
+		Origin:  galleryop.Origin{Source: galleryop.SourceAddon, UserID: addonID},
 		Context: opCtx, CancelFunc: cancel, PauseFunc: pause,
 	})
 	return id, nil
@@ -143,7 +146,7 @@ func (h addonInstance) ListBackends(ctx context.Context) (hostops.BackendList, e
 		return hostops.BackendList{}, err
 	}
 	c := h.a.applicationConfig
-	available, err := gallery.AvailableBackends(c.BackendGalleries, c.SystemState)
+	available, _, err := gallery.AvailableBackends(c.BackendGalleries, c.SystemState)
 	if err != nil {
 		return hostops.BackendList{}, err
 	}
@@ -266,7 +269,8 @@ func (h addonInstance) refuseWhileRun() error {
 }
 
 // InstallBackend queues the install of a backend of the configured galleries.
-func (h addonInstance) InstallBackend(_ context.Context, name string) (string, error) {
+func (h addonInstance) InstallBackend(_ context.Context, addonID, name string) (string, error) {
+	name = model.ResolveBrandName(name)
 	gs, err := h.gallery()
 	if err != nil {
 		return "", err
@@ -275,7 +279,7 @@ func (h addonInstance) InstallBackend(_ context.Context, name string) (string, e
 		return "", errAddonBackendInstallOff
 	}
 	c := h.a.applicationConfig
-	available, err := gallery.AvailableBackends(c.BackendGalleries, c.SystemState)
+	available, _, err := gallery.AvailableBackends(c.BackendGalleries, c.SystemState)
 	if err != nil {
 		return "", err
 	}
@@ -289,15 +293,16 @@ func (h addonInstance) InstallBackend(_ context.Context, name string) (string, e
 	if err := h.backendTaken(name, backend, available); err != nil {
 		return "", err
 	}
-	return h.queueBackend(gs, name, false), nil
+	return h.queueBackend(gs, addonID, name, false), nil
 }
 
-func (h addonInstance) queueBackend(gs *galleryop.GalleryService, name string, upgrade bool) string {
+func (h addonInstance) queueBackend(gs *galleryop.GalleryService, addonID, name string, upgrade bool) string {
 	id := uuid.NewString()
 	opCtx, cancel, pause := galleryop.NewUserCancellableContext(context.Background())
 	gs.StoreCancellationActions(id, cancel, pause)
 	gs.EnqueueBackendOp(galleryop.ManagementOp[gallery.GalleryBackend, any]{
 		ID: id, GalleryElementName: name, Galleries: h.a.applicationConfig.BackendGalleries, Upgrade: upgrade,
+		Origin:  galleryop.Origin{Source: galleryop.SourceAddon, UserID: addonID},
 		Context: opCtx, CancelFunc: cancel, PauseFunc: pause,
 	})
 	return id
@@ -324,6 +329,7 @@ func (h addonInstance) runs() addonRuns {
 // UpgradeBackend upgrades as the assistant does: the same early refusal, then
 // a run of one, or a direct operation when the run's check does not list it.
 func (h addonInstance) UpgradeBackend(ctx context.Context, addonID, name string) (string, error) {
+	name = model.ResolveBrandName(name)
 	gs, err := h.gallery()
 	if err != nil {
 		return "", err
@@ -379,7 +385,7 @@ func (h addonInstance) UpgradeBackend(ctx context.Context, addonID, name string)
 			return "", err
 		}
 	}
-	return h.queueBackend(gs, name, true), nil
+	return h.queueBackend(gs, addonID, name, true), nil
 }
 
 // fromGallery reports whether the directory an upgrade of b would replace
@@ -446,8 +452,8 @@ func (h addonInstance) JobStatus(id string) (hostops.JobStatus, bool) {
 // backendSwitchLocked reports whether the deployment decides the backend
 // switch: a value from the environment or a flag wins over the settings file
 // at every start, and without runtime settings there is nothing to change.
-func (h addonInstance) backendSwitchLocked() bool {
-	c, start := h.a.applicationConfig, h.a.startupConfig
+func (a *Application) backendSwitchLocked() bool {
+	c, start := a.applicationConfig, a.startupConfig
 	return c.DisableRuntimeSettings || c.DynamicConfigsDir == "" || start != nil && start.AutoUpgradeBackends
 }
 
@@ -459,7 +465,7 @@ func (h addonInstance) UpdateSettings(ctx context.Context) (hostops.UpdateSettin
 	}
 	return hostops.UpdateSettings{
 		AutoUpgradeBackends: h.a.applicationConfig.AutoUpgradeBackends, AutoUpgradeAddons: addons,
-		AutoUpgradeBackendsLocked: h.backendSwitchLocked(),
+		AutoUpgradeBackendsLocked: h.a.backendSwitchLocked(),
 	}, nil
 }
 
@@ -468,7 +474,7 @@ func (h addonInstance) UpdateSettings(ctx context.Context) (hostops.UpdateSettin
 // leaves both as they were.
 func (h addonInstance) SetUpdateSettings(ctx context.Context, p hostops.UpdateSettingsPatch) (hostops.UpdateSettings, error) {
 	none := hostops.UpdateSettings{}
-	if p.AutoUpgradeBackends != nil && h.backendSwitchLocked() {
+	if p.AutoUpgradeBackends != nil && h.a.backendSwitchLocked() {
 		return none, hostops.Refuse("autoUpgradeBackends is set by the deployment")
 	}
 	c := h.a.applicationConfig
@@ -539,7 +545,7 @@ func (h addonInstance) setAddonUpgrades(ctx context.Context, value bool) error {
 }
 
 // registerAddonInstanceOps registers the system, model, backend, update
-// setting, branding and setup operations.
+// setting, branding, setup, user limit and resource registration operations.
 func (a *Application) registerAddonInstanceOps(b *hostops.Broker) error {
 	var audit hostops.InstanceAudit
 	if g := a.addonGrants; g != nil && g.audit != nil {
@@ -548,7 +554,9 @@ func (a *Application) registerAddonInstanceOps(b *hostops.Broker) error {
 				hostops.OpModelsInstall: hostgrants.AuditModelInstall, hostops.OpBackendsInstall: hostgrants.AuditBackendInstall,
 				hostops.OpBackendsUpgrade: hostgrants.AuditBackendUpgrade, hostops.OpUpdateSettingsSet: hostgrants.AuditUpdateSettings,
 				hostops.OpBrandingSet: hostgrants.AuditBrandingSet, hostops.OpBrandingClear: hostgrants.AuditBrandingClear,
+				hostops.OpUsersLimitSet: hostgrants.AuditUserLimitSet, hostops.OpUsersLimitClear: hostgrants.AuditUserLimitClear,
 				hostops.OpSetupComplete: hostgrants.AuditSetupComplete, hostops.OpSetupReopen: hostgrants.AuditSetupReopen,
+				hostops.OpResourcesRegister: hostgrants.AuditResourceRegister, hostops.OpResourcesRelease: hostgrants.AuditResourceRelease,
 			}
 			// No By: a System operation is recorded with a zero actor.
 			return g.audit.Append(hostgrants.AuditEntry{Event: events[op], AddonID: addonID, Ops: []string{op}, Target: target, OperationID: operationID, Reason: outcome})
@@ -564,6 +572,10 @@ func (a *Application) registerAddonInstanceOps(b *hostops.Broker) error {
 	if a.addonSetup != nil {
 		setup = a.addonSetup
 	}
+	var userLimit hostops.UserLimitStore
+	if a.addonUserLimit != nil {
+		userLimit = a.addonUserLimit
+	}
 	return errors.Join(
 		hostops.RegisterSystemInfo(b, host),
 		hostops.RegisterModels(b, host, audit, jobs),
@@ -571,5 +583,7 @@ func (a *Application) registerAddonInstanceOps(b *hostops.Broker) error {
 		hostops.RegisterUpdateSettings(b, host, audit),
 		hostops.RegisterBranding(b, branding, audit),
 		hostops.RegisterSetup(b, setup, audit),
+		hostops.RegisterUserLimit(b, userLimit, audit),
+		hostops.RegisterResources(b, &hostops.ResourceHost{Registry: addonResourceRegistry{a}, Audit: audit}),
 	)
 }

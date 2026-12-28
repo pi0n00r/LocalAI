@@ -1,9 +1,13 @@
 /* Layout */
+/* No stacking context and no background here: sheets and dialogs are portaled
+   to <body>, so a context would hold the toasts inside the shell under their
+   veils. The page background layer (z-index -1) then paints over the canvas,
+   which takes its color from <body>. */
 .app-layout {
+  overflow-x: clip;
   display: flex;
   min-height: 100vh;
   min-height: 100dvh;
-  background-color: var(--color-bg-primary);
 }
 
 .main-content {
@@ -18,11 +22,16 @@
      a wide table on a phone) drags the whole column past the viewport and
      every page gets a horizontal scrollbar. */
   min-width: 0;
-  transition: margin-left var(--duration-normal) var(--ease-default);
 }
 
 .sidebar-is-collapsed .main-content {
   margin-left: var(--sidebar-width-collapsed);
+}
+
+/* The column follows the rail while it collapses or opens, instead of
+   snapping to its final width. */
+@media (prefers-reduced-motion: no-preference) {
+  .main-content { transition: margin-left var(--dur-slow) var(--ease-in-out); }
 }
 
 .main-content-inner {
@@ -87,7 +96,7 @@
 .app-footer-version a {
   color: var(--color-text-muted);
   text-decoration: none;
-  transition: color 150ms;
+  transition: color var(--dur-fast);
 }
 
 .app-footer-version a:hover {
@@ -108,7 +117,7 @@
   font-size: var(--text-xs);
   color: var(--color-text-muted);
   text-decoration: none;
-  transition: color 150ms;
+  transition: color var(--dur-fast);
 }
 
 .app-footer-links a:hover {
@@ -123,7 +132,7 @@
 .app-footer-copyright a {
   color: var(--color-text-muted);
   text-decoration: none;
-  transition: color 150ms;
+  transition: color var(--dur-fast);
 }
 
 .app-footer-copyright a:hover {
@@ -218,22 +227,66 @@
 
 /* Sidebar */
 .sidebar {
-  position: fixed;
+  position: fixed; /* also the anchor of the absolutely-positioned header */
   top: 0;
   left: 0;
   width: var(--sidebar-width);
   height: 100vh;
   height: 100dvh;
-  background: var(--color-bg-primary);
-  border-right: 1px solid transparent;
+  background: color-mix(in srgb, var(--dk-canvas) 96%, var(--dk-text));
+  border-right: 1px solid var(--dk-edge);
   display: flex;
   flex-direction: column;
   z-index: 50;
   overflow-y: auto;
   box-shadow: var(--shadow-sidebar);
-  transition: width var(--duration-normal) var(--ease-spring),
-              transform var(--duration-normal) var(--ease-spring);
-  will-change: transform;
+  transition: width var(--dur-slow) var(--ease-in-out),
+              transform var(--dur-slow) var(--ease-out);
+}
+
+/* The main column takes its final width immediately. Keep the shadow with
+   the moving sidebar and clip expanded labels until there is room. */
+@media (min-width: 1024px) {
+  .sidebar { overflow-x: hidden; }
+  .sidebar-header:not(.admin-header) {
+    transition: top var(--dur-slow) var(--ease-in-out), right var(--dur-slow) var(--ease-in-out);
+  }
+  .sidebar > .sidebar-nav, .sidebar > .sidebar-footer {
+    width: calc(var(--sidebar-width) - 1px);
+  }
+  .sidebar.collapsed > .sidebar-nav, .sidebar.collapsed > .sidebar-footer {
+    width: calc(var(--sidebar-width-collapsed) - 1px);
+  }
+  .sidebar-nav:not(.sidebar-nav--pinned) { overflow-x: hidden; }
+  .sidebar:not(.collapsed) :is(.nav-label, .sidebar-section-title) {
+    transition: opacity var(--dur-base) var(--ease-out) var(--dur-instant);
+  }
+  @starting-style {
+    .sidebar:not(.collapsed) :is(.nav-label, .sidebar-section-title) { opacity: 0; }
+  }
+  html[data-handoff] .main-content::before,
+  html[data-handoff] .sidebar-header:not(.admin-header) { transition: none; }
+  .main-content::before {
+    left: 0;
+    transform: translateX(var(--sidebar-width));
+    transition: transform var(--dur-slow) var(--ease-in-out);
+  }
+  .sidebar-is-collapsed .main-content::before { transform: translateX(var(--sidebar-width-collapsed)); }
+}
+
+@media (min-width: 640px) {
+  .main-content::before {
+    content: "";
+    position: fixed;
+    inset-block: 0;
+    width: 20px;
+    z-index: 1;
+    pointer-events: none;
+    background: url('./theme/grain.svg');
+    mix-blend-mode: multiply;
+    opacity: calc(.08 * var(--dk-shadow-k, 1));
+    mask-image: linear-gradient(to right, currentColor, transparent);
+  }
 }
 
 .sidebar-overlay {
@@ -246,6 +299,27 @@
   justify-content: flex-end;
   /* The collapse button ends where the rows end. */
   padding: var(--sp-2) var(--spacing-sm) var(--sp-1);
+}
+
+/* The default sidebar's header holds only the collapse and close buttons.
+   It floats over the first nav row instead of taking a row of its own, so
+   no space above the nav is unused. The admin sidebar has a real header
+   row and keeps the layout above. */
+.sidebar-header:not(.admin-header):not(.mobile-header-slot) {
+  position: absolute;
+  top: var(--sp-1);
+  right: var(--spacing-sm);
+  z-index: 2;
+  padding: 0;
+}
+/* Collapsed: the rail (64px) is barely wider than the button (36px), so
+   right-anchoring puts the button beside the first icon. Centre it in the
+   rail, above the first icon, which the nav starts below (see
+   .sidebar.collapsed .sidebar-nav). */
+.sidebar.collapsed .sidebar-header:not(.admin-header) {
+  top: var(--sp-3);
+  right: calc((var(--sidebar-width-collapsed) - 1px - var(--control-h)) / 2);
+  justify-content: center;
 }
 
 
@@ -269,8 +343,18 @@
 
 .sidebar-nav {
   flex: 1;
-  padding: var(--spacing-xs) 0;
+  /* A small top inset: the first row is not flush with the top edge. The
+     floating buttons sit at the top inset (see .sidebar-header above) and
+     end where the first row ends. */
+  padding: var(--sp-2) 0 var(--spacing-xs);
   overflow-y: auto;
+}
+/* Collapsed: the rail centres the floating collapse button at the top (see
+   .sidebar-header above), so the first icon starts below it. The pinned
+   lists at the bottom are not at the top: they keep the plain inset. The
+   Administration sidebar has a real header row above its list. */
+.sidebar.collapsed .sidebar-nav:not(.sidebar-nav--pinned):not(.admin-nav) {
+  padding-top: calc(var(--control-h) + var(--sp-3));
 }
 
 /* A short nav pinned under the scrolling one (Administration). It keeps the
@@ -380,7 +464,7 @@
   flex: 1;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: opacity 150ms ease;
+  transition: opacity var(--dur-fast) var(--ease-out);
 }
 
 /* Sidebar rows: 32px, 2px apart, inset from the edges. The gap is the margin
@@ -670,14 +754,11 @@
   display: none;
 }
 .language-switcher-menu {
-  position: absolute;
-  bottom: calc(100% + 8px);
-  left: 0;
-  min-width: 220px;
-  /* The menu opens upwards from the sidebar footer, inside a scrollable
-     sidebar. Cap its height to the viewport so it stays within the sidebar
-     box instead of being clipped at the top on short windows. */
-  max-height: calc(100dvh - 64px);
+  /* Drawn on the page (a portal), above the sidebar and its drawer, and
+     placed by the switcher from the button (LanguageSwitcher.jsx). */
+  position: fixed;
+  /* Cap the height to the viewport so a short window scrolls the list. */
+  max-height: calc(100dvh - 16px);
   overflow-y: auto;
   overscroll-behavior: contain;
   background: var(--color-surface-float);
@@ -690,11 +771,6 @@
   z-index: 1000;
   transform-origin: bottom left;
   animation: dk-pop-in var(--dk-dur-2) var(--dk-ease-spring) both;
-}
-.sidebar.collapsed .language-switcher-menu {
-  left: calc(100% + 8px);
-  bottom: 0;
-  transform-origin: bottom left;
 }
 .language-switcher-menu li {
   margin: 0;
@@ -749,7 +825,7 @@
   border: 2px solid var(--color-border-default);
   border-top-color: var(--color-primary);
   border-radius: 50%;
-  animation: dk-spin 0.8s linear infinite;
+  animation: dk-spin 900ms linear infinite;
   display: inline-block;
 }
 
@@ -832,13 +908,9 @@
   outline-offset: 2px;
 }
 
-/* The .page frame is in the UI kit (packages/ui-kit/css/kit.css). The width
-   archetypes below are the app's own: add .page--narrow for forms /
-   single-record edit views, .page--wide for full-bleed (chat shells, log
-   streams). */
-.page--narrow { --page-max: var(--page-max-narrow); }
-.page--medium { --page-max: var(--page-max-medium); }
-.page--wide   { --page-max: var(--page-max-wide); }
+/* The .page frame and its four width archetypes (narrow, medium, default,
+   wide) are in the UI kit (packages/ui-kit/css/kit.css); the tokens are in
+   theme.css. A page root never sets its own width or padding. */
 
 /* .page-header and .page-title: moved to packages/ui-kit/css/kit.css. */
 
@@ -1838,7 +1910,7 @@ button.collapsible-header:focus-visible {
   border-radius: var(--radius-md);
   cursor: pointer;
   font-size: var(--fs-small);
-  transition: all var(--duration-fast);
+  transition: color var(--dur-fast), border-color var(--dur-fast), background-color var(--dur-fast);
 }
 
 .pagination-btn:hover:not(:disabled) {
@@ -2044,7 +2116,7 @@ button.collapsible-header:focus-visible {
   flex-direction: column;
   overflow: hidden;
   flex-shrink: 0;
-  transition: width 200ms ease, opacity 150ms ease;
+  transition: width var(--dur-base) var(--ease-out), opacity var(--dur-fast) var(--ease-out);
 }
 .chat-sidebar.hidden {
   width: 0;
@@ -2359,7 +2431,7 @@ button.collapsible-header:focus-visible {
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity 150ms;
+  transition: opacity var(--dur-fast);
   padding-left: 2px;
 }
 .chat-message:hover .chat-message-actions {
@@ -2373,7 +2445,7 @@ button.collapsible-header:focus-visible {
   padding: 3px 6px;
   font-size: 0.6875rem;
   border-radius: var(--radius-sm);
-  transition: all 150ms;
+  transition: color var(--dur-fast), border-color var(--dur-fast), background-color var(--dur-fast);
 }
 .chat-message-actions button:hover {
   color: var(--color-primary);
@@ -2664,7 +2736,7 @@ button.collapsible-header:focus-visible {
   cursor: pointer;
   font-family: inherit;
   color: var(--color-text-muted);
-  transition: color 150ms;
+  transition: color var(--dur-fast);
   width: 100%;
   text-align: left;
 }
@@ -2848,7 +2920,7 @@ button.collapsible-header:focus-visible {
   font-size: var(--fs-meta);
   color: var(--color-text-primary);
   outline: none;
-  transition: border-color 150ms;
+  transition: border-color var(--dur-fast);
 }
 .chat-search-input:focus {
   border-color: var(--color-primary-border);
@@ -2874,7 +2946,7 @@ button.collapsible-header:focus-visible {
   display: flex;
   gap: 2px;
   opacity: 0;
-  transition: opacity 150ms;
+  transition: opacity var(--dur-fast);
   flex-shrink: 0;
 }
 .chat-list-item:hover .chat-list-item-actions {
@@ -3077,7 +3149,6 @@ button.collapsible-header:focus-visible {
 
   /* Layouts that need to collapse to single-column on any narrow viewport */
   .chat-sidebar { display: none; }
-  .page { padding: var(--spacing-md); }
 
   /* The desktop collapse chevron is desktop-only — tablets auto-rail,
      mobile uses the hamburger. */
@@ -3257,7 +3328,7 @@ button.collapsible-header:focus-visible {
   cursor: pointer;
   font-size: 0.8rem;
   background: var(--color-bg-secondary);
-  transition: border-color 150ms;
+  transition: border-color var(--dur-fast);
 }
 .resource-card:hover {
   border-color: var(--color-primary);
@@ -3322,7 +3393,7 @@ button.collapsible-header:focus-visible {
   display: block;
   min-height: 100px;
   max-height: 600px;
-  transition: height 0.2s ease;
+  transition: height var(--dur-base) var(--ease-out);
   background: var(--color-bg-primary);
 }
 
@@ -3455,7 +3526,7 @@ button.collapsible-header:focus-visible {
 .home-strip__head > .home-bar { order: 2; flex: 1 1 100%; }
 .home-strip[data-mode="error"] .home-strip__head > .lai-icon:first-child { color: var(--dk-error-text); }
 .home-strip--skeleton { padding: 16px 14px; }
-.home-strip--skeleton .skeleton { height: 12px; margin: 0; background: var(--dk-hover); animation: pulse 1.4s ease-in-out infinite; }
+.home-strip--skeleton .skeleton { height: 12px; margin: 0; background: var(--dk-hover); }
 .home-bar {
   position: relative;
   display: block;
@@ -3469,11 +3540,12 @@ button.collapsible-header:focus-visible {
 .home-bar--thin { height: 8px; padding: 1px; border-radius: var(--r-xs); }
 .home-bar__fill {
   display: block;
-  width: var(--home-fill, 0%);
+  scale: var(--home-fill, 0%) 1;
+  transform-origin: left;
   height: 100%;
   border-radius: 3px;
   background: var(--dk-accent);
-  transition: width var(--dk-dur-3) var(--dk-ease-out);
+  transition: scale var(--dur-slow) var(--ease-out);
 }
 .home-bar[data-level="warn"] .home-bar__fill { background: var(--dk-warn); }
 .home-fig { font-family: var(--font-mono); font-size: var(--fs-small); font-weight: 600; color: var(--dk-text); white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -3977,34 +4049,6 @@ button.collapsible-header:focus-visible {
 
 /* ──────────────────── Biometrics (face + voice recognition) ──────────────────── */
 
-.biometrics-page {
-  padding: var(--spacing-xl);
-  max-width: var(--page-max-wide);
-  margin: 0 auto;
-  width: 100%;
-  animation: dk-veil-in var(--duration-normal) var(--ease-default);
-}
-
-.biometrics-page__header {
-  display: grid;
-  grid-template-columns: 1fr minmax(240px, 320px);
-  gap: var(--spacing-lg);
-  align-items: end;
-  margin-bottom: var(--spacing-lg);
-  padding-bottom: var(--spacing-md);
-  border-bottom: 1px solid var(--color-border-divider);
-}
-
-.biometrics-page__header .page-title .lai-icon {
-  color: var(--color-accent);
-}
-
-.biometrics-page__model {
-  display: flex;
-  flex-direction: column;
-  gap: var(--spacing-xs);
-}
-
 .biometrics-page__body {
   display: flex;
   flex-direction: column;
@@ -4012,12 +4056,6 @@ button.collapsible-header:focus-visible {
   min-width: 0;
 }
 
-@media (max-width: 720px) {
-  .biometrics-page__header {
-    grid-template-columns: 1fr;
-    align-items: stretch;
-  }
-}
 
 /* Two-column workflow layout */
 .biometrics-twocol {
@@ -7560,15 +7598,6 @@ button.lane:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* Standard padding for pages that are not inside a hub layout, which
-   supplies its own. Without this a top-level page sits flush against the
-   sidebar and its first character is clipped. */
-.page-pad {
-  padding: var(--spacing-xl);
-  max-width: var(--page-max-medium);
-  width: 100%;
-}
-
 .lanes--usecase .lane { grid-template-columns: minmax(0, 10rem) minmax(0, 1fr) auto; }
 .lanes--usecase .lane__tag { display: inline-flex; align-items: center; gap: var(--spacing-xs); }
 
@@ -7703,3 +7732,15 @@ button.lane:hover {
 /* The app's stand-in while the server cannot say who is signed in. */
 .auth-unreachable { min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: var(--sp-4); }
 .auth-unreachable > * { max-width: 32rem; }
+
+/* A model or a worker named in a view, linked to its page: the text keeps its
+   colour and size, and the line under it says it can be opened. */
+.entity-ref {
+  color: inherit;
+  text-decoration-line: underline;
+  text-decoration-color: var(--color-primary);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+}
+.entity-ref:hover { color: var(--color-primary); }
+.entity-ref--strong { font-weight: var(--dk-weight-semibold); }

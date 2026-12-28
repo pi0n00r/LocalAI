@@ -40,7 +40,7 @@ type SystemHost interface {
 
 // RegisterSystemInfo registers system.info. A nil host answers unavailable.
 func RegisterSystemInfo(b *Broker, host SystemHost) error {
-	return b.Register(Spec{Op: OpSystemInfo, Scope: "read", System: true, Handler: func(ctx context.Context, call Call) (json.RawMessage, error) {
+	return b.Register(Spec{Op: OpSystemInfo, Scope: "read", System: true, NodeBound: true, Handler: func(ctx context.Context, call Call) (json.RawMessage, error) {
 		if err := decodeArguments(call.Arguments, &struct{}{}); err != nil {
 			return nil, err
 		}
@@ -98,7 +98,7 @@ type ModelRecommendations struct {
 type ModelHost interface {
 	JobReader
 	Recommend(ctx context.Context) (ModelRecommendations, error)
-	InstallModel(ctx context.Context, id string) (string, error)
+	InstallModel(ctx context.Context, addonID, id string) (string, error)
 }
 
 // recommendTimeout covers the header reads of one recommendation.
@@ -123,15 +123,17 @@ func RegisterModels(b *Broker, host ModelHost, audit InstanceAudit, jobs *Instan
 		}
 		return json.Marshal(out)
 	}
-	begin := func(ctx context.Context, _, id string) (string, error) { return host.InstallModel(ctx, id) }
+	begin := func(ctx context.Context, addonID, id string) (string, error) {
+		return host.InstallModel(ctx, addonID, id)
+	}
 	var reader JobReader
 	if host != nil {
 		reader = host
 	}
 	return registerAll(b,
-		Spec{Op: OpModelsRecommend, Scope: "read", System: true, Timeout: recommendTimeout, Handler: recommend},
-		Spec{Op: OpModelsInstall, Scope: "apply", System: true, Handler: jobs.installHandler(OpModelsInstall, "model", "id", audit, reader, begin)},
-		Spec{Op: OpModelsStatus, Scope: "read", System: true, Handler: jobs.statusHandler("model", reader)},
+		Spec{Op: OpModelsRecommend, Scope: "read", System: true, NodeBound: true, Timeout: recommendTimeout, Handler: recommend},
+		Spec{Op: OpModelsInstall, Scope: "apply", System: true, NodeBound: true, Handler: jobs.installHandler(OpModelsInstall, "model", "id", audit, reader, begin)},
+		Spec{Op: OpModelsStatus, Scope: "read", System: true, NodeBound: true, Handler: jobs.statusHandler("model", reader)},
 	)
 }
 
@@ -173,7 +175,7 @@ type BackendList struct {
 type BackendHost interface {
 	JobReader
 	ListBackends(ctx context.Context) (BackendList, error)
-	InstallBackend(ctx context.Context, name string) (string, error)
+	InstallBackend(ctx context.Context, addonID, name string) (string, error)
 	// UpgradeBackend is told the add-on for the record of the upgrade run.
 	UpgradeBackend(ctx context.Context, addonID, name string) (string, error)
 }
@@ -197,7 +199,9 @@ func RegisterBackends(b *Broker, host BackendHost, audit InstanceAudit, jobs *In
 		}
 		return json.Marshal(out)
 	}
-	install := func(ctx context.Context, _, name string) (string, error) { return host.InstallBackend(ctx, name) }
+	install := func(ctx context.Context, addonID, name string) (string, error) {
+		return host.InstallBackend(ctx, addonID, name)
+	}
 	upgrade := func(ctx context.Context, addonID, name string) (string, error) {
 		return host.UpgradeBackend(ctx, addonID, name)
 	}
@@ -206,9 +210,9 @@ func RegisterBackends(b *Broker, host BackendHost, audit InstanceAudit, jobs *In
 		reader = host
 	}
 	return registerAll(b,
-		Spec{Op: OpBackendsList, Scope: "read", System: true, Handler: list},
-		Spec{Op: OpBackendsInstall, Scope: "apply", System: true, Handler: jobs.installHandler(OpBackendsInstall, "backend", "name", audit, reader, install)},
-		Spec{Op: OpBackendsUpgrade, Scope: "apply", System: true, Handler: jobs.installHandler(OpBackendsUpgrade, "backend", "name", audit, reader, upgrade)},
-		Spec{Op: OpBackendsStatus, Scope: "read", System: true, Handler: jobs.statusHandler("backend", reader)},
+		Spec{Op: OpBackendsList, Scope: "read", System: true, NodeBound: true, Handler: list},
+		Spec{Op: OpBackendsInstall, Scope: "apply", System: true, NodeBound: true, Handler: jobs.installHandler(OpBackendsInstall, "backend", "name", audit, reader, install)},
+		Spec{Op: OpBackendsUpgrade, Scope: "apply", System: true, NodeBound: true, Handler: jobs.installHandler(OpBackendsUpgrade, "backend", "name", audit, reader, upgrade)},
+		Spec{Op: OpBackendsStatus, Scope: "read", System: true, NodeBound: true, Handler: jobs.statusHandler("backend", reader)},
 	)
 }

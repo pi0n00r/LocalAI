@@ -3,10 +3,12 @@ package middleware
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -234,11 +236,24 @@ func (re *RequestExtractor) setModelAndConfig(initializer func() schema.LocalAIR
 					return auth.ClientModelDenialResponse(c, d)
 				}
 			}
+			// The same for a user with a model allowlist or quotas.
+			if d := auth.AuthorizeServedModel(c, rawModelName, modelName); d != nil {
+				return auth.ModelDeniedResponse(c, d)
+			}
 			ctx := c.Request().Context()
 			endConfig := diagnostics.Begin(ctx, diagnostics.PhaseConfigLoadDefaults)
 			cfg, err := re.modelConfigLoader.LoadModelConfigFileByNameDefaultOptions(modelName, re.applicationConfig)
 			endConfig(diagnosticOutcome(ctx, err != nil), 0)
 
+			if errors.Is(err, utils.ErrInvalidModelName) {
+				return c.JSON(http.StatusBadRequest, schema.ErrorResponse{
+					Error: &schema.APIError{
+						Message: err.Error(),
+						Code:    http.StatusBadRequest,
+						Type:    "invalid_request_error",
+					},
+				})
+			}
 			if err != nil {
 				xlog.Warn("Model Configuration File not found", "model", modelName, "error", err)
 			}
@@ -299,6 +314,9 @@ func (re *RequestExtractor) setModelAndConfig(initializer func() schema.LocalAIR
 					})
 				}
 				cfg = resolved
+			} else if cfg != nil && cfg.HasRouter() {
+				// RouteModel may pick a chain, and a retry needs the body.
+				c.Set(contextKeyFailoverResolver, failoverResolver(re.resolveFailover))
 			} else {
 				stopFailoverRecording(c)
 			}
@@ -522,7 +540,7 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 	}
 
 	if input.Backend != "" {
-		config.Backend = input.Backend
+		config.Backend = model.ResolveModelBackend(input.Backend)
 	}
 
 	if input.ClipSkip != 0 {
@@ -667,6 +685,12 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 
 	// Decode each request's message content
 	imgIndex, vidIndex, audioIndex := 0, 0, 0
+	// Shared by all audio parts, so many small clips cannot add up either.
+	audioBudget := utils.MaxTranscodedAudioBytes
+	audioCtx := input.Context
+	if audioCtx == nil {
+		audioCtx = context.Background()
+	}
 	for i, m := range input.Messages {
 		nrOfImgsInMessage := 0
 		nrOfVideosInMessage := 0
@@ -699,37 +723,57 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 				case "video", "video_url":
 					// Decode content as base64 either if it's an URL or base64 text
 					base64, err := utils.GetContentURIAsBase64(pp.VideoURL.URL)
+					if errors.Is(err, utils.ErrInvalidBase64) {
+						return invalidMediaError("video", err)
+					}
 					if err != nil {
 						xlog.Error("Failed encoding video", "error", err)
 						continue CONTENT
 					}
-					input.Messages[i].StringVideos = append(input.Messages[i].StringVideos, base64) // TODO: make sure that we only return base64 stuff
+					input.Messages[i].StringVideos = append(input.Messages[i].StringVideos, base64)
 					vidIndex++
 					nrOfVideosInMessage++
 				case "audio_url", "audio":
 					// Decode content as base64 either if it's an URL or base64 text
 					base64, err := utils.GetContentURIAsBase64(pp.AudioURL.URL)
+					if errors.Is(err, utils.ErrInvalidBase64) {
+						return invalidMediaError("audio", err)
+					}
 					if err != nil {
 						xlog.Error("Failed encoding audio", "error", err)
 						continue CONTENT
 					}
-					input.Messages[i].StringAudios = append(input.Messages[i].StringAudios, base64) // TODO: make sure that we only return base64 stuff
+					base64, err = normalizeAudio(audioCtx, base64, &audioBudget)
+					if err != nil {
+						return err
+					}
+					input.Messages[i].StringAudios = append(input.Messages[i].StringAudios, base64)
 					audioIndex++
 					nrOfAudiosInMessage++
 				case "input_audio":
-					// TODO: make sure that we only return base64 stuff
-					input.Messages[i].StringAudios = append(input.Messages[i].StringAudios, pp.InputAudio.Data)
+					audio, err := utils.NormalizeInlineBase64(pp.InputAudio.Data)
+					if err != nil {
+						return invalidMediaError("audio", err)
+					}
+					audio, err = normalizeAudio(audioCtx, audio, &audioBudget)
+					if err != nil {
+						return err
+					}
+					input.Messages[i].StringAudios = append(input.Messages[i].StringAudios, audio)
 					audioIndex++
 					nrOfAudiosInMessage++
 				case "image_url", "image":
 					// Decode content as base64 either if it's an URL or base64 text
 					base64, err := utils.GetContentURIAsBase64(pp.ImageURL.URL)
+					if errors.Is(err, utils.ErrInvalidBase64) {
+						return invalidMediaError("image", err)
+					}
 					if err != nil {
 						xlog.Error("Failed encoding image", "error", err)
 						continue CONTENT
 					}
 
-					input.Messages[i].StringImages = append(input.Messages[i].StringImages, base64) // TODO: make sure that we only return base64 stuff
+					input.Messages[i].StringImages = append(input.Messages[i].StringImages, base64)
 
 					imgIndex++
 					nrOfImgsInMessage++
@@ -758,6 +802,10 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 
 	if input.RepeatPenalty != 0 {
 		config.RepeatPenalty = input.RepeatPenalty
+	}
+
+	if input.RepeatLastN != 0 {
+		config.RepeatLastN = input.RepeatLastN
 	}
 
 	if input.FrequencyPenalty != 0 {
@@ -799,10 +847,15 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 			config.InputStrings = append(config.InputStrings, inputs)
 		}
 	case []any:
+		// An array of numbers is one input of token ids, as in the OpenAI
+		// embeddings API; an array of arrays holds one input per array.
+		var flatTokens []int
 		for _, pp := range inputs {
 			switch i := pp.(type) {
 			case string:
 				config.InputStrings = append(config.InputStrings, i)
+			case float64:
+				flatTokens = append(flatTokens, int(i))
 			case []any:
 				tokens := []int{}
 				inputStrings := []string{}
@@ -821,6 +874,9 @@ func mergeOpenAIRequestAndModelConfig(config *config.ModelConfig, input *schema.
 				config.InputToken = append(config.InputToken, tokens)
 				config.InputStrings = append(config.InputStrings, inputStrings...)
 			}
+		}
+		if len(flatTokens) > 0 {
+			config.InputToken = append(config.InputToken, flatTokens)
 		}
 	}
 
@@ -1050,4 +1106,29 @@ func MergeOpenResponsesConfig(config *config.ModelConfig, input *schema.OpenResp
 		return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("unable to validate configuration after merging: %v", err))
 	}
 	return nil
+}
+
+// invalidMediaError answers 400 for inline media that is not base64. The model
+// would otherwise answer as if the part was never sent.
+func invalidMediaError(kind string, err error) error {
+	return echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf("invalid %s input: %v", kind, err))
+}
+
+// normalizeAudio transcodes audio llama.cpp can't decode (Ogg/WebM Opus from
+// browser recordings) to WAV and charges the result to budget. A request over
+// the budget is rejected. Any other failure is logged and keeps the original,
+// so the backend reports its own error; b64 must be checked base64.
+func normalizeAudio(ctx context.Context, b64 string, budget *int64) (string, error) {
+	out, used, err := utils.NormalizeAudioBase64(ctx, b64, *budget)
+	if errors.Is(err, utils.ErrAudioTooLong) {
+		return "", echo.NewHTTPError(http.StatusBadRequest, fmt.Sprintf(
+			"audio is too long: a request can hold at most %s of Ogg, WebM, MP4 or AAC audio",
+			time.Duration(utils.MaxTranscodedAudioBytes/32000)*time.Second))
+	}
+	if err != nil {
+		xlog.Warn("Failed converting audio to wav, passing it through", "error", err)
+		return b64, nil
+	}
+	*budget -= used
+	return out, nil
 }

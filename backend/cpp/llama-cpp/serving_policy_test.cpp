@@ -38,6 +38,22 @@ static void test_prefill_budget() {
     EXPECT(prefill_tokens_this_step(256, 0, 0) == 1, "degenerate n_batch still adds one token");
 }
 
+static void test_step_batch_limit() {
+    EXPECT(step_batch_limit(4096, 0, 2048) == 4096, "no slot decodes: the whole chunk");
+    EXPECT(step_batch_limit(4096, 1, 2048) == 2048, "one slot decodes: the batch before the chunk");
+    EXPECT(step_batch_limit(4096, 7, 2048) == 2048, "seven slots decode: the same limit");
+    EXPECT(step_batch_limit(4096, 3, 0) == 4096, "no cap: n_batch");
+    EXPECT(step_batch_limit(2048, 3, 4096) == 2048, "never above n_batch");
+    EXPECT(step_batch_limit(2048, 3, -1) == 2048, "a negative cap is off");
+    // With a slot decoding, the adaptive budget sees the batch of the load before the chunk,
+    // so every budget equals the one of a load without the chunk.
+    for (int32_t d = 1; d <= 16; d++) {
+        EXPECT(step_prefill_budget(-1, d, step_batch_limit(4096, d, 2048)) == step_prefill_budget(-1, d, 2048),
+               "the capped budget equals the budget without the chunk");
+    }
+    EXPECT(step_prefill_budget(-1, 0, step_batch_limit(4096, 0, 2048)) == 4096, "alone, the budget is the chunk");
+}
+
 static void test_adaptive_budget() {
     EXPECT(adaptive_prefill_budget(0, 2048) == 2048, "no decoder: the whole batch");
     EXPECT(adaptive_prefill_budget(1, 2048) == 2048, "one decoder: the whole batch");
@@ -394,6 +410,7 @@ static void test_spec_pause() {
     EXPECT(!spec_paused(true, 3, 4), "resumes one below the limit");
     EXPECT(spec_paused(true, 13, 16) && spec_paused(true, 13, 16), "16: stays paused down to 13");
     EXPECT(!spec_paused(true, 12, 16), "16: resumes at 12");
+    EXPECT(spec_paused(true, 2, 1) && !spec_paused(true, 1, 1), "1: resumes at one stream, not only when idle");
     // no flapping: a count that moves by one around the limit does not flip it
     bool p = false;
     int flips = 0;
@@ -435,6 +452,35 @@ static void test_spec_mode() {
     EXPECT(resolve_spec_mode(no, false, no, true, {}) == m::fixed, "spec_adaptive:false is fixed");
     EXPECT(resolve_spec_mode(no, no, m::fixed, true, {}) == m::fixed, "a flag wins over the default");
     EXPECT(resolve_spec_mode(m::automatic, no, no, false, {}) == m::adaptive, "auto without the build falls back");
+    EXPECT(resolve_spec_mode(no, no, no, true, {k::draft_model}, true) == m::fixed, "device default: fixed");
+    EXPECT(resolve_spec_mode(m::automatic, no, no, true, {k::draft_model}, true) == m::automatic, "spec_mode wins over the device");
+    EXPECT(resolve_spec_mode(no, no, m::automatic, true, {k::draft_model}, true) == m::automatic, "a flag wins over the device");
+    EXPECT(resolve_spec_mode(no, true, no, true, {k::draft_model}, true) == m::adaptive, "spec_adaptive wins over the device");
+    EXPECT(device_fixed_draft(true, true, {k::draft_model}), "Thor, a draft model: fixed");
+    EXPECT(!device_fixed_draft(false, true, {k::draft_model}), "not Thor: automatic");
+    EXPECT(!device_fixed_draft(true, false, {k::draft_model}), "Thor, EAGLE3: automatic");
+    EXPECT(!device_fixed_draft(true, true, {k::mtp}), "Thor, MTP: automatic");
+    EXPECT(!device_fixed_draft(true, true, {k::draft_model, k::ngram}), "Thor, a draft model and n-gram: automatic");
+    EXPECT(!device_fixed_draft(true, true, {}), "Thor, no drafter: automatic");
+    // The fixed MTP default: a load whose drafters are all the MTP head, on GB10 or when the variable says so
+    using d = mtp_draft;
+    EXPECT(mtp_draft_default(no, true, {k::mtp}) == d::fixed_many, "GB10 or Thor, MTP: fixed from two streams, controller at one");
+    EXPECT(mtp_draft_default(no, false, {k::mtp}) == d::controller, "another device, MTP: automatic");
+    EXPECT(mtp_draft_default(true, false, {k::mtp}) == d::fixed, "LLAMA_LOCALAI_MTP_FIXED=1 forces fixed at every stream count on any device");
+    EXPECT(mtp_draft_default(false, true, {k::mtp}) == d::controller, "LLAMA_LOCALAI_MTP_FIXED=0 keeps the controller on GB10");
+    EXPECT(mtp_draft_default(true, true, {k::block}) == d::controller && mtp_draft_default(true, true, {k::draft_model}) == d::controller &&
+           mtp_draft_default(true, true, {k::ngram}) == d::controller && mtp_draft_default(true, true, {k::other}) == d::controller, "only MTP");
+    EXPECT(mtp_draft_default(true, true, {k::mtp, k::ngram}) == d::controller && mtp_draft_default(true, true, {k::mtp, k::block}) == d::controller,
+           "MTP chained with another drafter keeps automatic mode");
+    EXPECT(mtp_draft_default(true, true, {}) == d::controller, "no drafter, nothing to fix");
+    EXPECT(mtp_fixed_n_max == 2, "the fixed MTP length");
+    EXPECT(parse_mtp_fixed_env("1") == true && parse_mtp_fixed_env("on") == true && parse_mtp_fixed_env("true") == true, "env on");
+    EXPECT(parse_mtp_fixed_env("0") == false && parse_mtp_fixed_env("off") == false && parse_mtp_fixed_env("false") == false, "env off");
+    EXPECT(!parse_mtp_fixed_env(nullptr) && !parse_mtp_fixed_env("") && !parse_mtp_fixed_env("auto"), "env unset or unknown: the device decides");
+    EXPECT(resolve_spec_mode(no, no, no, true, {k::mtp}, true) == m::fixed, "the forced fixed MTP policy resolves to fixed");
+    EXPECT(resolve_spec_mode(no, no, no, true, {k::mtp}, false) == m::automatic, "the default (fixed from two streams) stays in automatic mode");
+    EXPECT(resolve_spec_mode(m::automatic, no, no, true, {k::mtp}, true) == m::automatic, "spec_mode:auto restores the controller");
+    EXPECT(resolve_spec_mode(no, no, m::automatic, true, {k::mtp}, true) == m::automatic, "--spec-auto restores the controller");
     EXPECT(parse_spec_mode("auto") == m::automatic && parse_spec_mode("automatic") == m::automatic, "parse auto");
     EXPECT(parse_spec_mode("off") == m::off && parse_spec_mode("none") == m::off, "parse off");
     EXPECT(parse_spec_mode("fixed") == m::fixed && parse_spec_mode("adaptive") == m::adaptive, "parse fixed, adaptive");
@@ -443,8 +489,29 @@ static void test_spec_mode() {
     EXPECT(!resolve_spec_adaptive(no, no, {k::mtp}) && !resolve_spec_adaptive(no, no, {k::draft_model, k::block}),
            "MTP and block drafters count as not measured for spec_adaptive");
     EXPECT(auto_draft_ceiling({k::mtp}).n_max == 6 && auto_draft_ceiling({k::mtp}).p_min == 0.75f, "MTP ceiling");
-    EXPECT(auto_draft_ceiling({k::mtp}).max_streams == 1, "MTP drafts at one stream only");
+    EXPECT(auto_draft_ceiling({k::mtp}, 16).n_max == 16 && auto_draft_ceiling({k::mtp}, 16).p_min == 0.75f, "wide MTP ceiling");
+    EXPECT(auto_draft_ceiling({k::draft_model}, 4).n_max == 16, "the MTP ceiling does not touch a draft model");
+    EXPECT(!parse_mtp_ceiling_env(nullptr) && !parse_mtp_ceiling_env(""), "no MTP ceiling value");
+    EXPECT(parse_mtp_ceiling_env("16") == 16 && parse_mtp_ceiling_env("1") == 1 && parse_mtp_ceiling_env("32") == 32,
+           "MTP ceiling values");
+    EXPECT(!parse_mtp_ceiling_env("0") && !parse_mtp_ceiling_env("33") && !parse_mtp_ceiling_env("16x") &&
+           !parse_mtp_ceiling_env("wide"), "MTP ceiling rejects other values");
+    EXPECT(parse_mtp_wide_env("1") && !parse_mtp_wide_env("0") && !parse_mtp_wide_env(nullptr) && !parse_mtp_wide_env("") &&
+           !parse_mtp_wide_env("true") && !parse_mtp_wide_env("11"), "only 1 turns the wide MTP drafts on");
+    EXPECT(mtp_auto_ceiling(std::nullopt, false) == 6 && mtp_auto_ceiling(std::nullopt, true) == 16, "the ceiling follows wide");
+    EXPECT(mtp_auto_ceiling(8, true) == 8 && mtp_auto_ceiling(12, false) == 12, "a ceiling value wins over wide");
+    EXPECT(auto_draft_ceiling({k::mtp}).max_streams == 0, "MTP is not paused: the policy guards many streams itself");
     EXPECT(auto_draft_ceiling({k::draft_model}).max_streams == 0, "a draft model is never paused by default");
+    EXPECT(auto_keeps_mtp_pause({k::mtp}, true, 0.75f), "a model p_min above 0 keeps MTP at one stream");
+    EXPECT(!auto_keeps_mtp_pause({k::mtp}, false, 0.75f), "Automatic's own p_min does not");
+    EXPECT(!auto_keeps_mtp_pause({k::mtp}, true, 0.0f), "p_min 0 does not");
+    EXPECT(!auto_keeps_mtp_pause({k::block}, true, 0.75f), "only MTP");
+    EXPECT(auto_mtp_pause_streams({k::mtp}, true) == 2, "MTP on Strix Halo with Vulkan pauses above two streams");
+    EXPECT(auto_mtp_pause_streams({k::mtp, k::ngram}, true) == 2, "chained with another drafter");
+    EXPECT(auto_mtp_pause_streams({k::mtp}, false) == 0, "other devices keep the many-stream guard");
+    EXPECT(auto_mtp_pause_streams({k::block}, true) == 0, "only MTP");
+    EXPECT(auto_mtp_pause_streams({k::draft_model}, true) == 0, "a draft model is not paused");
+    EXPECT(auto_mtp_pause_streams({}, true) == 0, "no drafter, nothing to pause");
     EXPECT(auto_draft_ceiling({k::block}).n_max == 16 && auto_draft_ceiling({k::block}).p_min < 0, "block ceiling");
     EXPECT(auto_draft_ceiling({k::ngram}).n_max == 0, "n-gram keeps its own limits");
     EXPECT(auto_draft_ceiling({k::draft_model, k::ngram}).n_max == 16, "chained: the draft model sets it");
@@ -497,6 +564,7 @@ static void test_idle_trim() {
 
 int main() {
     test_prefill_budget();
+    test_step_batch_limit();
     test_adaptive_budget();
     test_protected_streams();
     test_near_end_checkpoint();

@@ -13,13 +13,17 @@ import (
 
 	"github.com/mudler/LocalAI/core/config"
 	"github.com/mudler/LocalAI/core/gallery"
+	"github.com/mudler/LocalAI/core/http/auth"
 	"github.com/mudler/LocalAI/core/services/backendupdates"
+	"github.com/mudler/LocalAI/core/services/distributed"
 	"github.com/mudler/LocalAI/core/services/failover"
 	"github.com/mudler/LocalAI/core/services/galleryop"
 	localaitools "github.com/mudler/LocalAI/core/services/localaitools"
 	"github.com/mudler/LocalAI/core/services/modelupdates"
 	"github.com/mudler/LocalAI/core/services/nodes"
+	"github.com/mudler/LocalAI/core/services/reclaim"
 	"github.com/mudler/LocalAI/core/services/testutil"
+	"github.com/mudler/LocalAI/pkg/sqlitedb"
 	"github.com/mudler/LocalAI/pkg/system"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
@@ -29,7 +33,7 @@ import (
 // unconditional: with a never-read gallery channel and a pre-cancelled
 // ctx, InstallModel must surface ctx.Err() instead of blocking forever.
 // The same guarantee covers ImportModelURI, DeleteModel, InstallBackend,
-// UpgradeBackend — they all share sendModelOp / sendBackendOp.
+// UpgradeBackend — they all share queueModelOp / queueBackendOp.
 var _ = Describe("inproc.Client cancellation", func() {
 	It("InstallModel returns context.Canceled when the gallery channel is never drained", func() {
 		gs := &galleryop.GalleryService{
@@ -55,6 +59,48 @@ var _ = Describe("inproc.Client cancellation", func() {
 		var err error
 		Eventually(done, time.Second).Should(Receive(&err))
 		Expect(errors.Is(err, context.Canceled)).To(BeTrue(), "got: %v", err)
+	})
+})
+
+var _ = Describe("inproc.Client gallery operations", func() {
+	It("records the Assistant as the source and lists the operation", func() {
+		dir := GinkgoT().TempDir()
+		state, err := system.GetSystemState(system.WithModelPath(dir))
+		Expect(err).NotTo(HaveOccurred())
+		cfg := &config.ApplicationConfig{SystemState: state}
+		db, err := sqlitedb.Open(filepath.Join(dir, "log.db"), &gorm.Config{})
+		Expect(err).NotTo(HaveOccurred())
+		DeferCleanup(func() {
+			if raw, err := db.DB(); err == nil {
+				_ = raw.Close()
+			}
+		})
+		store, err := distributed.NewChangeLogStore(db)
+		Expect(err).NotTo(HaveOccurred())
+		gs := galleryop.NewGalleryService(cfg, nil)
+		gs.SetChangeLog(store)
+		listed := map[string]string{}
+		c := &Client{AppConfig: cfg, SystemState: state, Gallery: gs, ConfigLoader: config.NewModelConfigLoader(dir),
+			GalleryJobs: func(element, jobID string, _ bool) { listed[element] = jobID }}
+
+		ctx := localaitools.WithUser(context.Background(), &auth.User{ID: "u1"})
+		id, err := c.InstallModel(ctx, localaitools.InstallModelRequest{ModelName: "qwen"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(gs.GetStatus(id).IsQueued()).To(BeTrue())
+		_, err = c.InstallBackend(ctx, localaitools.InstallBackendRequest{BackendName: "piper"})
+		Expect(err).NotTo(HaveOccurred())
+		Expect(c.DeleteModel(ctx, "old")).To(Succeed())
+		Expect(listed).To(HaveLen(3))
+		for _, job := range listed {
+			Expect(gs.CancelOperation(job)).To(Succeed())
+		}
+		recs, err := store.Finished()
+		Expect(err).NotTo(HaveOccurred())
+		Expect(recs).To(HaveLen(3))
+		for _, r := range recs {
+			Expect(r.Source).To(BeEquivalentTo(galleryop.SourceAssistant))
+			Expect(r.UserID).To(Equal("u1"))
+		}
 	})
 })
 
@@ -429,5 +475,53 @@ var _ = Describe("inproc.Client load cancel", func() {
 		current, err := registry.GetLoadJob(ctx, "big-model")
 		Expect(err).ToNot(HaveOccurred())
 		Expect(current.CancelRequested).To(BeTrue())
+	})
+})
+
+type stubReclaimer struct {
+	dry []bool
+}
+
+func (*stubReclaimer) Registered() []reclaim.Category {
+	return []reclaim.Category{reclaim.CategoryModels}
+}
+func (s *stubReclaimer) Plan(_ context.Context, cat reclaim.Category, _ int64) (reclaim.Report, error) {
+	s.dry = append(s.dry, true)
+	return reclaim.Report{Category: cat, Enabled: true, Used: 10, Plan: reclaim.Plan{Sufficient: true}}, nil
+}
+
+func (s *stubReclaimer) Reclaim(_ context.Context, cat reclaim.Category, _ int64) (reclaim.Result, error) {
+	s.dry = append(s.dry, false)
+	return reclaim.Result{Report: reclaim.Report{Category: cat, Enabled: true, Plan: reclaim.Plan{Sufficient: true}}}, nil
+}
+func (*stubReclaimer) Recent() []reclaim.Event { return nil }
+
+var _ = Describe("Storage reclaim", func() {
+	It("fails clearly when no enforcer is wired", func() {
+		c := &Client{}
+		_, err := c.StorageStatus(context.Background())
+		Expect(err).To(HaveOccurred())
+		_, err = c.StorageReclaim(context.Background(), "models", true, 0)
+		Expect(err).To(HaveOccurred())
+	})
+
+	It("reads the status and plans or runs through the enforcer", func() {
+		src := &stubReclaimer{}
+		c := &Client{Reclaim: src}
+		st, err := c.StorageStatus(context.Background())
+		Expect(err).ToNot(HaveOccurred())
+		Expect(st.Categories).To(HaveLen(3))
+		Expect(st.Categories[0].UsedBytes).To(Equal(int64(10)))
+
+		plan, err := c.StorageReclaim(context.Background(), "models", true, 0)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.DryRun).To(BeTrue())
+		plan, err = c.StorageReclaim(context.Background(), "models", false, 0)
+		Expect(err).ToNot(HaveOccurred())
+		Expect(plan.DryRun).To(BeFalse())
+		Expect(src.dry).To(Equal([]bool{true, true, false}))
+
+		_, err = c.StorageReclaim(context.Background(), "cache", true, 0)
+		Expect(err).To(HaveOccurred())
 	})
 })

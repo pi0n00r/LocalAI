@@ -76,6 +76,9 @@ type ModelConfig struct {
 	// batchFromHardware marks a Batch that ApplyHardwareDefaults wrote, so a
 	// later consumer can tell it from a `batch:` the user set.
 	batchFromHardware bool `yaml:"-" json:"-"`
+	// autoMTPOption is the one-based index of the option added from the GGUF
+	// header. Saved options have no runtime provenance and remain explicit.
+	autoMTPOption int `yaml:"-" json:"-"`
 	// threadsDefaulted marks Threads written by SetDefaults from the
 	// application default, not set by a `threads:` of the model.
 	threadsDefaulted bool `yaml:"-" json:"-"`
@@ -121,6 +124,10 @@ type ModelConfig struct {
 	// The model must exist and must not be an alias.
 	VisionAlias string `yaml:"vision_alias,omitempty" json:"vision_alias,omitempty"`
 
+	// chainTargets holds the targets of a failover chain for the capability
+	// methods. The loader sets it on the copies it returns.
+	chainTargets []ModelConfig
+
 	// Failover makes this config a failover chain over other models. Like an
 	// alias it has no backend of its own.
 	Failover *FailoverConfig `yaml:"failover,omitempty" json:"failover,omitempty"`
@@ -163,8 +170,16 @@ type ModelConfig struct {
 	// for this model. A per-request reasoning_effort overrides it. It is forwarded
 	// to the backend as the reasoning_effort chat_template_kwarg (see
 	// gRPCPredictOpts), so jinja-templated models that key on it — e.g. gpt-oss
-	// (Harmony) or LFM2.5 — honor it; "none" also toggles enable_thinking off.
+	// (Harmony) or LFM2.5 — honor it; "none" and "off" also toggle enable_thinking off.
 	ReasoningEffort string `yaml:"reasoning_effort,omitempty" json:"reasoning_effort,omitempty"`
+
+	// ReasoningEffortMap translates the effective reasoning effort into the
+	// vocabulary the model's chat template understands before it is forwarded
+	// to the backend (e.g. {none: off, minimal: low, medium: high} for a template
+	// that only accepts xhigh/high/low/off and raises on anything else). Keys
+	// match case-insensitively; unmapped values pass through unchanged. The
+	// enable_thinking decision is still taken from the requested level.
+	ReasoningEffortMap map[string]string `yaml:"reasoning_effort_map,omitempty" json:"reasoning_effort_map,omitempty"`
 
 	// ChatTemplateKwargs are arbitrary key/values forwarded to the backend's jinja
 	// chat template via chat_template_kwargs (e.g. preserve_thinking: true). The
@@ -178,6 +193,10 @@ type ModelConfig struct {
 	// reasoning_effort) and folds it, coerced, into the chat_template_kwargs blob.
 	// Never persisted to YAML.
 	RequestMetadata map[string]string `yaml:"-" json:"-"`
+
+	// requestEffort records that ReasoningEffort came with the current request
+	// and is not the model's default. ApplyReasoningEffort sets it.
+	requestEffort bool
 
 	FeatureFlag FeatureFlag `yaml:"feature_flags,omitempty" json:"feature_flags,omitempty"` // Feature Flag registry. We move fast, and features may break on a per model/backend basis. Registry for (usually temporary) flags that indicate aborting something early.
 	// LLM configs (GPT4ALL, Llama.cpp, ...)
@@ -1430,20 +1449,23 @@ type PipelineCompaction struct {
 // stores it on the config so gRPCPredictOpts forwards it to the backend as the
 // reasoning_effort chat_template_kwarg, and maps it onto the enable_thinking
 // toggle the backend also reads:
-//   - "none" always disables thinking.
+//   - "none" (and its llama.cpp spelling "off") always disables thinking.
 //   - any explicit level enables it, UNLESS the config already disabled reasoning
 //     (an operator's explicit disable wins over a request asking to think).
 //
 // An empty requestEffort keeps the config's own default. With no effort set
 // anywhere it is a no-op, leaving the model's reasoning settings untouched.
 func (c *ModelConfig) ApplyReasoningEffort(requestEffort string) {
+	if requestEffort != "" {
+		c.requestEffort = true
+	}
 	effort := requestEffort
 	if effort == "" {
 		effort = c.ReasoningEffort
 	}
 	c.ReasoningEffort = effort
 	switch strings.ToLower(effort) {
-	case "none":
+	case "none", "off":
 		disable := true
 		c.ReasoningConfig.DisableReasoning = &disable
 	case "minimal", "low", "medium", "high", "xhigh", "max":
@@ -1452,6 +1474,45 @@ func (c *ModelConfig) ApplyReasoningEffort(requestEffort string) {
 			c.ReasoningConfig.DisableReasoning = &enable
 		}
 	}
+}
+
+// MapReasoningEffort translates effort through ReasoningEffortMap so the
+// backend receives a level the model's chat template accepts. Templates that
+// raise_exception() on an unknown level would otherwise fail the whole request.
+// Unmapped (or empty) values are returned unchanged.
+func (c *ModelConfig) MapReasoningEffort(effort string) string {
+	if effort == "" || len(c.ReasoningEffortMap) == 0 {
+		return effort
+	}
+	// An exact key wins. Otherwise keys match without regard to case; when
+	// several keys differ only by case, the smallest one wins, so the result
+	// does not depend on map iteration order.
+	if v, ok := c.ReasoningEffortMap[effort]; ok {
+		return v
+	}
+	match := ""
+	found := false
+	for k := range c.ReasoningEffortMap {
+		if strings.EqualFold(k, effort) && (!found || k < match) {
+			match, found = k, true
+		}
+	}
+	if found {
+		return c.ReasoningEffortMap[match]
+	}
+	return effort
+}
+
+// DefaultEffortOverridden reports whether effort is a model default that turns
+// thinking off while the request explicitly asks to think. The backend must
+// then not receive it: llama.cpp lets reasoning_effort "none" or "off" win over
+// enable_thinking.
+func (c *ModelConfig) DefaultEffortOverridden(effort string) bool {
+	if !strings.EqualFold(effort, "none") && !strings.EqualFold(effort, "off") {
+		return false
+	}
+	_, sentInMetadata := c.RequestMetadata["reasoning_effort"]
+	return !c.requestEffort && !sentInMetadata && c.RequestMetadata["enable_thinking"] == "true"
 }
 
 // ReasoningDisabled reports whether the effective chat-template toggle asks the
@@ -1949,6 +2010,12 @@ type TemplateConfig struct {
 }
 
 func (c *ModelConfig) syncKnownUsecasesFromString() {
+	// Only what the file declares: usecases that a chain gets from its targets
+	// must not turn into declared ones.
+	targets := c.chainTargets
+	c.chainTargets = nil
+	defer func() { c.chainTargets = targets }()
+
 	c.KnownUsecases = GetUsecasesFromYAML(c.KnownUsecaseStrings)
 	// Make sure the usecases are valid, we rewrite with what we identified
 	c.KnownUsecaseStrings = []string{}
@@ -1974,6 +2041,7 @@ func (c *ModelConfig) UnmarshalYAML(value *yaml.Node) error {
 
 	mc := ModelConfig(aux)
 	*c = mc
+	c.Backend = model.ResolveModelBackend(c.Backend)
 	c.syncKnownUsecasesFromString()
 	return nil
 }
@@ -2069,6 +2137,10 @@ func (cfg *ModelConfig) SetDefaults(opts ...ConfigLoaderOption) {
 	threads := lo.threads
 	f16 := lo.f16
 	debug := lo.debug
+
+	// Before anything reads the name. A config built in code or decoded from
+	// JSON does not pass through UnmarshalYAML.
+	cfg.Backend = model.ResolveModelBackend(cfg.Backend)
 
 	// Cloud-proxy: normalise empty Mode so downstream consumers
 	// switch on two concrete values only. Validate accepts empty too,
@@ -2204,6 +2276,8 @@ func (c *ModelConfig) directModelURLError() error {
 }
 
 func (c *ModelConfig) Validate() (bool, error) {
+	// A brand name has a dot, which the backend name check below refuses.
+	c.Backend = model.ResolveModelBackend(c.Backend)
 	if c.LoadTimeout != "" {
 		if d, err := time.ParseDuration(c.LoadTimeout); err != nil || d <= 0 {
 			return false, fmt.Errorf("load_timeout: %q is not a positive duration such as \"40m\"", c.LoadTimeout)
@@ -2808,6 +2882,9 @@ func GetUsecasesFromYAML(input []string) *ModelConfigUsecase {
 // list is authoritative; declare the generation usecases explicitly
 // alongside score to serve both from one config.
 func (c *ModelConfig) HasUsecases(u ModelConfigUsecase) bool {
+	if c.isResolvedChain() {
+		return c.chainHasUsecases(u)
+	}
 	if c.KnownUsecases != nil {
 		if (u & *c.KnownUsecases) == u {
 			return true
@@ -2833,12 +2910,17 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 			return false
 		}
 	}
+	// An operator may pin a concrete gallery build ("rocm-diffusers",
+	// "cuda12-whisper-development"). It runs the same engine as the meta
+	// backend, so the name checks below compare the meta name.
+	backend := stripBackendVariant(NormalizeBackendName(c.Backend))
+
 	// Backends that are clearly not text-generation
 	nonTextGenBackends := []string{
 		"whisper", "piper", "kokoro",
 		"diffusers", "stablediffusion", "stablediffusion-ggml",
 		"rerankers", "silero-vad", "rfdetr", "insightface", "speaker-recognition",
-		"transformers-musicgen", "ace-step", "acestep-cpp", "timestral-cpp",
+		"transformers-musicgen", "acestep-cpp", "timestral-cpp",
 	}
 
 	if (u & FLAG_CHAT) == FLAG_CHAT {
@@ -2850,7 +2932,7 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 			if c.TemplateConfig.Chat == "" && c.TemplateConfig.ChatMessage == "" && !c.TemplateConfig.UseTokenizerTemplate {
 				return false
 			}
-			if slices.Contains(nonTextGenBackends, c.Backend) {
+			if slices.Contains(nonTextGenBackends, backend) {
 				return false
 			}
 			if c.Embeddings != nil && *c.Embeddings {
@@ -2862,7 +2944,7 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 		if c.TemplateConfig.Completion == "" {
 			return false
 		}
-		if slices.Contains(nonTextGenBackends, c.Backend) {
+		if slices.Contains(nonTextGenBackends, backend) {
 			return false
 		}
 	}
@@ -2878,33 +2960,33 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 	}
 	if (u & FLAG_IMAGE) == FLAG_IMAGE {
 		imageBackends := []string{"diffusers", "stablediffusion", "stablediffusion-ggml"}
-		if !slices.Contains(imageBackends, c.Backend) {
+		if !slices.Contains(imageBackends, backend) {
 			return false
 		}
 
-		if c.Backend == "diffusers" && c.Diffusers.PipelineType == "" {
+		if backend == "diffusers" && c.Diffusers.PipelineType == "" {
 			return false
 		}
 
 	}
 	if (u & FLAG_VIDEO) == FLAG_VIDEO {
 		videoBackends := []string{"diffusers", "stablediffusion", "vllm-omni"}
-		if !slices.Contains(videoBackends, c.Backend) {
+		if !slices.Contains(videoBackends, backend) {
 			return false
 		}
 
-		if c.Backend == "diffusers" && c.Diffusers.PipelineType == "" {
+		if backend == "diffusers" && c.Diffusers.PipelineType == "" {
 			return false
 		}
 
 	}
 	if (u & FLAG_RERANK) == FLAG_RERANK {
-		if c.Backend != "rerankers" && (c.Reranking == nil || !*c.Reranking) {
+		if backend != "rerankers" && (c.Reranking == nil || !*c.Reranking) {
 			return false
 		}
 	}
 	if (u & FLAG_TRANSCRIPT) == FLAG_TRANSCRIPT {
-		if c.Backend != "whisper" {
+		if backend != "whisper" {
 			return false
 		}
 		// whisper models with vad_only option are VAD, not transcription
@@ -2914,7 +2996,7 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 	}
 	if (u & FLAG_TTS) == FLAG_TTS {
 		ttsBackends := []string{"piper", "transformers-musicgen", "kokoro"}
-		if !slices.Contains(ttsBackends, c.Backend) {
+		if !slices.Contains(ttsBackends, backend) {
 			return false
 		}
 	}
@@ -2935,72 +3017,74 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 
 	if (u & FLAG_DETECTION) == FLAG_DETECTION {
 		detectionBackends := []string{"rfdetr", "sam3-cpp", "insightface"}
-		if !slices.Contains(detectionBackends, c.Backend) {
+		if !slices.Contains(detectionBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_DEPTH) == FLAG_DEPTH {
 		depthBackends := []string{"depth-anything"}
-		if !slices.Contains(depthBackends, c.Backend) {
+		if !slices.Contains(depthBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_FORECAST) == FLAG_FORECAST {
 		forecastBackends := []string{"timestral-cpp"}
-		if !slices.Contains(forecastBackends, c.Backend) {
+		if !slices.Contains(forecastBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_3D) == FLAG_3D {
 		threeDBackends := []string{"trellis2cpp"}
-		if !slices.Contains(threeDBackends, c.Backend) {
+		if !slices.Contains(threeDBackends, backend) {
 			return false
 		}
 	}
-	if (u&FLAG_3D_ANIMATION) == FLAG_3D_ANIMATION && c.Backend != "kimodocpp" {
+	if (u&FLAG_3D_ANIMATION) == FLAG_3D_ANIMATION && backend != "kimodocpp" {
 		return false
 	}
 
 	if (u & FLAG_FACE_RECOGNITION) == FLAG_FACE_RECOGNITION {
 		faceBackends := []string{"insightface"}
-		if !slices.Contains(faceBackends, c.Backend) {
+		if !slices.Contains(faceBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_SPEAKER_RECOGNITION) == FLAG_SPEAKER_RECOGNITION {
 		speakerBackends := []string{"speaker-recognition"}
-		if !slices.Contains(speakerBackends, c.Backend) {
+		if !slices.Contains(speakerBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_AUDIO_TRANSFORM) == FLAG_AUDIO_TRANSFORM {
 		audioTransformBackends := []string{"localvqe"}
-		if !slices.Contains(audioTransformBackends, c.Backend) {
+		if !slices.Contains(audioTransformBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_SOUND_GENERATION) == FLAG_SOUND_GENERATION {
-		soundGenBackends := []string{"transformers-musicgen", "ace-step", "acestep-cpp", "mock-backend"}
-		if !slices.Contains(soundGenBackends, c.Backend) {
+		soundGenBackends := []string{"transformers-musicgen", "acestep-cpp", "mock-backend"}
+		if !slices.Contains(soundGenBackends, backend) {
 			return false
 		}
 	}
 
 	if (u & FLAG_TOKENIZE) == FLAG_TOKENIZE {
 		tokenizeCapableBackends := []string{"llama.cpp", "rwkv"}
-		if !slices.Contains(tokenizeCapableBackends, c.Backend) {
+		// Not the normalised name: that would also match "llama-cpp", which
+		// this heuristic does not report as tokenize capable.
+		if !slices.Contains(tokenizeCapableBackends, stripBackendVariant(c.Backend)) {
 			return false
 		}
 	}
 
 	if (u & FLAG_VAD) == FLAG_VAD {
-		if c.Backend != "silero-vad" && c.Backend != "sherpa-onnx" && !(c.Backend == "whisper" && slices.Contains(c.Options, "vad_only")) {
+		if backend != "silero-vad" && backend != "sherpa-onnx" && !(backend == "whisper" && slices.Contains(c.Options, "vad_only")) {
 			return false
 		}
 	}
@@ -3010,7 +3094,7 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 		// ASR pass; sherpa-onnx pipes pyannote segmentation + speaker
 		// embeddings + clustering. Both surface as a Diarize gRPC.
 		diarizationBackends := []string{"vibevoice-cpp", "sherpa-onnx"}
-		if !slices.Contains(diarizationBackends, c.Backend) {
+		if !slices.Contains(diarizationBackends, backend) {
 			return false
 		}
 	}
@@ -3020,7 +3104,7 @@ func (c *ModelConfig) GuessUsecases(u ModelConfigUsecase) bool {
 		// SoundDetection gRPC. Models without an explicit known_usecases
 		// still surface when they run on one of these backends.
 		soundClassificationBackends := []string{"ced"}
-		if !slices.Contains(soundClassificationBackends, c.Backend) {
+		if !slices.Contains(soundClassificationBackends, backend) {
 			return false
 		}
 	}
