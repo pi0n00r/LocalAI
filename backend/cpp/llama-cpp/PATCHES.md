@@ -3,9 +3,10 @@
 LocalAI's pimped llama.cpp backend: upstream llama.cpp with our patches, kept close to upstream.
 Credit goes to llama.cpp and to the authors of the upstream pull requests we carry.
 
-The backend pins `LLAMA_VERSION` in `Makefile` to llama.cpp commit
-`a1798caa4710c4e0a59bdad63f2e8aae69e1b65f`. Before the build, `prepare.sh`
-applies all 124 patches through `0348-lru-cache-miss-isolation.patch` in filename order.
+The backend pins `LLAMA_VERSION` in `Makefile` to the llama.cpp fork's
+upstream-ancestry commit `a1798caa4710c4e0a59bdad63f2e8aae69e1b65f`. Before the build,
+`prepare.sh` applies all 125 patches through
+`0349-gfx1151-no-direct-host-buft.patch` in filename order.
 If a patch fails to apply, the build stops.
 
 This file is for the maintainer who bumps llama.cpp and has to keep the
@@ -19,6 +20,10 @@ preserving valid live-prefix reuse. It follows the upstream series so disk
 cache, paged admission and checkpoint-fork changes remain intact. It replaces
 the earlier `0091-lru-cache-miss-isolation.patch` without changing the separate
 upstream `0091-moe-cache-preload.patch`.
+
+`0349-gfx1151-no-direct-host-buft.patch` carries the fork's gfx1151 host-buffer
+guard onto the backend's compatible llama.cpp pin. It keeps integrated-device
+host-buffer support on other devices.
 
 Every patch file starts with an author block, then a blank line, then the
 description. `patch` ignores all of it.
